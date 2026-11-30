@@ -5105,16 +5105,6 @@ fn project_board_audit_history_names_records_not_actions() {
     }
 }
 
-/// The other side of the same refusal: a fake profile whose executable
-/// genuinely does not exist, but whose workspace-discovery policy is
-/// `NoKnownWorkspaceDiscovery` (the default `AiCliProfile::new` sets) so
-/// the launch reaches executable resolution at all under the default
-/// `Restricted` test project -- isolating "no AI CLI found" from the
-/// trust gate proven above. Proves `agent_run_launch_refusal_text`
-/// renders response 218's own honest first-run message, not a generic
-/// one, for the refusal type a real Claude Code profile cannot currently
-/// reach (see the previous test) but the refusal machinery itself must
-/// still render correctly for.
 /// Onboarding assessment finding 1, the two remaining shapes: an absolute
 /// path that does not exist says so by path (nothing was "searched"), and
 /// a command a configuration chose is untrusted text -- a right-to-left
@@ -5133,7 +5123,7 @@ fn agent_run_launch_refusal_text_names_an_absolute_path_and_escapes_an_untrusted
     };
     let text = agent_run_launch_refusal_text(&state.catalog, &at_path);
     assert!(
-        text.contains("No AI CLI found at") && text.contains("/no/such/place/my-cli"),
+        text.contains("Couldn't run the AI CLI at") && text.contains("/no/such/place/my-cli"),
         "an absolute path is named as a path, not as a search: {text:?}"
     );
 
@@ -5149,6 +5139,61 @@ fn agent_run_launch_refusal_text_names_an_absolute_path_and_escapes_an_untrusted
     assert!(text.contains("/some/dir"), "{text:?}");
 }
 
+/// Review 717 Required 1: `ExecutableUnavailable` also covers a file that
+/// EXISTS in a searched directory but is not an executable file. The
+/// refusal must not claim nothing was found there -- a user told that
+/// will look in the directory, see the file, and distrust the message.
+#[cfg(unix)]
+#[test]
+fn agent_run_launch_refusal_text_does_not_claim_nothing_was_found_for_a_non_executable_file() {
+    let mut app_shell = ApplicationShell::new();
+    app_shell
+        .add_project_from_path(fresh_project_dir("agent-run-not-executable"))
+        .expect("a freshly created directory is a valid project root");
+    let mut state = state_with(app_shell);
+
+    let lookup_dir = fresh_project_dir("agent-run-not-executable-bin");
+    let candidate = lookup_dir.join("present-but-not-runnable-cli");
+    std::fs::write(&candidate, b"#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let profile = tekstide_core::agent::AiCliProfile::new(
+        "present-but-not-runnable-cli",
+        "Present But Not Runnable",
+        tekstide_core::agent::AiCliProfileSource::BuiltIn,
+        tekstide_core::agent::AiCliExecutable::PathLookup {
+            command: "present-but-not-runnable-cli".to_owned(),
+            lookup_paths: vec![tekstide_core::agent::ExecutableLookupPath::reviewed_system(
+                lookup_dir,
+            )],
+            provenance: tekstide_core::agent::AiCliExecutableProvenance::SystemPathReviewed,
+        },
+        tekstide_core::domain::AgentCompatibilityLevel::Supervised,
+    );
+
+    let refusal = attempt_agent_run_launch_with_profile(&mut state, profile)
+        .expect_err("a file without an exec bit must be refused");
+    assert!(
+        matches!(refusal, AgentRunLaunchRefusal::ExecutableNotFound { .. }),
+        "expected ExecutableNotFound, got {refusal:?}"
+    );
+    let text = agent_run_launch_refusal_text(&state.catalog, &refusal);
+    assert!(
+        !text.contains("found nothing"),
+        "the file is there; saying nothing was found is false: {text:?}"
+    );
+    assert!(text.contains("none it could run"), "{text:?}");
+}
+
+/// The other side of the same refusal: a fake profile whose executable
+/// genuinely does not exist, but whose workspace-discovery policy is
+/// `NoKnownWorkspaceDiscovery` (the default `AiCliProfile::new` sets) so
+/// the launch reaches executable resolution at all under the default
+/// `Restricted` test project -- isolating "no AI CLI found" from the
+/// trust gate proven above. Proves `agent_run_launch_refusal_text`
+/// renders response 218's own honest first-run message, not a generic
+/// one, for the refusal type a real Claude Code profile cannot currently
+/// reach (see the previous test) but the refusal machinery itself must
+/// still render correctly for.
 #[test]
 fn agent_run_launch_refusal_text_renders_the_not_found_reason_honestly() {
     let mut app_shell = ApplicationShell::new();
@@ -5181,7 +5226,9 @@ fn agent_run_launch_refusal_text_renders_the_not_found_reason_honestly() {
     );
     let notice_text = agent_run_launch_refusal_text(&state.catalog, &refusal);
     assert!(
-        notice_text.to_lowercase().contains("no ai cli found"),
+        notice_text
+            .to_lowercase()
+            .contains("no usable ai cli found"),
         "response 218: 'no AI CLI found' is the honest, common first-run message, not a \
          generic error: {notice_text:?}"
     );

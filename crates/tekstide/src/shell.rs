@@ -4060,9 +4060,6 @@ fn agent_run_launch_refusal_symbol(refusal: &AgentRunLaunchRefusal) -> &'static 
         }
         AgentRunLaunchRefusal::ExecutableNotFound { .. } => "not-found-in-directories",
         AgentRunLaunchRefusal::Validation(
-            AgentRunLaunchValidationError::ExecutableUnavailable { .. },
-        ) => "not-found",
-        AgentRunLaunchRefusal::Validation(
             AgentRunLaunchValidationError::WorkspaceDiscoveryBlocked { .. },
         ) => "workspace-blocked",
         // RFC-060 PR-060-D: `bind()` already distinguishes this reason

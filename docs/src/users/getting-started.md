@@ -12,7 +12,7 @@ built-in profile runs the command **`claude`** — Claude Code, which Anthropic 
 own installation instructions. Tekstide looks for it only in a fixed set of directories, not on your
 shell's `PATH`: `$HOME/.local/bin`, then `/usr/local/bin`, then `/usr/bin` (on macOS, also
 `/opt/homebrew/bin`, after `$HOME/.local/bin`). If it is anywhere else, or you want a different AI
-CLI, name it in the configuration file —
+CLI, name it by absolute path in the configuration file —
 [Configuration](./configuration.md) shows `default_profile` and `[agent.profile.*]`.
 
 When no AI CLI is found in those directories, pressing `Ctrl+Alt+A` starts nothing and says so.

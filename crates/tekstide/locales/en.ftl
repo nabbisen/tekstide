@@ -557,9 +557,8 @@ terminal-launch-refused = { $reason ->
 # wrong on another machine even when it was right on this one.
 agent-run-launch-refused = { $reason ->
     [limit] Agent run limit reached ({ $limit } running) — close one to start another.
-    [not-found] No AI CLI found. Install one and try again.
-    [not-found-in-directories] No AI CLI found. Tekstide looked for { $command } in { $searched } and found nothing there. Install it in one of those places, or set `default_profile` in your configuration to the one you have, and try again.
-    [not-found-at-path] No AI CLI found at { $command }. Check the path in your configuration, and try again.
+    [not-found-in-directories] No usable AI CLI found. Tekstide looked for { $command } in { $searched } and found none it could run there. Install it in one of those places (and make sure it is executable), or set `default_profile` in your configuration to the one you have, and try again.
+    [not-found-at-path] Couldn't run the AI CLI at { $command }: it is missing or is not an executable file. Check the path in your configuration, and try again.
     [workspace-blocked] This project isn't trusted yet — grant trust to start an agent run.
     [approval-socket-path-too-long] Couldn't start: your state directory's path is too long for the approval socket. Set XDG_STATE_HOME to a shorter path and try again.
    *[error] Couldn't start an agent run.

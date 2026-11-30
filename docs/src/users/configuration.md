@@ -19,7 +19,7 @@ transcript_retention_days = 30      # recorded on each run's policy; see the cav
 
 [agent.profile.my-cli]
 display_name = "My AI CLI"
-command = "/usr/local/bin/my-cli"   # absolute path, or a bare name found on the system path
+command = "/usr/local/bin/my-cli"   # absolute path; a bare name is looked for only in /opt/homebrew/bin, /usr/local/bin, /usr/bin
 adapter = false                     # declares command speaks Tekstide's approval protocol; see below
 
 [resources]
