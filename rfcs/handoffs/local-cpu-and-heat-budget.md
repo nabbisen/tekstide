@@ -1,6 +1,6 @@
 ---
 title: "The local machine's CPU and heat budget: what this project's own practices cost, and what to move to CI"
-status: "**Assessment, 2026-11-30, at the owner's question** after another project on this machine was found holding the CPU near 100% load and near its thermal limit. **Recommendations only, awaiting the owner's word**: every rule below changes how the dev team works, and two of them are machine-level settings that are the owner's to make. Measured at `0d356f5`."
+status: "**Superseded in its rules by the owner, 2026-11-30**: the Local Machine Resource Rules in `.git-exclude/rules/project-instructions-rust.md` now govern every heavy local run (CI as the full matrix, `nice -n 19`/`ionice -c 3`, half the cores at most, an 85 °C pause / 70 °C resume heat guard, one heavy run at a time). Where this document and those rules differ, **the rules win**. What stays here is what the rules do not say: this project's own conflicts with them, and the measurements. Originally an assessment, 2026-11-30, measured at `0d356f5`."
 created: "2026-11-30"
 ---
 
@@ -69,6 +69,51 @@ records what else was running.
 
 So respecting the CPU and getting valid evidence turn out to be the same rule: **heavy and timing
 work goes where the conditions are known.**
+
+## Since written: the owner's rules govern, and what they leave to this project
+
+The owner answered this document the same day with rules, not a decision on each recommendation:
+`.git-exclude/rules/project-instructions-rust.md`, *Local Machine Resource Rules*. **They govern;
+the recommendations below are kept as the reasoning that preceded them.** How they line up:
+
+| here | the rules | difference |
+|---|---|---|
+| R1, cap at 8 jobs machine-wide | **half the cores at most** per heavy run, via `CARGO_BUILD_JOBS`/`-j` and `RUST_TEST_THREADS`/`--test-threads` | **16 on this machine**, set per run rather than in `~/.cargo/config.toml`. R1's number is withdrawn. |
+| R1, "`nice` is no substitute" | `nice -n 19` **and** `ionice -c 3`, **plus** the core cap | consistent: priority for responsiveness, the cap for heat |
+| R2, no routine full local suite | the same: `fmt --check`, `clippy` and `cargo test -p` on the changed crates; CI runs the rest | none |
+| R3, repetition and load only on CI | CI as a manually started job "when CI can run it reasonably"; one heavy run at a time | the rules do not name synthetic load; this project's own practice is why it is named here |
+| R5, stamp measurements | **report the duration and the peak temperature** of every heavy pass | the rules ask for less than R5 (no load average), and apply to every heavy pass, not only measurements |
+| — | **the heat guard**: pause at 85 °C, resume under 70 °C, through a guard script | not in this document; the rules are stronger |
+| — | **one heavy run at a time**: wait while the load average is above half the cores | not in this document |
+| — | **no duplicate builds; stop what stalls** | not in this document |
+| R6, my reviews name scope and place | — | mine; unchanged |
+
+### What the rules leave to this project to fix
+
+- **`ablate.sh` contradicts them as written.** It always runs `cargo test --workspace --all-targets
+  --no-fail-fast` locally (`rfcs/handoffs/ablate.sh:82`), and the rules say not to run the whole
+  workspace suite locally when CI runs it on the same commit. It needs a narrow mode (`-p <crate>`,
+  a named test) as its default, and a whole-workspace ablation goes to CI — which is already how the
+  containment Standing Watch is ablated every release. Its clean-tree refusal stays as it is.
+- **The flake register's method has to change.** Its repeat-the-suite and `yes`-spinner experiments
+  are exactly what the rules move to CI or forbid by the one-heavy-run rule.
+- **The heat guard needs a script, and none exists on this machine.** The rules ask for "a wrapper
+  that waits, throttles, pauses and reports". Here the CPU sensor is `k10temp`'s **`Tctl`**, with
+  per-die `Tccd1`/`Tccd2`. The two dies can differ by about 40 °C — measured at the same moment:
+  `Tccd1` 87.6 °C and `Tccd2` 48.4 °C — so a guard must read the hottest (`Tctl`), never an
+  average.
+- **The release checklist's local runs are the allowed kind**: re-running the measurement harness,
+  the release build, and the Run It gate are "what CI can't". They are now throttled and must report
+  duration and peak temperature.
+
+### Measured while writing this section
+
+At 23:23, **`Tctl` read 88.4 °C** at a load average of 6.75. That is above the rules' 85 °C pause
+line. The heat came from other projects: a process using about six cores and the `qemu` process
+from earlier, and none of the three `cargo` processes then running had its working directory in this
+repository. **Under the rules, no heavy run of ours could have started at that moment.** That is the
+guard working as intended, and it shows why the guard has to check the temperature itself: the load
+average looked moderate while the CPU was over the line.
 
 ## Recommendations, for the owner's decision
 
