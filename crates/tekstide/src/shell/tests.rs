@@ -3929,9 +3929,7 @@ fn a_restricted_mode_blocked_record_appears_only_for_workspace_discovery_refusal
             .expect_err("an executable that genuinely does not exist must be refused");
         assert!(matches!(
             refusal,
-            AgentRunLaunchRefusal::Validation(
-                tekstide_core::agent::AgentRunLaunchValidationError::ExecutableUnavailable { .. }
-            )
+            AgentRunLaunchRefusal::ExecutableNotFound { .. }
         ));
 
         super::record_restricted_mode_blocked_if_applicable(&mut state, &refusal);
@@ -5117,6 +5115,40 @@ fn project_board_audit_history_names_records_not_actions() {
 /// one, for the refusal type a real Claude Code profile cannot currently
 /// reach (see the previous test) but the refusal machinery itself must
 /// still render correctly for.
+/// Onboarding assessment finding 1, the two remaining shapes: an absolute
+/// path that does not exist says so by path (nothing was "searched"), and
+/// a command a configuration chose is untrusted text -- a right-to-left
+/// override in it must reach the screen escaped, never raw.
+#[test]
+fn agent_run_launch_refusal_text_names_an_absolute_path_and_escapes_an_untrusted_command() {
+    let mut app_shell = ApplicationShell::new();
+    app_shell
+        .add_project_from_path(fresh_project_dir("agent-run-not-found-absolute"))
+        .expect("a freshly created directory is a valid project root");
+    let state = state_with(app_shell);
+
+    let at_path = AgentRunLaunchRefusal::ExecutableNotFound {
+        command: "/no/such/place/my-cli".to_owned(),
+        searched: Vec::new(),
+    };
+    let text = agent_run_launch_refusal_text(&state.catalog, &at_path);
+    assert!(
+        text.contains("No AI CLI found at") && text.contains("/no/such/place/my-cli"),
+        "an absolute path is named as a path, not as a search: {text:?}"
+    );
+
+    let hostile = AgentRunLaunchRefusal::ExecutableNotFound {
+        command: "evil\u{202E}cli".to_owned(),
+        searched: vec![std::path::PathBuf::from("/some/dir")],
+    };
+    let text = agent_run_launch_refusal_text(&state.catalog, &hostile);
+    assert!(
+        !text.contains('\u{202E}'),
+        "a directionality override in a configured command must be escaped: {text:?}"
+    );
+    assert!(text.contains("/some/dir"), "{text:?}");
+}
+
 #[test]
 fn agent_run_launch_refusal_text_renders_the_not_found_reason_honestly() {
     let mut app_shell = ApplicationShell::new();
@@ -5144,19 +5176,24 @@ fn agent_run_launch_refusal_text_renders_the_not_found_reason_honestly() {
     let refusal = attempt_agent_run_launch_with_profile(&mut state, profile)
         .expect_err("an executable that genuinely does not exist must be refused");
     assert!(
-        matches!(
-            refusal,
-            AgentRunLaunchRefusal::Validation(
-                tekstide_core::agent::AgentRunLaunchValidationError::ExecutableUnavailable { .. }
-            )
-        ),
-        "expected ExecutableUnavailable, got {refusal:?}"
+        matches!(refusal, AgentRunLaunchRefusal::ExecutableNotFound { .. }),
+        "expected ExecutableNotFound, got {refusal:?}"
     );
     let notice_text = agent_run_launch_refusal_text(&state.catalog, &refusal);
     assert!(
         notice_text.to_lowercase().contains("no ai cli found"),
         "response 218: 'no AI CLI found' is the honest, common first-run message, not a \
          generic error: {notice_text:?}"
+    );
+    // Onboarding assessment finding 1: the refusal names what it wanted
+    // and where it looked, from the profile itself -- not a fixed string.
+    assert!(
+        notice_text.contains("definitely-absent-ai-cli"),
+        "the refusal must name the command it looked for: {notice_text:?}"
+    );
+    assert!(
+        notice_text.contains("agent-run-not-found-empty-bin"),
+        "the refusal must name the directory it searched: {notice_text:?}"
     );
 }
 

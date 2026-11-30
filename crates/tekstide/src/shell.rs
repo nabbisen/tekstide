@@ -4024,7 +4024,21 @@ fn launch_terminal(
 /// rarer failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AgentRunLaunchRefusal {
-    RunLimitExceeded { limit: u32 },
+    RunLimitExceeded {
+        limit: u32,
+    },
+    /// The profile's executable could not be found. Carries what was
+    /// looked for and where, taken from the profile itself at the one
+    /// place the refusal is built, so the message can say what it wanted
+    /// rather than only that something was missing -- a refusal that
+    /// names what it wanted is an instruction, not a dead end
+    /// (`onboarding-guides-assessment.md`, finding 1). Both are
+    /// untrusted text (a configured profile chooses them) and are quoted
+    /// before display.
+    ExecutableNotFound {
+        command: String,
+        searched: Vec<std::path::PathBuf>,
+    },
     Validation(tekstide_core::agent::AgentRunLaunchValidationError),
     PlanTransition(tekstide_core::domain::AgentRunTransitionError),
     Runtime(tekstide_core::project::ProjectAgentRuntimeLaunchError),
@@ -4041,6 +4055,10 @@ fn agent_run_launch_refusal_symbol(refusal: &AgentRunLaunchRefusal) -> &'static 
     use tekstide_core::project::{AgentAdapterApprovalError, ProjectAgentRuntimeLaunchError};
     match refusal {
         AgentRunLaunchRefusal::RunLimitExceeded { .. } => "limit",
+        AgentRunLaunchRefusal::ExecutableNotFound { searched, .. } if searched.is_empty() => {
+            "not-found-at-path"
+        }
+        AgentRunLaunchRefusal::ExecutableNotFound { .. } => "not-found-in-directories",
         AgentRunLaunchRefusal::Validation(
             AgentRunLaunchValidationError::ExecutableUnavailable { .. },
         ) => "not-found",
@@ -4072,7 +4090,56 @@ fn agent_run_launch_refusal_text(catalog: &Catalog, refusal: &AgentRunLaunchRefu
     if let AgentRunLaunchRefusal::RunLimitExceeded { limit } = refusal {
         args = args.number("limit", *limit);
     }
+    // Owned here so the borrows in `args` outlive the lookup below.
+    let quoted_command;
+    let quoted_searched;
+    if let AgentRunLaunchRefusal::ExecutableNotFound { command, searched } = refusal {
+        quoted_command = tekstide_core::text_safety::quote_untrusted(command);
+        let joined = searched
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        quoted_searched = tekstide_core::text_safety::quote_untrusted(&joined);
+        args = args
+            .untrusted("command", &quoted_command)
+            .untrusted("searched", &quoted_searched);
+    }
     catalog.get_with_args("agent-run-launch-refused", &args)
+}
+
+/// Turns a validation failure into the refusal the shell shows. Only
+/// `ExecutableUnavailable` is reshaped, and only to attach what the
+/// profile itself says it looked for; every other failure keeps its
+/// original shape, so nothing that matches on `Validation(..)` changes.
+fn executable_not_found_refusal(
+    profile: &tekstide_core::agent::AiCliProfile,
+    error: tekstide_core::agent::AgentRunLaunchValidationError,
+) -> AgentRunLaunchRefusal {
+    use tekstide_core::agent::{AgentRunLaunchValidationError, AiCliExecutable};
+    if !matches!(
+        error,
+        AgentRunLaunchValidationError::ExecutableUnavailable { .. }
+    ) {
+        return AgentRunLaunchRefusal::Validation(error);
+    }
+    match &profile.executable {
+        AiCliExecutable::PathLookup {
+            command,
+            lookup_paths,
+            ..
+        } => AgentRunLaunchRefusal::ExecutableNotFound {
+            command: command.clone(),
+            searched: lookup_paths
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect(),
+        },
+        AiCliExecutable::Absolute { path, .. } => AgentRunLaunchRefusal::ExecutableNotFound {
+            command: path.display().to_string(),
+            searched: Vec::new(),
+        },
+    }
 }
 
 /// RFC-031 PR-031-A: `restricted_mode_blocked`'s only call site.
@@ -4661,7 +4728,7 @@ fn configured_agent_run_launch_plan(
 
     let validation = tekstide_core::agent::AgentRunLaunchValidator
         .validate(project, profile, &request)
-        .map_err(AgentRunLaunchRefusal::Validation)?;
+        .map_err(|error| executable_not_found_refusal(profile, error))?;
     tekstide_core::agent::AgentRunLaunchPlan::from_validation(validation, "Claude Code")
         .map_err(AgentRunLaunchRefusal::PlanTransition)
 }

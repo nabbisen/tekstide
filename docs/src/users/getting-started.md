@@ -5,6 +5,21 @@ development workflows. It runs on Linux, and macOS on Apple Silicon — macOS is
 full test suite and a rendered window capture on real hardware in CI; no human has interactively
 used it yet.
 
+## What you need first
+
+**To supervise an AI CLI run, you install the AI CLI yourself.** Tekstide does not bundle one. The
+built-in profile runs the command **`claude`** — Claude Code, which Anthropic publishes; follow its
+own installation instructions. Tekstide looks for it only in a fixed set of directories, not on your
+shell's `PATH`: `$HOME/.local/bin`, then `/usr/local/bin`, then `/usr/bin` (on macOS, also
+`/opt/homebrew/bin`, after `$HOME/.local/bin`). If it is anywhere else, or you want a different AI
+CLI, name it in the configuration file —
+[Configuration](./configuration.md) shows `default_profile` and `[agent.profile.*]`.
+
+When no AI CLI is found in those directories, pressing `Ctrl+Alt+A` starts nothing and says so.
+
+**None of this is needed to use the rest of Tekstide.** Projects, the explorer, the editor and
+terminals work with no AI CLI installed; the AI CLI is only what the agent-run features start.
+
 ## Install
 
 Downloads the release binary for this platform (Linux x86_64, or macOS on Apple Silicon), verifies
@@ -43,6 +58,11 @@ one of them fetches code from the same server as the one-liner above:
   mkdir -p ~/.local/bin
   install -m 755 tekstide-x86_64-linux ~/.local/bin/tekstide
   ```
+
+  Unlike the installer, these steps do not check whether `~/.local/bin` is on your `PATH`. If
+  typing `tekstide` answers `command not found`, add it yourself (for example
+  `export PATH="$HOME/.local/bin:$PATH"` in your shell's startup file), or run
+  `~/.local/bin/tekstide` directly.
 
   The checksum is published from the same release as the binary: it proves the download arrived
   intact, not that the release itself could not have been tampered with, so none of the forms

@@ -66,6 +66,11 @@ work is tracked in [Deferred work](https://nabbisen.github.io/tekstide/contribut
 
 ## Quick Start
 
+To supervise an AI CLI run you need an AI CLI of your own — the built-in profile runs `claude`
+(Claude Code), looked for in `$HOME/.local/bin`, `/usr/local/bin` and `/usr/bin` (macOS also
+`/opt/homebrew/bin`). Everything else — projects, explorer, editor, terminals — works without one;
+[Getting started](https://nabbisen.github.io/tekstide/users/getting-started.html) has the detail.
+
 The installer below installs one binary to `$HOME/.local/bin/tekstide` and touches nothing else —
 no shell rc edit, no `sudo`, no repository added. Linux x86_64, or macOS on Apple Silicon; see
 [What works today](https://nabbisen.github.io/tekstide/users/what-works-today.html) for every
@@ -97,6 +102,11 @@ sha256sum -c tekstide-x86_64-linux.sha256
 mkdir -p ~/.local/bin
 install -m 755 tekstide-x86_64-linux ~/.local/bin/tekstide
 ```
+
+Unlike the installer, these steps do not check whether `~/.local/bin` is on your `PATH`. If typing
+`tekstide` answers `command not found`, add it yourself (for example
+`export PATH="$HOME/.local/bin:$PATH"` in your shell's startup file), or run
+`~/.local/bin/tekstide` directly.
 
 `tekstide` with no argument opens an empty Project Board with a field to type or paste a path into,
 and a **Browse...** button for choosing a folder. A project you opened before is remembered on the
