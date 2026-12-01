@@ -225,6 +225,138 @@ fn restricted_mode_rejects_misclassified_project_path_before_symlink_to_outside_
     cleanup_root(outside);
 }
 
+/// A `PathLookup` profile over reviewed system directories, for the
+/// lookup-order tests below.
+fn path_lookup_profile(command: &str, dirs: &[&Path]) -> AiCliProfile {
+    let mut profile = built_in_profile(&dirs[0].join(command));
+    profile.executable = AiCliExecutable::PathLookup {
+        command: command.to_owned(),
+        lookup_paths: dirs
+            .iter()
+            .map(|dir| ExecutableLookupPath::reviewed_system(*dir))
+            .collect(),
+        provenance: AiCliExecutableProvenance::SystemPathReviewed,
+    };
+    profile
+}
+
+/// Review 719/the shadow case: a candidate that exists but cannot run is
+/// skipped and the lookup carries on, as a shell's `PATH` lookup does -- a
+/// stale non-executable file in an earlier directory must not hide a
+/// working one in a later directory.
+#[test]
+fn lookup_skips_a_non_executable_first_match_and_resolves_the_runnable_second() {
+    let root = test_root("agent-lookup-skip-root");
+    let stale = test_root("agent-lookup-skip-stale");
+    let working = test_root("agent-lookup-skip-working");
+    non_executable_file(&stale, "ai-cli");
+    let runnable = executable_file(&working, "ai-cli");
+    let project = restricted_project(ProjectId::for_test(1), &root);
+    let profile = path_lookup_profile("ai-cli", &[&stale, &working]);
+    let request = request_for(&project, &profile);
+
+    let validation = AgentRunLaunchValidator
+        .validate(&project, &profile, &request)
+        .expect("a runnable later match must be found past a non-executable earlier one");
+
+    assert_eq!(
+        validation.executable_path(),
+        runnable.canonicalize().unwrap().as_path()
+    );
+    cleanup_root(root);
+    cleanup_root(stale);
+    cleanup_root(working);
+}
+
+/// The other half: skipping must not turn "nothing runnable anywhere"
+/// into success.
+#[test]
+fn lookup_still_refuses_when_the_only_match_is_not_executable() {
+    let root = test_root("agent-lookup-only-root");
+    let stale = test_root("agent-lookup-only-stale");
+    non_executable_file(&stale, "ai-cli");
+    let project = restricted_project(ProjectId::for_test(1), &root);
+    let profile = path_lookup_profile("ai-cli", &[&stale]);
+    let request = request_for(&project, &profile);
+
+    let error = AgentRunLaunchValidator
+        .validate(&project, &profile, &request)
+        .expect_err("a lookup that finds nothing runnable must refuse");
+
+    assert!(
+        matches!(
+            error,
+            AgentRunLaunchValidationError::ExecutableUnavailable { .. }
+        ),
+        "expected ExecutableUnavailable, got {error:?}"
+    );
+    cleanup_root(root);
+    cleanup_root(stale);
+}
+
+/// The boundary: only "cannot run" is skipped. A first-directory candidate
+/// that resolves into the workspace (here by symlink from a directory
+/// outside it) is a security refusal and stops the lookup, even though a
+/// later directory holds a runnable file.
+#[test]
+fn lookup_stops_at_a_first_candidate_that_resolves_into_the_workspace() {
+    let root = test_root("agent-lookup-stop-root");
+    let outside_first = test_root("agent-lookup-stop-first");
+    let outside_later = test_root("agent-lookup-stop-later");
+    let workspace_target = executable_file(&root, "ai-cli");
+    symlink(&workspace_target, outside_first.join("ai-cli")).expect("symlink should be created");
+    executable_file(&outside_later, "ai-cli");
+    let project = restricted_project(ProjectId::for_test(1), &root);
+    let profile = path_lookup_profile("ai-cli", &[&outside_first, &outside_later]);
+    let request = request_for(&project, &profile);
+
+    let error = AgentRunLaunchValidator
+        .validate(&project, &profile, &request)
+        .expect_err("a candidate resolving into the workspace must stop the lookup");
+
+    assert_eq!(
+        error,
+        AgentRunLaunchValidationError::WorkspaceLocalExecutableBlocked {
+            path: workspace_target.canonicalize().unwrap(),
+        }
+    );
+    cleanup_root(root);
+    cleanup_root(outside_first);
+    cleanup_root(outside_later);
+}
+
+/// Pins the ORDER, which is the security property: the workspace check
+/// runs before the runnable check, so a workspace-resolving candidate
+/// whose mode bits the workspace controls (here: not executable) still
+/// stops the lookup with the security refusal -- it is not skipped to the
+/// runnable file in the later directory.
+#[test]
+fn lookup_stops_at_a_workspace_resolving_candidate_even_when_it_is_not_executable() {
+    let root = test_root("agent-lookup-order-root");
+    let outside_first = test_root("agent-lookup-order-first");
+    let outside_later = test_root("agent-lookup-order-later");
+    let workspace_target = non_executable_file(&root, "ai-cli");
+    symlink(&workspace_target, outside_first.join("ai-cli")).expect("symlink should be created");
+    executable_file(&outside_later, "ai-cli");
+    let project = restricted_project(ProjectId::for_test(1), &root);
+    let profile = path_lookup_profile("ai-cli", &[&outside_first, &outside_later]);
+    let request = request_for(&project, &profile);
+
+    let error = AgentRunLaunchValidator
+        .validate(&project, &profile, &request)
+        .expect_err("a non-executable workspace candidate must still stop the lookup");
+
+    assert_eq!(
+        error,
+        AgentRunLaunchValidationError::WorkspaceLocalExecutableBlocked {
+            path: workspace_target.canonicalize().unwrap(),
+        }
+    );
+    cleanup_root(root);
+    cleanup_root(outside_first);
+    cleanup_root(outside_later);
+}
+
 #[test]
 fn restricted_mode_rejects_implicit_workspace_discovery_when_not_disabled() {
     let root = test_root("agent-discovery-blocked");
@@ -2618,6 +2750,18 @@ fn executable_file(root: &Path, name: &str) -> PathBuf {
     std::fs::set_permissions(&executable, permissions)
         .expect("test executable permissions should be set");
     executable
+}
+
+fn non_executable_file(root: &Path, name: &str) -> PathBuf {
+    std::fs::create_dir_all(root).expect("test directory should exist");
+    let file = root.join(name);
+    std::fs::write(&file, "#!/bin/sh\n").expect("test file should be written");
+    let mut permissions = std::fs::metadata(&file)
+        .expect("test file metadata should be readable")
+        .permissions();
+    permissions.set_mode(0o644);
+    std::fs::set_permissions(&file, permissions).expect("test file permissions should be set");
+    file
 }
 
 fn test_root(name: &str) -> PathBuf {

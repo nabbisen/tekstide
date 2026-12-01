@@ -934,8 +934,28 @@ fn resolve_executable(
 
                 let candidate = lookup_path.path.join(command);
                 if candidate.exists() {
-                    let canonical = canonical_executable(&candidate)?;
+                    // Skip a candidate that cannot run and carry on to the
+                    // next directory, as a shell's `PATH` lookup does -- a
+                    // stale, non-executable `~/.local/bin/claude` must not
+                    // hide a working `/usr/local/bin/claude`. **The order
+                    // here is the security property, not tidiness**: the
+                    // workspace check (`validate_executable_provenance`)
+                    // runs on every canonicalizable candidate *before* its
+                    // mode bits are consulted, and its refusal is a hard
+                    // stop. Under Restricted mode a candidate that resolves
+                    // into the workspace therefore stops the lookup
+                    // whatever its mode bits; a refusal that turned on mode
+                    // bits the workspace controls would be the wrong shape.
+                    // Canonicalization failing is a skip, not a stop:
+                    // nothing at that path runs, and no provenance can be
+                    // judged for it.
+                    let Ok(canonical) = candidate.canonicalize() else {
+                        continue;
+                    };
                     validate_executable_provenance(restricted, root, &canonical, *provenance)?;
+                    if !is_executable_file(&canonical) {
+                        continue;
+                    }
                     return Ok((canonical, *provenance));
                 }
             }
