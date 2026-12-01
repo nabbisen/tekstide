@@ -5189,11 +5189,13 @@ fn agent_run_launch_refusal_text_does_not_claim_nothing_was_found_for_a_non_exec
 /// `NoKnownWorkspaceDiscovery` (the default `AiCliProfile::new` sets) so
 /// the launch reaches executable resolution at all under the default
 /// `Restricted` test project -- isolating "no AI CLI found" from the
-/// trust gate proven above. Proves `agent_run_launch_refusal_text`
+/// trust gate proven elsewhere. Proves `agent_run_launch_refusal_text`
 /// renders response 218's own honest first-run message, not a generic
 /// one, for the refusal type a real Claude Code profile cannot currently
-/// reach (see the previous test) but the refusal machinery itself must
-/// still render correctly for.
+/// reach (see
+/// `a_real_workspace_discovery_refusal_writes_a_real_restricted_mode_blocked_record`,
+/// the trust-gate test this isolates itself from) but the refusal
+/// machinery itself must still render correctly for.
 #[test]
 fn agent_run_launch_refusal_text_renders_the_not_found_reason_honestly() {
     let mut app_shell = ApplicationShell::new();
