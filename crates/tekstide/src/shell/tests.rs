@@ -5193,9 +5193,11 @@ fn agent_run_launch_refusal_text_does_not_claim_nothing_was_found_for_a_non_exec
 /// renders response 218's own honest first-run message, not a generic
 /// one, for the refusal type a real Claude Code profile cannot currently
 /// reach (see
+/// `agent_run_launch_shell_input_switches_to_terminal_immersion_and_shows_the_real_trust_refusal`,
+/// the primary trust-gate test this isolates itself from, and
 /// `a_real_workspace_discovery_refusal_writes_a_real_restricted_mode_blocked_record`,
-/// the trust-gate test this isolates itself from) but the refusal
-/// machinery itself must still render correctly for.
+/// which builds on it) but the refusal machinery itself must still
+/// render correctly for.
 #[test]
 fn agent_run_launch_refusal_text_renders_the_not_found_reason_honestly() {
     let mut app_shell = ApplicationShell::new();
