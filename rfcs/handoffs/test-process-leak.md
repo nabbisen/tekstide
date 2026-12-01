@@ -101,6 +101,8 @@ code change (`gh run rerun` on the same commit, both `gate` and `macos-measureme
 document's own established "disclose, don't chase" threshold for a single occurrence, same method as
 every prior recurrence in this row. |
 
+| *(unknown -- no test could be named)* | **New row, 2026-12-01 (review 720)** -- `macos-measurement`, run 46608786772 on `a0c60e0` (comment-only). `cargo test --workspace --all-targets --no-fail-fast` hung for 32 min 41 s until the 30-minute job timeout cancelled it; the job's log was not kept, so the stuck test is unknown. Not attributed to the commit. **Open: watch for a second occurrence; a step-level timeout should keep the log that names the test.** See the dated section at the end. |
+
 ## 2026-11-07, later the same day -- the `left: 43` is the input line's own echo, and that is a mechanism, not a load story
 
 **Third occurrence of
@@ -5311,3 +5313,31 @@ state-asserting text this project keeps paying for -- the four crossings belong 
 history), and **say what would reopen it** -- a macOS runner with bounded load, or a measurement
 that does not divide two timings -- so this does not become a permanent exemption nobody can
 re-examine.
+
+## 2026-12-01 (review 720) -- a macOS whole-suite hang on a comment-only commit, and the log that a job timeout throws away
+
+**What happened.** CI run `46608786772`, on `a0c60e0`, changed only a doc comment in
+`crates/tekstide/src/shell/tests.rs`. Its `gate` job passed. Its `macos-measurement` job built in
+2 min (08:38:46 -> 08:40:48 UTC), then sat in `cargo test --workspace --all-targets --no-fail-fast`
+until the job's 30-minute timeout cancelled it at 09:13:29 UTC. That is 32 min 41 s in a step
+that ordinarily takes about 3 min. The eleven `ci` runs before it, back to `31a648a`, were all
+`success`.
+
+**Which test hung is unknown, and cannot be found out.** The job log does not exist:
+`gh run view --job 142508323924 --log` answers "log not found", and the run's own log archive
+holds only the `gate` job. A job cancelled by `timeout-minutes` loses the output that would have
+named the test. `cargo test` prints "has been running for over 60 seconds" for a stuck test, but
+that line is now gone. Its row above therefore names no test. It is recorded, row and dated entry, so
+that a second occurrence is recognised as a second one.
+
+**The instrument gap, for the dev team (CI change; verify on CI, not locally).** Give the macOS
+test step its own `timeout-minutes`, shorter than the job's 30 (for example 15). A hung suite then
+fails as a step: the job goes on to its post steps, and the log should be uploaded with the stuck
+test named. Whether GitHub keeps that log is the property to confirm. Until that is shown, the
+remedy is a hypothesis. Do not stretch the job timeout instead: review 598's 5-hour block is why
+the 30 exists.
+
+**Not attributed to `a0c60e0`.** Comment text cannot change behaviour, and the same commit's Linux
+suite was green. **Watch condition:** a second macOS test-step hang, or a step timeout once one
+exists, means a real hang in code both runs share. Then take the test's name from the surviving log
+and put it in this row.
