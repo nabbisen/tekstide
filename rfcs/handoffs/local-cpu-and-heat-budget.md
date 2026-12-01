@@ -101,7 +101,10 @@ the recommendations below are kept as the reasoning that preceded them.** How th
   that waits, throttles, pauses and reports". Here the CPU sensor is `k10temp`'s **`Tctl`**, with
   per-die `Tccd1`/`Tccd2`. The two dies can differ by about 40 °C — measured at the same moment:
   `Tccd1` 87.6 °C and `Tccd2` 48.4 °C — so a guard must read the hottest (`Tctl`), never an
-  average.
+  average. **Since 2026-12-01 the script exists:** `rfcs/handoffs/heat-guard.sh` (`37f6069`,
+  review 722). Review 722 also found a gap in this project's own throttling. `nice -n 19` is
+  relative, and the shells here run at niceness −4, so every "lowest priority" run before review
+  722 ran at 15. Review 722 requires the guard to set an absolute 19.
 - **The release checklist's local runs are the allowed kind**: re-running the measurement harness,
   the release build, and the Run It gate are "what CI can't". They are now throttled and must report
   duration and peak temperature.
