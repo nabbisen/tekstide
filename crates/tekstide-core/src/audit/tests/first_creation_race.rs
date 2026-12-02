@@ -131,7 +131,7 @@ fn release_both(mut a: ReadyProbe, mut b: ReadyProbe) -> (String, String) {
 /// reproduction.
 ///
 /// **Proven pre-fix by running this exact test in isolation, not through
-/// `ablate.sh`.** `ablate.sh` invokes `cargo test --workspace --all-targets`,
+/// `ablate.sh`.** `ablate.sh` then invoked `cargo test --workspace --all-targets`,
 /// which runs this test alongside the rest of the suite; that concurrent
 /// activity perturbs the precise, low-noise timing this specific SQLite
 /// multi-process busy-handler livelock needs to manifest, and across
@@ -143,9 +143,10 @@ fn release_both(mut a: ReadyProbe, mut b: ReadyProbe) -> (String, String) {
 /// (`assert!(candidate.is_file(), ...)` above) that reads the same on both
 /// sides of the fix -- and, since a hand-reverted call site is a dirty tree
 /// `ablate.sh` itself refuses for good reason, in a disposable `git
-/// worktree` (the recipe `ablate.sh`'s own header now carries) rather than a
-/// manual edit-and-restore on the real one. Recorded in `qa-evidence.md`,
-/// not only here.
+/// worktree` (the recipe `ablate.sh`'s header carried when this was written;
+/// it has since been replaced by `ablate.sh`'s narrow in-place mode, whose
+/// header says why there is no worktree) rather than a manual edit-and-restore
+/// on the real one. Recorded in `qa-evidence.md`, not only here.
 #[test]
 fn two_real_processes_racing_to_create_the_store_both_succeed() {
     for attempt in 0..20 {

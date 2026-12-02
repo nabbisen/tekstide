@@ -78,8 +78,8 @@ before it. The order was the error.
   **and** SHA-256; no `paths:` filter without the reasoning that file already gives. A new workflow
   that relaxes any of these is a regression, not a shortcut.
 - Evidence under `evidence/pr-029-<slice>/`, paths relative to the repository root.
-- Ablations needing isolation go in a disposable `git worktree` — `ablate.sh`'s header has the
-  recipe and the cases the script cannot see.
+- Ablations run in place through `ablate.sh`, narrowed with `-p <crate>` and a test filter. Its
+  header says why there is no worktree, and what to do when a defect still cannot be seen that way.
 - The gate is `rfcs/handoffs/release-checklist.md`, which this RFC **adds to** and does not shrink.
 
 ## What this pack does not decide

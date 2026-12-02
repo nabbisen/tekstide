@@ -30,6 +30,8 @@ for run in 1 2 3; do cargo test --workspace > "test-run-$run.log" 2>&1; done
 - **Ablate with `rfcs/handoffs/ablate.sh`, on a clean tree.** It refuses to run unless `git status
   --porcelain` is empty, so the `git checkout --` that restores the file can only discard the ablation.
   Twice a hand-run restore discarded uncommitted work; the script makes "commit first" mechanical.
+  Name the scope with `-p <crate>` (plus a test-name filter); it refuses a whole-workspace run, which
+  is CI's job.
 - **Every intermittent failure you see gets a dated entry** in
   [rfcs/handoffs/test-process-leak.md](rfcs/handoffs/test-process-leak.md), even if it is already
   known. A flake mentioned and not recorded is lost.

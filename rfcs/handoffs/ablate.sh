@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ablation runner: proves a test can fail, without being able to lose work.
 #
-#   rfcs/handoffs/ablate.sh <label> <file> <old-text> <new-text> [cargo test args...]
+#   rfcs/handoffs/ablate.sh <label> <file> <old-text> <new-text> -p <crate> [test-name-filter...]
 #
 # It **refuses to run unless `git status --porcelain` is empty**, so the
 # `git checkout -- <file>` that restores the file afterwards can only ever
@@ -12,47 +12,110 @@
 # Prints the failing test names and restores the file, whatever the result.
 #
 # ---------------------------------------------------------------------------
-# WHEN THIS SCRIPT IS THE WRONG INSTRUMENT (added 2026-10-11, RFC-059 review 527)
+# NARROW BY DEFAULT (0.43.0 work order item 2, 2026-12-02)
 #
-# It always runs `cargo test --workspace --all-targets`, so the whole suite runs
-# concurrently. **Some defects are masked by that concurrency.** RFC-059's own
-# first-creation race is a SQLite multi-process busy-handler livelock that needs
-# low-noise timing: through this script it did not reproduce in five attempts,
-# and in isolation it failed 5 of 5. A green run here is then not evidence the
-# check cannot fail -- it is evidence this instrument cannot see it.
+# The caller MUST name the scope: `-p <crate>` (or `--package <crate>`), plus an
+# optional test-name filter, e.g.
 #
-# Do NOT answer that by editing a dirty tree by hand. The whole point of the
-# clean-tree refusal above is that "the dirty state was only my deliberate
-# one-line change" is the vigilance argument this check exists to replace.
+#   rfcs/handoffs/ablate.sh "no skip" crates/tekstide-core/src/agent/launch.rs \
+#       'if !is_executable_file(&canonical) {' 'if is_executable_file(&canonical) {' \
+#       -p tekstide-core lookup_
 #
-# Use a throwaway worktree instead. It is isolated, the main tree is never
-# dirty, and nothing you have not committed can be lost:
+# Without a scope it refuses with this usage text. `--workspace` / `--all` /
+# `--exclude` are refused too, and there is deliberately **no** whole-workspace
+# form (no `--i-am-ci` escape hatch either): the owner's Local Machine Resource
+# Rules forbid a local whole-workspace suite because CI runs it on the same
+# commit, and this script used to always run one (`cargo test --workspace
+# --all-targets`) for questions as narrow as "does this one guard go red?". A
+# whole-workspace ablation is CI's job, as the containment Standing Watch
+# already is each release (real CI pushes: an ablation commit, then its exact
+# revert).
 #
-#   WT=$(mktemp -d)/wt
-#   git worktree add -q --detach "$WT" HEAD
-#   # edit the ablation into $WT, then, inside it:
-#   #   cargo build -p <crate> --bins        # helper [[bin]]s: `--lib` does not build them
-#   #   cargo test -p <crate> --lib <test>   # the narrow, low-noise invocation
-#   git worktree remove --force "$WT"
+# The cargo run goes through `heat-guard.sh` (same directory): it waits for the
+# machine to be cool and idle, runs at niceness 19, caps jobs/threads, and
+# reports duration and peak Tctl. This script does NOT pass `--pause-on-heat`:
+# it runs tests, and freezing timing-bound tests mid-run gives false reds.
 #
-# The `--bins` step is not optional: a test that spawns a helper binary fails
-# with "expected the <name> binary at .../target/debug/<name>" when it was not
-# built, which looks exactly like the defect failing and is not.
+# IN-PLACE ONLY. NO WORKTREE. Do not "optimise" this back into a throwaway
+# worktree, however tempting a narrow run makes it look:
+#  - Restoring with `git checkout -- <file>` rewrites the file, so it gets a new
+#    mtime and the next build recompiles it. That is the property a worktree
+#    that shared this checkout's `target/` lost in review 720: cargo's
+#    fingerprints use paths relative to the package, so it judged the worktree's
+#    ABLATED test binary fresh in the main checkout and ran it, giving the
+#    reviewer false reds. With a different ablation the same reuse gives a false
+#    GREEN. The danger is to whoever runs the tests next.
+#  - A worktree with its own target directory avoids that, but costs a full
+#    dependency rebuild, which is exactly the heat this script exists to avoid.
+#  - A linked worktree's `.git` is a *file*, so
+#    `real_repository_filesystem_scan_cost_headless_benchmark` (which asserts it
+#    is measuring a real repository) fails there deterministically: a failure
+#    that is the instrument, not the ablation.
 #
-# **Keep the invocation narrow in a worktree, and never read a workspace-wide
-# run there as clean or dirty evidence** (added 2026-10-14, RFC-029 review 553).
-# A linked worktree's own `.git` is a *file* (`gitdir: ...`), not a directory, so
-# `real_repository_filesystem_scan_cost_headless_benchmark` -- which asserts it
-# is measuring a real repository before it will report a number -- fails there
-# **3 of 3, deterministically**, exactly as `release-checklist.md` already
-# records it failing from an unpacked package. That is the test doing its job in
-# both places. But it means `cargo test --workspace` inside a worktree always
-# reports one failure that is the instrument, not the ablation, and a summary
-# that counts failures rather than naming them reads it as the ablated check
-# failing. Name the failing tests; the count is not the finding.
+# WHEN THIS SCRIPT IS THE WRONG INSTRUMENT (added 2026-10-11, RFC-059 review 527;
+# rewritten 2026-12-02)
+#
+# Some defects are masked by concurrent noise. RFC-059's first-creation race is
+# a SQLite multi-process busy-handler livelock that needs low-noise timing:
+# through the old whole-workspace run it did not reproduce in five attempts, and
+# in isolation it failed 5 of 5. The narrow mode is the answer to most of that:
+# `-p tekstide-core two_real_processes` runs essentially that one test, and
+# `--all-targets` builds the helper `[[bin]]`s it spawns (the old advice to run
+# `cargo build -p <crate> --bins` first was needed only for a `--lib` run; do not
+# pass `--lib` for a test that spawns a helper binary, or it fails with
+# "expected the <name> binary at .../target/debug/<name>", which looks exactly
+# like the defect failing and is not).
+#
+# If a defect still cannot be seen through a narrow in-place run, **do not**
+# improvise a worktree and do not edit a dirty tree by hand (the clean-tree
+# refusal above exists to replace the "the dirty state was only my deliberate
+# one-line change" argument). File a review request that says what could not be
+# seen and why; the reviewer decides where it runs.
+#
+# Name the failing tests; the count is not the finding.
 # ---------------------------------------------------------------------------
 set -u
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: ablate.sh <label> <file> <old-text> <new-text> -p <crate> [test-name-filter...]
+
+  <old-text> must occur in <file>; its first occurrence is replaced by <new-text>.
+  -p <crate> (or --package <crate>) is REQUIRED: the scope is named, never the whole workspace.
+  Anything after the scope is passed to `cargo test` (a test-name filter, `--test <binary>`...).
+  --workspace / --all / --exclude are refused: a whole-workspace ablation is CI's job.
+USAGE
+}
+
+if [ $# -lt 4 ]; then
+  usage
+  exit 2
+fi
 label=$1; file=$2; old=$3; new=$4; shift 4
+
+# The scope must be named, before anything is touched. Stop at `--`: what follows is for the
+# test harness, not cargo.
+scoped=0
+for arg in "$@"; do
+  case $arg in
+    --) break;;
+    --workspace|--all|--exclude|--exclude=*)
+      echo "ablate.sh: refusing -- '$arg' asks for the whole workspace; that is CI's job (see the header)." >&2
+      usage
+      exit 2;;
+    -p|--package|--package=*|-p?*) scoped=1;;
+  esac
+done
+if [ "$scoped" -eq 0 ]; then
+  echo "ablate.sh: refusing -- no scope named. Pass -p <crate> (the whole workspace is CI's job)." >&2
+  usage
+  exit 2
+fi
+
+here=$(dirname "$(readlink -f "$0")")
+guard="$here/heat-guard.sh"
+[ -x "$guard" ] || { echo "ablate.sh: refusing -- $guard is not executable" >&2; exit 2; }
+
 cd "$(git rev-parse --show-toplevel)" || exit 2
 if [ -n "$(git status --porcelain)" ]; then
   echo "ablate.sh: refusing -- the working tree is not clean (commit first):" >&2
@@ -71,24 +134,67 @@ then
   git checkout -- "$file"
   exit 2
 fi
+# From here the file is ablated. Whatever happens next -- an error, a signal, a bug in this
+# script -- put it back: an ablated file left behind is the failure this script exists to
+# prevent. (The explicit restore at the end stays, so its clean-tree check can report.)
+relay_fifo=
+guard_pid=
+interrupted=0
+trap 'git checkout -- "$file" 2>/dev/null; [ -n "$relay_fifo" ] && rm -f "$relay_fifo"' EXIT
+# A signal is passed to the guard (which forwards it to cargo once cargo is running); the
+# script then falls through to the restore below instead of dying with the file ablated.
+trap 'interrupted=1; [ -n "$guard_pid" ] && kill -TERM "$guard_pid" 2>/dev/null' INT TERM HUP
 echo "=== $label"
 # The whole run goes to a log first, so **the filter below can never be the only
 # copy of the evidence**: the failing names are for reading, and the assertion
 # messages -- what actually failed, and with which values -- are printed after
 # them and kept in full in the log. (RFC-055 review 433: a test failed in an
 # ablation run and the filter kept the name and lost the message.)
+#
+# The guard's own lines ("waiting for ...", "starting ...") go to the terminal as they
+# happen, since a wait can last many minutes, and ALSO into the log; cargo's output goes
+# to the log only. The guard's report is printed after the failing names.
 log="$(git rev-parse --show-toplevel)/target/ablate-last.log"
 mkdir -p "$(dirname "$log")"
-cargo test --workspace --all-targets --no-fail-fast "$@" > "$log" 2>&1
-grep -E "^test .*FAILED|^error(\[|:)" "$log" \
-  | sed 's/^test //; s/ \.\.\. FAILED//' \
-  | grep -v "^error: test failed\|^error: [0-9]* targets\? failed"
-if grep -q "panicked at" "$log"; then
-  echo "--- assertion messages (full output: $log)"
-  grep -E "panicked at" -A3 "$log" | grep -v "^--$" | grep -v "RUST_BACKTRACE" | head -60
+: > "$log"
+relay_fifo="$log.guard-stderr"
+rm -f "$relay_fifo"
+mkfifo "$relay_fifo" || exit 2
+( tee -a "$log" < "$relay_fifo" | grep --line-buffered '^heat-guard\.sh:' >&2 ) &
+relay_pid=$!
+"$guard" -- cargo test --all-targets --no-fail-fast "$@" >> "$log" 2> "$relay_fifo" &
+guard_pid=$!
+# `wait` returns early when a trapped signal arrives; keep waiting until the guard is gone.
+guard_rc=0
+while kill -0 "$guard_pid" 2>/dev/null; do
+  wait "$guard_pid"
+  guard_rc=$?
+done
+wait "$relay_pid"   # the log must be complete before it is read
+rm -f "$relay_fifo"
+started=1
+grep -q '^heat-guard\.sh: starting' "$log" || started=0
+if [ "$started" -eq 0 ]; then
+  # The guard refused, or gave up waiting: no test ran. That must not read as "nothing failed".
+  echo "ablate.sh: THE TESTS DID NOT RUN -- the guard exited $guard_rc before starting them (see its message above)." >&2
+else
+  grep -E "^test .*FAILED|^error(\[|:)" "$log" \
+    | sed 's/^test //; s/ \.\.\. FAILED//' \
+    | grep -v "^error: test failed\|^error: [0-9]* targets\? failed"
+  if grep -q "panicked at" "$log"; then
+    echo "--- assertion messages (full output: $log)"
+    grep -E "panicked at" -A3 "$log" | grep -v "^--$" | grep -v "RUST_BACKTRACE" | head -60
+  fi
+  echo "--- guard report"
+  awk '/^heat-guard\.sh: report/ { p = 1 } p' "$log"
 fi
 git checkout -- "$file"
 if [ -n "$(git status --porcelain)" ]; then
   echo "ablate.sh: the tree is not clean after restoring $file" >&2
   exit 3
 fi
+if [ "$interrupted" -eq 1 ]; then
+  echo "ablate.sh: interrupted; $file restored." >&2
+  exit 130
+fi
+[ "$started" -eq 1 ] || exit 4
