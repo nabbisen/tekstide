@@ -1,6 +1,6 @@
 ---
 title: "Dependency licence gate: cargo-deny in CI, under the owner's licence policy"
-status: "**Scoped 2026-12-02 by the reviewer**, at `05bfb40`, on the owner's licence decision of the same day. This is work-order item 5 (`0.43.0-work-order.md`). Not started."
+status: "**Scoped 2026-12-02 by the reviewer**, at `05bfb40`, on the owner's licence decision of the same day. This is work-order item 5 (`0.43.0-work-order.md`). The dual-licence reading was confirmed by the owner the same day. Not started."
 target_milestone: "M14"
 created: "2026-12-02"
 ---
@@ -38,8 +38,13 @@ rule people have to remember.
   We take `self_cell` under Apache-2.0 and `r-efi` under MIT or Apache-2.0. No GPL or LGPL term
   applies to us. **`self_cell` cannot be avoided:** `cosmic-text` requires it, and `cosmic-text` is
   the text engine of `iced`, our GUI substrate. If the owner meant "never, even as an unused
-  alternative", the substrate itself is excluded. **This reading therefore needs the owner's
-  confirmation**, and the gate below is built on it.
+  alternative", the substrate itself is excluded.
+
+  **Confirmed by the owner, 2026-12-02:** "pure GPL and pure LGPL are never permitted in this
+  project." So the rule refuses a crate whose *only* terms are GPL-family. A crate that also offers
+  a permissive alternative is used under that alternative. `cargo-deny` evaluates an `OR`
+  expression this way: it passes when one alternative is on the allow-list. The guard test in step 4
+  of "The work" still keeps every `GPL`-containing identifier off the allow-list itself.
 
 ## Measured inventory (`cargo metadata --locked`, all targets, at `05bfb40`)
 
@@ -86,7 +91,7 @@ alternatives above. **No MPL-2.0 crate is in the graph today.**
 - The CI job is green on the push. Name the run id.
 - **Ablation, one local `cargo deny` run each, no cargo build:**
   - remove `Zlib` from the allow-list: the job fails, naming the three `Zlib`-only crates;
-  - add `GPL-2.0-only` to the allow-list: the guard test from item 4 goes red.
+  - add `GPL-2.0-only` to the allow-list: the guard test from step 4 of "The work" goes red.
 - `cargo deny` is not a build, but run it through `heat-guard.sh` anyway, since the rules apply to
   every local run.
 
