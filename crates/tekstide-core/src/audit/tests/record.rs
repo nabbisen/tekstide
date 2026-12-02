@@ -95,6 +95,33 @@ fn authorization_shapes_require_operation_ids() {
     assert_invalid_family(close);
 }
 
+/// RFC-079: the validator's `_ => false` arm is what would make a close with nothing to
+/// confirm an *invalid* record, so `AuditStore::append` would refuse to write it at all --
+/// and no compiler warning says so. This pins both halves: accepted with its `operation_id`,
+/// refused without, and refused in every family that has no such outcome.
+#[test]
+fn nothing_to_confirm_is_a_safe_close_second_phase_and_nowhere_else() {
+    safe_close_nothing_to_confirm().validate().unwrap();
+
+    let mut without_operation = safe_close_nothing_to_confirm();
+    without_operation.operation_id = None;
+    assert_invalid_family(without_operation);
+
+    for mut other in [
+        project_added(),
+        trust_revoke(),
+        paste_blocked(),
+        restricted_mode_blocked(),
+        root_blocked(),
+        config_reduce_applied(),
+        transcript_purge(),
+        store_recovery(),
+    ] {
+        other.outcome = AuditOutcome::NothingToConfirm;
+        assert_invalid_family(other);
+    }
+}
+
 #[test]
 fn audit_references_accept_identifiers_and_reject_content_or_paths() {
     assert_eq!(
@@ -125,6 +152,7 @@ fn valid_family_records() -> Vec<DurableAuditRecordV1> {
         root_blocked(),
         safe_close_authorized(),
         safe_close_cancelled(),
+        safe_close_nothing_to_confirm(),
         config_increase_authorized(),
         config_reduce_applied(),
         transcript_purge(),
@@ -318,6 +346,14 @@ fn safe_close_cancelled() -> DurableAuditRecordV1 {
     record.outcome = AuditOutcome::Cancelled;
     record.operation_id = None;
     record.reason_code = Some(AuditReasonCode::UserCancelled);
+    record
+}
+
+/// RFC-079: phase two of a close that went through with no session to check. Carries the
+/// `operation_id` `Applied`/`Failed` carry.
+fn safe_close_nothing_to_confirm() -> DurableAuditRecordV1 {
+    let mut record = safe_close_authorized();
+    record.outcome = AuditOutcome::NothingToConfirm;
     record
 }
 

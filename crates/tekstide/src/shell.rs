@@ -41,6 +41,7 @@ use iced::widget::{center, column, container, opaque, row, scrollable, stack};
 use iced::{Background, Border, Element, Length, Subscription, Task, keyboard};
 
 use tekstide_core::audit::AuditedAgentRunIdentity;
+use tekstide_core::audit::TerminalSessionConfirmation;
 use tekstide_core::command::AppCommand;
 use tekstide_core::domain::{TerminalId, TerminalStatus};
 use tekstide_core::navigation::{KeybindingPolicy, NavigationAction};
@@ -6094,10 +6095,10 @@ fn apply_project_close_confirmation(state: &mut State, modal: &ProjectCloseModal
             // extension of the same rule: nothing was terminated, so
             // there is nothing here to have confirmed or to notify
             // about either -- `NothingToCheck`, not a hopeful `Confirmed`.
-            // `&& closed` below (via `for_audit_record`) makes the audit
-            // bool's own choice inert *today* (`closed` is `false` on
-            // this branch either way), but the value is also correct on
-            // its own, where a hopeful default is not -- the same shape
+            // `closed` is `false` on this branch, and the producer maps a close that
+            // did not complete to `Failed` whatever the check found (RFC-079 D2), so
+            // the audit record does not depend on this value here -- but the value is
+            // also correct on its own, where a hopeful default is not: the same shape
             // review 490's own data-loss defect came from.
             (TerminalSessionConfirmation::NothingToCheck, false)
         } else {
@@ -6115,11 +6116,15 @@ fn apply_project_close_confirmation(state: &mut State, modal: &ProjectCloseModal
         tekstide_core::audit::AuditCoordinator::new(store, &mut state.audit_health)
             .record_safe_close_decision(
                 project_id.clone(),
+                // RFC-079 D2: the three-state value and whether the close completed go to
+                // the producer as they are -- no `for_audit_record() && closed` collapse
+                // to a bool here, which is what recorded a close with nothing to check as
+                // `Failed`. The mapping to an outcome, including a close that did not
+                // complete, is core's (`safe_close_closed_outcome`).
                 tekstide_core::audit::SafeCloseDecision::Closed {
                     operation_id,
-                    terminal_session_confirmed_empty: terminal_session_confirmation
-                        .for_audit_record()
-                        && closed,
+                    terminal_session: terminal_session_confirmation,
+                    close_completed: closed,
                 },
             );
     }
@@ -6128,7 +6133,7 @@ fn apply_project_close_confirmation(state: &mut State, modal: &ProjectCloseModal
     // went through and at least one live terminal was checked and could
     // not be confirmed empty -- never on a refused close (nothing was
     // terminated) and never on the vacuous "nothing to check" case
-    // (`TerminalSessionConfirmation::should_notify`'s own doc).
+    // (`containment_notice_warranted`'s own doc).
     //
     // **Why this combination has no integration test, checked rather
     // than assumed untestable.** `closed` becomes `true` only once
@@ -6147,7 +6152,7 @@ fn apply_project_close_confirmation(state: &mut State, modal: &ProjectCloseModal
     // own `test-process-leak.md` already treats as intermittent at the
     // layer below this one, not something a fast unit test can force
     // deterministically. Covered instead at the two boundaries that
-    // *are* deterministic: `TerminalSessionConfirmation::should_notify`'s
+    // *are* deterministic: `containment_notice_warranted`'s
     // own exhaustive unit test, and the vacuous case this decision was
     // written to fix.
     //
@@ -6158,7 +6163,7 @@ fn apply_project_close_confirmation(state: &mut State, modal: &ProjectCloseModal
     // above start reaching `closed == true` un-transitioned, and this
     // whole comment's reasoning needs rechecking rather than assumed
     // still true.
-    if closed && terminal_session_confirmation.should_notify() {
+    if closed && containment_notice_warranted(terminal_session_confirmation) {
         state.containment_notice = Some(ContainmentNotice);
     }
 
@@ -6228,65 +6233,25 @@ fn terminated_outcome_and_session_confirmation(
     (outcome, confirmed)
 }
 
-/// The containment watch's product decision (`release-checklist.md`,
-/// 2026-11-18): what a project close learned about its own live
-/// terminal sessions, as a three-way distinction a single `bool`
-/// accumulator could not make. That gap was real, not hypothetical:
-/// `terminate_project_live_work`'s own accumulator used to initialise
-/// at `true` and never correct it when `live_terminal_ids` was empty --
-/// a project whose only live work is an active agent run with no
-/// terminal of its own (`running_processes`, `project/session.rs`)
-/// opens the close's confirmation modal, runs the loop zero times, and
-/// returned the hopeful default as if every session had been checked
-/// and confirmed empty.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TerminalSessionConfirmation {
-    /// No live terminal needed checking at all (including: no project
-    /// found by this id). Not a claim of confirmation or its absence --
-    /// there was nothing here to confirm.
-    NothingToCheck,
-    /// At least one live terminal was checked, and every one's session
-    /// was confirmed empty.
-    Confirmed,
-    /// At least one live terminal was checked, and at least one
-    /// session could not be confirmed empty -- a real survivor, a
-    /// missing pane, or the enumeration itself failing all read the
-    /// same here. The distinction between those is not something the
-    /// one user-facing surface this feeds needs: "say what is known,
-    /// not more" (the containment-watch decision's own constraint)
-    /// means this notice says only that the session could not be ruled
-    /// empty, never which of the three reasons applied.
-    NotConfirmed,
-}
-
-impl TerminalSessionConfirmation {
-    /// The audit record's own bool. `false` for every variant except
-    /// [`Self::Confirmed`] -- restoring D11 (review 501)'s own rule,
-    /// whose comment this type's introduction deleted while reversing
-    /// it: "a value that is wrong but currently masked is exactly the
-    /// shape that produced review 490's own data-loss defect." An
-    /// earlier version of this method read `NothingToCheck` as `true`,
-    /// correct in the one record it reaches today only because
-    /// `&& closed` (`apply_project_close_confirmation`) happens to be
-    /// `false` on that branch -- masked, not honest, and exactly what
-    /// D11 named. `false` here is also what makes the vacuous case (an
-    /// active agent run with no terminal of its own, so the loop in
-    /// `terminate_project_live_work` never runs) stop writing
-    /// `terminal_session_confirmed_empty: true` to the durable record
-    /// for a close where no enumeration ever ran. (Review 695 Required
-    /// 2.)
-    fn for_audit_record(self) -> bool {
-        matches!(self, Self::Confirmed)
-    }
-
-    /// Whether this outcome should raise [`ContainmentNotice`] --
-    /// exactly the one case the containment-watch decision names: "a
-    /// session we tried to empty had survivors, or could not be ruled
-    /// empty." Never on `NothingToCheck` (the decision's own "do not
-    /// fire on the benign cases" -- a project with no live terminal was
-    /// never promised anything to confirm) and never on `Confirmed`.
-    fn should_notify(self) -> bool {
-        matches!(self, Self::NotConfirmed)
+/// Whether a close's [`TerminalSessionConfirmation`] should raise [`ContainmentNotice`] --
+/// exactly the one case the containment-watch decision (`release-checklist.md`, 2026-11-18)
+/// names: "a session we tried to empty had survivors, or could not be ruled empty." Never on
+/// `NothingToCheck` (the decision's own "do not fire on the benign cases" -- a project with no
+/// live terminal was never promised anything to confirm) and never on `Confirmed`.
+///
+/// **The type itself lives in `tekstide_core::audit` (RFC-079 D2), defined once and used
+/// here, not mirrored.** It used to be defined in this file, with a `for_audit_record() ->
+/// bool` that collapsed the three states one call before the audit record was written; that
+/// collapse is what recorded a close with nothing to check as `Failed`. The audit mapping
+/// is now core's job (`safe_close_closed_outcome`), over the three states, so there is no
+/// bool left here to collapse them into. Exhaustive, no wildcard: a fourth state must decide
+/// here whether it notifies.
+fn containment_notice_warranted(confirmation: TerminalSessionConfirmation) -> bool {
+    match confirmation {
+        TerminalSessionConfirmation::NotConfirmed => true,
+        TerminalSessionConfirmation::NothingToCheck | TerminalSessionConfirmation::Confirmed => {
+            false
+        }
     }
 }
 
@@ -14722,7 +14687,7 @@ mod audit_view {
 
     /// The outcome filter cycle's own list -- same guard as
     /// [`ALL_FAMILIES`], via [`outcome_cycle_index`].
-    pub(super) const ALL_OUTCOMES: [AuditOutcome; 10] = [
+    pub(super) const ALL_OUTCOMES: [AuditOutcome; 11] = [
         AuditOutcome::Requested,
         AuditOutcome::Authorized,
         AuditOutcome::Applied,
@@ -14733,6 +14698,7 @@ mod audit_view {
         AuditOutcome::Cancelled,
         AuditOutcome::Completed,
         AuditOutcome::Anomaly,
+        AuditOutcome::NothingToConfirm,
     ];
 
     /// Exhaustive by design (no wildcard) -- the real compile-time guard
@@ -14771,6 +14737,7 @@ mod audit_view {
             AuditOutcome::Cancelled => 7,
             AuditOutcome::Completed => 8,
             AuditOutcome::Anomaly => 9,
+            AuditOutcome::NothingToConfirm => 10,
         }
     }
 
@@ -15285,6 +15252,7 @@ mod audit_view {
             AuditOutcome::Cancelled => "cancelled",
             AuditOutcome::Completed => "completed",
             AuditOutcome::Anomaly => "anomaly",
+            AuditOutcome::NothingToConfirm => "nothing_to_confirm",
         }
     }
 

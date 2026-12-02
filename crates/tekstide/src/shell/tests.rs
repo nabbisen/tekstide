@@ -15368,26 +15368,88 @@ fn confirming_the_close_terminates_the_real_process_and_removes_the_project() {
     );
 }
 
-/// The containment watch's product decision (`release-checklist.md`,
-/// 2026-11-18): `TerminalSessionConfirmation`'s own two derived facts,
-/// exhaustively, for all three variants. **`for_audit_record` is `true`
-/// for exactly one variant, `Confirmed` (review 695 Required 2) --**
-/// restoring D11 (review 501)'s own rule that a value "wrong but
-/// currently masked" is not acceptable even where nothing branches on
-/// it today. `should_notify` must fire on exactly one of the three,
-/// `NotConfirmed`.
+/// The containment watch's product decision (`release-checklist.md`, 2026-11-18): the notice
+/// fires on exactly one of the three [`TerminalSessionConfirmation`] states, `NotConfirmed`,
+/// exhaustively. (This test used to also pin `for_audit_record()`, the bool the audit record
+/// was built from, `true` for exactly `Confirmed` per review 695 Required 2. That method is
+/// gone -- RFC-079 D2: the three states reach the producer unchanged, so the property is now
+/// pinned where the mapping lives, by `every_safe_close_combination_is_recorded_as_the_
+/// outcome_the_table_states` in `tekstide-core`, and by the real-path test below.)
 #[test]
-fn terminal_session_confirmation_derives_the_audit_bool_and_the_notice_correctly() {
+fn the_containment_notice_is_warranted_only_for_a_session_that_could_not_be_confirmed() {
     use super::TerminalSessionConfirmation::{Confirmed, NotConfirmed, NothingToCheck};
 
-    assert!(!NothingToCheck.for_audit_record());
-    assert!(!NothingToCheck.should_notify());
+    assert!(!super::containment_notice_warranted(NothingToCheck));
+    assert!(!super::containment_notice_warranted(Confirmed));
+    assert!(super::containment_notice_warranted(NotConfirmed));
+}
 
-    assert!(Confirmed.for_audit_record());
-    assert!(!Confirmed.should_notify());
+/// RFC-079 D4, the vacuous state **through the real production path** (the core test pins
+/// the mapping; this pins that the GUI actually reaches it): a project with no live terminal
+/// is closed by `apply_project_close_confirmation`, which calls the real
+/// `terminate_project_live_work` (-> `NothingToCheck`), the real `close_project` (the project
+/// goes), and the real producer into a real store. The close's second record must be
+/// `NothingToConfirm` -- **not `Failed`**, which is what this exact path wrote before
+/// RFC-079 -- and the containment notice must stay down (nothing was promised).
+#[test]
+fn closing_a_project_with_no_live_terminal_records_nothing_to_confirm_not_failed() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-nothing-to-confirm"));
+    let mut app_shell = ApplicationShell::new();
+    let project_id = app_shell
+        .add_project_from_path(fresh_project_dir("close-nothing-to-confirm-project"))
+        .expect("a freshly created directory is a valid project root")
+        .project_id()
+        .clone();
+    let canonical_path = app_shell
+        .state()
+        .project(&project_id)
+        .expect("the project was just added")
+        .canonical_root_path()
+        .clone();
+    let mut state = state_with(app_shell);
+    let modal = super::ProjectCloseModal {
+        project_id: project_id.clone(),
+        reasons: Vec::new(),
+        canonical_path,
+        can_close: true,
+        focus: ProjectCloseButton::Close,
+    };
 
-    assert!(!NotConfirmed.for_audit_record());
-    assert!(NotConfirmed.should_notify());
+    super::apply_project_close_confirmation(&mut state, &modal);
+
+    assert!(
+        state.app_shell.state().project(&project_id).is_none(),
+        "test precondition: the close went through"
+    );
+    assert!(
+        state.containment_notice.is_none(),
+        "nothing was checked, so nothing was promised: no containment notice"
+    );
+    let audit_store =
+        open_real_audit_store(&state.app_shell).expect("the real audit store must open");
+    let mut records: Vec<_> = audit_store
+        .query(&tekstide_core::audit::AuditQuery {
+            project_id: Some(project_id),
+            family: Some(tekstide_core::audit::AuditEventFamily::SafeCloseDecision),
+            ..tekstide_core::audit::AuditQuery::latest(50)
+        })
+        .unwrap()
+        .records
+        .into_iter()
+        .map(|sequenced| sequenced.record)
+        .collect();
+    records.reverse();
+    assert_eq!(records.len(), 2, "exactly two phases: {records:?}");
+    assert_eq!(
+        records[0].outcome,
+        tekstide_core::audit::AuditOutcome::Authorized
+    );
+    assert_eq!(
+        records[1].outcome,
+        tekstide_core::audit::AuditOutcome::NothingToConfirm,
+        "a close with nothing to confirm is not a failure: {records:?}"
+    );
+    assert_eq!(records[0].operation_id, records[1].operation_id);
 }
 
 /// The containment watch's product decision, the defect it names

@@ -42,6 +42,30 @@ pub enum AuditOutcome {
     /// anomaly itself has no bearing on. Reusing `Blocked` would overstate
     /// what happened.
     Anomaly,
+    /// RFC-079: a project close **went through**, and **no terminal session was ever
+    /// enumerated**, because the project had none to check (for example a project whose only
+    /// live work is an agent run with no terminal of its own). Deliberately distinct from
+    /// both neighbours it exists *not* to overstate: `Applied` claims a session was checked
+    /// and confirmed empty, which is false here; `Failed` claims a close did not finish or
+    /// could not be confirmed, which is also false here. Only `safe_close_decision` writes
+    /// it, as the second phase of a close, so it carries an `operation_id` like `Applied`
+    /// and `Failed` do.
+    ///
+    /// **Not a general "nothing happened"** -- the next producer that wants a soft outcome
+    /// must not reuse this one. It means exactly: a close that completed with no terminal
+    /// session to check. A close that was *refused* is still `Blocked` (assessment) or
+    /// `Failed` (attempted, did not finish), whether or not a session existed.
+    ///
+    /// **Downgrade (RFC-079 D3, decided: not supported, and stated here).** The store's
+    /// schema version rises to 4 with this outcome, so a build that predates it opens a
+    /// store written by a build that knows it and **refuses the whole store at its first
+    /// gate** (`AuditStoreErrorReason::UnsupportedSchema`, "the store was written by a newer
+    /// version of Tekstide"), before it reads any row. An unknown outcome code is only the
+    /// second gate (`from_code` returns `None`, which `decode_row_inner` turns into a decode
+    /// failure) and is not reached in practice. Nothing is rewritten or relabelled: rows
+    /// already stored as `Failed` stay `Failed`, and a reader cannot tell which of them were
+    /// vacuous closes.
+    NothingToConfirm,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -474,9 +498,14 @@ impl DurableAuditRecordV1 {
         }
 
         match self.outcome {
-            AuditOutcome::Authorized | AuditOutcome::Applied | AuditOutcome::Failed => {
-                self.operation_id.is_some()
-            }
+            // RFC-079: `NothingToConfirm` is phase two of a close that went through, so it
+            // carries the same `operation_id` as `Applied`/`Failed`. It must be listed here:
+            // the arm below is `_ => false`, so an unlisted outcome makes the record invalid
+            // and `AuditStore::append` would refuse to write the close's record at all.
+            AuditOutcome::Authorized
+            | AuditOutcome::Applied
+            | AuditOutcome::Failed
+            | AuditOutcome::NothingToConfirm => self.operation_id.is_some(),
             AuditOutcome::Cancelled => self.operation_id.is_none(),
             // RFC-066 D10: the assessment blocked the close before any operation began --
             // the same "no operation_id" shape `Cancelled` already has, for the identical
@@ -636,6 +665,7 @@ impl_code!(AuditOutcome {
     Cancelled => "cancelled",
     Completed => "completed",
     Anomaly => "anomaly",
+    NothingToConfirm => "nothing_to_confirm",
 });
 
 impl_code!(AuditActionKind {

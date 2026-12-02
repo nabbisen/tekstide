@@ -257,14 +257,18 @@ fn recovery_refuses_healthy_foreign_future_and_missing_stores() {
     for (label, pragma, expected) in [
         (
             "recovery-refuse-foreign",
-            "PRAGMA application_id = 12345",
+            "PRAGMA application_id = 12345".to_owned(),
             AuditDiagnosticStatus::UnsupportedApplication,
         ),
         (
-            // RFC-066 D10/Amendment 1 bumped AUDIT_SCHEMA_VERSION to 3, so
-            // `3` is no longer future -- `4` is genuinely out of range.
+            // Derived, not a literal: this probe went stale at every schema bump (RFC-066
+            // made `3` current, RFC-079 made `4` current), and a stale "future" version is
+            // a test that quietly stops testing the future.
             "recovery-refuse-future",
-            "PRAGMA user_version = 4",
+            format!(
+                "PRAGMA user_version = {}",
+                crate::audit::schema::AUDIT_SCHEMA_VERSION + 1
+            ),
             AuditDiagnosticStatus::UnsupportedSchema,
         ),
     ] {
@@ -274,7 +278,7 @@ fn recovery_refuses_healthy_foreign_future_and_missing_stores() {
             drop(store);
         }
         let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
-        connection.execute_batch(pragma).unwrap();
+        connection.execute_batch(&pragma).unwrap();
         drop(connection);
         let before = fs::read(dirs.storage_path.database_file()).unwrap();
         assert_eq!(AuditDiagnostics.run(&dirs.storage_path).status, expected);

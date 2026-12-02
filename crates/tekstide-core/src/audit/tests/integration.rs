@@ -18,6 +18,7 @@ use crate::audit::{
     AuditIntegrationError, AuditObservationStatus, AuditOutcome, AuditQuery, AuditReasonCode,
     AuditStore, AuditStoreError, AuditStoreErrorReason, AuditSubjectKind,
     CommandDecisionActionKind, DurableAuditRecordV1, SafeCloseDecision,
+    TerminalSessionConfirmation,
 };
 use crate::domain::{
     AgentCompatibilityLevel, AgentRunId, AgentRunStatus, ApprovalDecision, ApprovalId,
@@ -1959,7 +1960,7 @@ fn purge_write_failure_degrades_health_but_the_deletion_already_happened() {
 /// `safe_close_decision`'s first producer pair, the confirmed-and-closed
 /// path -- `record_safe_close_authorized` (phase one) then
 /// `record_safe_close_decision` (phase two,
-/// `terminal_session_confirmed_empty: true` since every
+/// `Confirmed` and the close completed, since every
 /// terminated terminal reported a real exit, not an orphan)
 /// maps to `Applied`, carrying the same `operation_id` phase one
 /// authorized. `AuditStore`'s own schema enforces this pairing: a phase
@@ -1984,7 +1985,8 @@ fn safe_close_decision_persists_an_applied_record_with_its_operation_id() {
         project_id.clone(),
         SafeCloseDecision::Closed {
             operation_id: operation_id.clone(),
-            terminal_session_confirmed_empty: true,
+            terminal_session: TerminalSessionConfirmation::Confirmed,
+            close_completed: true,
         },
     );
 
@@ -2033,7 +2035,8 @@ fn safe_close_decision_persists_a_failed_record_when_termination_was_not_confirm
         project_id,
         SafeCloseDecision::Closed {
             operation_id,
-            terminal_session_confirmed_empty: false,
+            terminal_session: TerminalSessionConfirmation::NotConfirmed,
+            close_completed: true,
         },
     );
 
@@ -2044,6 +2047,109 @@ fn safe_close_decision_persists_a_failed_record_when_termination_was_not_confirm
             .iter()
             .any(|record| record.record.outcome == AuditOutcome::Failed)
     );
+}
+
+/// RFC-079 D4, the vacuous state -- **the one the code used to get wrong**: a close that
+/// went through with **no terminal session to check** (for example a project whose only live
+/// work was an agent run with no terminal of its own) is recorded `NothingToConfirm`, not
+/// `Failed`. Reachability of this case was asserted by a code comment and by no test before.
+#[test]
+fn safe_close_decision_persists_nothing_to_confirm_when_no_session_was_checked() {
+    let dirs = TestAuditDirs::new("integration-safe-close-nothing-to-confirm");
+    let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
+    let mut health = AuditHealth::default();
+    let project_id = ProjectId::for_test(6);
+    let operation_id = AuditOperationId::for_test(6);
+    let mut coordinator = AuditCoordinator::new(&mut store, &mut health);
+    coordinator.record_safe_close_authorized(project_id.clone(), operation_id.clone());
+
+    let status = coordinator.record_safe_close_decision(
+        project_id.clone(),
+        SafeCloseDecision::Closed {
+            operation_id: operation_id.clone(),
+            terminal_session: TerminalSessionConfirmation::NothingToCheck,
+            close_completed: true,
+        },
+    );
+
+    assert_eq!(
+        status,
+        AuditObservationStatus::Persisted,
+        "the close's own record must be WRITTEN, not refused by the validator, the phase \
+         check or the schema: a missing record is worse than a wrong one"
+    );
+    assert_eq!(health.status(), AuditHealthStatus::Healthy);
+    let records = store
+        .query(&AuditQuery::latest(10))
+        .unwrap()
+        .records
+        .into_iter()
+        .map(|sequenced| sequenced.record)
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), 2, "one record per phase");
+    let decision = records
+        .iter()
+        .find(|record| record.outcome != AuditOutcome::Authorized)
+        .expect("the second phase's own record");
+    assert_eq!(decision.outcome, AuditOutcome::NothingToConfirm);
+    assert_eq!(decision.family, AuditEventFamily::SafeCloseDecision);
+    assert_eq!(decision.project_id, Some(project_id));
+    assert_eq!(decision.operation_id, Some(operation_id));
+    assert!(
+        !records
+            .iter()
+            .any(|record| record.outcome == AuditOutcome::Failed),
+        "a close with nothing to confirm is not a failure"
+    );
+}
+
+/// RFC-079 D2/D4: every `(close_completed, terminal_session)` combination, through the real
+/// producer and a real store. The `close_completed == false` rows are the `&& closed` the
+/// old `bool` applied by hand -- stated per combination now, because a `Confirmed` check on
+/// a close that did not go through must not be recorded as confirmed.
+#[test]
+fn every_safe_close_combination_is_recorded_as_the_outcome_the_table_states() {
+    use TerminalSessionConfirmation::{Confirmed, NotConfirmed, NothingToCheck};
+    let table = [
+        (NothingToCheck, true, AuditOutcome::NothingToConfirm),
+        (Confirmed, true, AuditOutcome::Applied),
+        (NotConfirmed, true, AuditOutcome::Failed),
+        // A close that did not complete is `Failed` whatever the check found.
+        (NothingToCheck, false, AuditOutcome::Failed),
+        (Confirmed, false, AuditOutcome::Failed),
+        (NotConfirmed, false, AuditOutcome::Failed),
+    ];
+    for (index, (terminal_session, close_completed, expected)) in table.into_iter().enumerate() {
+        let dirs = TestAuditDirs::new(&format!("integration-safe-close-table-{index}"));
+        let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
+        let mut health = AuditHealth::default();
+        let seed = u64::try_from(10 + index).unwrap();
+        let project_id = ProjectId::for_test(seed);
+        let operation_id = AuditOperationId::for_test(seed);
+        let mut coordinator = AuditCoordinator::new(&mut store, &mut health);
+        coordinator.record_safe_close_authorized(project_id.clone(), operation_id.clone());
+        coordinator.record_safe_close_decision(
+            project_id,
+            SafeCloseDecision::Closed {
+                operation_id,
+                terminal_session,
+                close_completed,
+            },
+        );
+        let outcomes = store
+            .query(&AuditQuery::latest(10))
+            .unwrap()
+            .records
+            .into_iter()
+            .map(|sequenced| sequenced.record.outcome)
+            .filter(|outcome| *outcome != AuditOutcome::Authorized)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            outcomes,
+            vec![expected],
+            "{terminal_session:?} with close_completed = {close_completed}"
+        );
+    }
 }
 
 /// The two-phase enforcement itself, proven rather than assumed: a
@@ -2066,7 +2172,8 @@ fn missing_authorization_rejects_a_bare_closed_record() {
         project_id,
         SafeCloseDecision::Closed {
             operation_id,
-            terminal_session_confirmed_empty: true,
+            terminal_session: TerminalSessionConfirmation::Confirmed,
+            close_completed: true,
         },
     );
 

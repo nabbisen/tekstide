@@ -4,8 +4,8 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use super::schema::{
-    AUDIT_APPLICATION_ID, AUDIT_SCHEMA_VERSION, CREATE_SCHEMA_V3, audit_events_v2_table_ddl,
-    audit_events_v3_table_ddl,
+    AUDIT_APPLICATION_ID, AUDIT_SCHEMA_VERSION, CREATE_SCHEMA_V4, audit_events_v2_table_ddl,
+    audit_events_v3_table_ddl, audit_events_v4_table_ddl,
 };
 use super::store::{AuditStoreError, AuditStoreErrorReason};
 
@@ -112,6 +112,7 @@ pub(crate) const MIGRATIONS: &[MigrationStep] = &[
         ],
     },
     RFC_066_SAFE_CLOSE_BLOCKED_MIGRATION,
+    RFC_079_SAFE_CLOSE_NOTHING_TO_CONFIRM_MIGRATION,
 ];
 
 /// RFC-066 D10/Amendment 1's `2 -> 3` step: the `safe_close_decision` family's own row
@@ -141,6 +142,49 @@ const RFC_066_SAFE_CLOSE_BLOCKED_MIGRATION: MigrationStep = MigrationStep {
         FROM audit_events",
         "DROP TABLE audit_events",
         "ALTER TABLE audit_events_v3_rebuild RENAME TO audit_events",
+        "CREATE INDEX audit_events_project_sequence\n    ON audit_events(project_id, sequence DESC)",
+        "CREATE INDEX audit_events_operation_sequence\n    ON audit_events(operation_id, sequence ASC)",
+        "CREATE UNIQUE INDEX audit_events_one_authorization_per_operation\n    ON audit_events(operation_id) WHERE outcome = 'authorized'",
+        "CREATE INDEX audit_events_family_outcome_sequence\n    ON audit_events(family, outcome, sequence DESC)",
+        "UPDATE sqlite_sequence SET seq = MAX(seq, \
+            (SELECT COALESCE(MAX(seq), 0) FROM audit_events_seq_carry)) \
+         WHERE name = 'audit_events'",
+        "DROP TABLE audit_events_seq_carry",
+    ],
+};
+
+/// RFC-079's `3 -> 4` step: the `nothing_to_confirm` outcome joins the table-wide `outcome`
+/// `CHECK`, and the `safe_close_decision` family's own row `CHECK` admits it with an
+/// `operation_id` (the shape `applied`/`failed` already have). **Not optional**: SQLite
+/// bakes a `CHECK` into the table definition, so without this step a fresh install would
+/// accept the new outcome and an *upgraded* store would silently reject every one of
+/// them -- the same defect `RFC_066_SAFE_CLOSE_BLOCKED_MIGRATION` below it exists for, found
+/// there by review 503. The same table-rebuild pattern as the two steps before it
+/// (identical `sqlite_sequence` high-water-mark carry, identical column list -- no column is
+/// added or removed, only the `CHECK` constraints change). Built from
+/// [`audit_events_v4_table_ddl`], the same macro expansion [`CREATE_SCHEMA_V4`] uses for a
+/// fresh install. Existing rows are copied unchanged: an old `failed` close stays `failed`
+/// (nothing is relabelled).
+const RFC_079_SAFE_CLOSE_NOTHING_TO_CONFIRM_MIGRATION: MigrationStep = MigrationStep {
+    from_version: 3,
+    to_version: 4,
+    statements: &[
+        "CREATE TABLE audit_events_seq_carry AS \
+         SELECT seq FROM sqlite_sequence WHERE name = 'audit_events'",
+        audit_events_v4_table_ddl!("audit_events_v4_rebuild"),
+        "INSERT INTO audit_events_v4_rebuild (\
+            sequence, event_id, schema_version, project_id, family, outcome, \
+            operation_id, terminal_id, agent_run_id, approval_id, subject_kind, \
+            subject_ref, action_kind, risk_level, actor_kind, action_source, \
+            adapter_profile_ref, reason_code, created_at\
+        ) SELECT \
+            sequence, event_id, schema_version, project_id, family, outcome, \
+            operation_id, terminal_id, agent_run_id, approval_id, subject_kind, \
+            subject_ref, action_kind, risk_level, actor_kind, action_source, \
+            adapter_profile_ref, reason_code, created_at \
+        FROM audit_events",
+        "DROP TABLE audit_events",
+        "ALTER TABLE audit_events_v4_rebuild RENAME TO audit_events",
         "CREATE INDEX audit_events_project_sequence\n    ON audit_events(project_id, sequence DESC)",
         "CREATE INDEX audit_events_operation_sequence\n    ON audit_events(operation_id, sequence ASC)",
         "CREATE UNIQUE INDEX audit_events_one_authorization_per_operation\n    ON audit_events(operation_id) WHERE outcome = 'authorized'",
@@ -194,7 +238,7 @@ pub(super) fn create_current_schema(connection: &mut Connection) -> Result<(), A
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(AuditStoreError::sqlite)?;
     transaction
-        .execute_batch(CREATE_SCHEMA_V3)
+        .execute_batch(CREATE_SCHEMA_V4)
         .map_err(AuditStoreError::sqlite)?;
     transaction
         .pragma_update(None, "application_id", AUDIT_APPLICATION_ID)

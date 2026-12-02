@@ -199,7 +199,16 @@ pub struct AuditActionResult<T> {
 /// unrepresentable. `Cancelled` never has a phase-one call at all -- no
 /// operation began, so there is nothing to authorize.
 ///
-/// **`Closed::terminal_session_confirmed_empty`, renamed again from
+/// **RFC-079: `Closed` carries what the close learned as a three-state
+/// [`TerminalSessionConfirmation`] plus whether the close completed -- no longer a bare
+/// `bool`.** The `bool` this field used to be could not say *which* of two states a `false`
+/// meant: a session that was checked and could not be confirmed empty, or no session ever
+/// enumerated. The producer then had to infer the difference, which is exactly the
+/// information that was lost, and a close with nothing to check was recorded `Failed`.
+/// The mapping to an outcome is [`safe_close_closed_outcome`]; its table is pinned by a
+/// test for every combination.
+///
+/// **History of the field this replaced: `terminal_session_confirmed_empty`, renamed again from
 /// `terminal_process_groups_confirmed_empty`** (itself renamed from
 /// `fully_confirmed`, `safe-close-confirmation-honesty.md`) **by RFC-043
 /// PR-043-C, and not only renamed this time -- rewired to a different,
@@ -239,7 +248,15 @@ pub struct AuditActionResult<T> {
 pub enum SafeCloseDecision {
     Closed {
         operation_id: AuditOperationId,
-        terminal_session_confirmed_empty: bool,
+        /// What the close learned about its own live terminal sessions.
+        terminal_session: TerminalSessionConfirmation,
+        /// Whether the project was actually closed. **Not redundant with
+        /// `terminal_session`, and not to be dropped**: it is what keeps a close that did
+        /// *not* go through from being recorded as confirmed (or as nothing-to-confirm). The
+        /// `&& closed` the GUI used to apply by hand before collapsing the state to a `bool`
+        /// lived in a conjunction; it is a field now so the mapping has to state every
+        /// combination (see [`safe_close_closed_outcome`]).
+        close_completed: bool,
     },
     Cancelled,
     /// RFC-066 D10/Amendment 1: the assessment already blocked the close -- a dirty file, a
@@ -250,6 +267,54 @@ pub enum SafeCloseDecision {
     /// identical reason `Cancelled` carries none: no live-work operation ever began for
     /// this decision to be a phase of.
     Blocked,
+}
+
+/// What a project close learned about its own live terminal sessions, as a three-way
+/// distinction a single `bool` could not make (the containment-watch decision, 2026-11-18;
+/// moved here from the GUI crate by RFC-079 so there is **one** definition, defined in core
+/// and used by the GUI, not mirrored). That gap was real, not hypothetical: the accumulator
+/// used to initialise at `true` and never correct it when there was no live terminal -- a
+/// project whose only live work is an active agent run with no terminal of its own opens the
+/// close's confirmation modal, runs the termination loop zero times, and returned the
+/// hopeful default as if every session had been checked and confirmed empty.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TerminalSessionConfirmation {
+    /// No live terminal needed checking at all (including: no project found by this id).
+    /// Not a claim of confirmation or of its absence -- there was nothing here to confirm.
+    NothingToCheck,
+    /// At least one live terminal was checked, and every one's session was confirmed empty.
+    Confirmed,
+    /// At least one live terminal was checked, and at least one session could not be
+    /// confirmed empty -- a real survivor, a missing pane, or the enumeration itself failing
+    /// all read the same here: "say what is known, not more".
+    NotConfirmed,
+}
+
+/// RFC-079 D2: the outcome a [`SafeCloseDecision::Closed`] is recorded as. **Exhaustive over
+/// both inputs, no wildcard arm**: a new state is a compile error here, not a silent
+/// `Failed`.
+///
+/// - A close that **did not complete** is `Failed` whatever the session check found: a
+///   close was attempted and did not finish, and a check that ran is not a claim the close
+///   went through. Review 695 Required 2 and the old `&& closed` kept this true by
+///   accident; it is stated by design here. (The assessment-blocked refusal reaches this
+///   with `NothingToCheck` and stays `Failed`, as RFC-079 requires.)
+/// - A close that **completed** with every checked session confirmed empty is `Applied`.
+/// - A close that completed but whose session could **not** be confirmed empty is `Failed`.
+/// - A close that completed with **no session to check** is `NothingToConfirm` -- the case
+///   that used to be recorded `Failed`.
+fn safe_close_closed_outcome(
+    terminal_session: TerminalSessionConfirmation,
+    close_completed: bool,
+) -> AuditOutcome {
+    match (close_completed, terminal_session) {
+        (false, TerminalSessionConfirmation::NothingToCheck)
+        | (false, TerminalSessionConfirmation::Confirmed)
+        | (false, TerminalSessionConfirmation::NotConfirmed) => AuditOutcome::Failed,
+        (true, TerminalSessionConfirmation::Confirmed) => AuditOutcome::Applied,
+        (true, TerminalSessionConfirmation::NotConfirmed) => AuditOutcome::Failed,
+        (true, TerminalSessionConfirmation::NothingToCheck) => AuditOutcome::NothingToConfirm,
+    }
 }
 
 /// RFC-046 PR-046-B, D2: no longer `Clone`/`Eq`/`PartialEq` -- forced by
@@ -1374,13 +1439,10 @@ fn safe_close_decision_record(
     let (outcome, operation_id) = match decision {
         SafeCloseDecision::Closed {
             operation_id,
-            terminal_session_confirmed_empty,
+            terminal_session,
+            close_completed,
         } => (
-            if terminal_session_confirmed_empty {
-                AuditOutcome::Applied
-            } else {
-                AuditOutcome::Failed
-            },
+            safe_close_closed_outcome(terminal_session, close_completed),
             Some(operation_id),
         ),
         SafeCloseDecision::Cancelled => (AuditOutcome::Cancelled, None),

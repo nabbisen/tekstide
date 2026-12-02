@@ -4,7 +4,9 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use crate::audit::migration::{MIGRATIONS, MigrationStep, migrate_sequentially};
-use crate::audit::schema::{CREATE_SCHEMA_V1, CREATE_SCHEMA_V2, CREATE_SCHEMA_V3};
+use crate::audit::schema::{
+    AUDIT_SCHEMA_VERSION, CREATE_SCHEMA_V1, CREATE_SCHEMA_V2, CREATE_SCHEMA_V3, CREATE_SCHEMA_V4,
+};
 use crate::audit::{
     AuditActionKind, AuditActionSource, AuditActorKind, AuditEventFamily, AuditOutcome, AuditQuery,
     AuditRiskLevel, AuditStore, AuditStoreErrorReason, DurableAuditRecordV1,
@@ -32,6 +34,7 @@ use super::support::TestAuditDirs;
 const V1_FIXTURE: &str = include_str!("fixtures/audit-v1.sql");
 const V2_FIXTURE: &str = include_str!("fixtures/audit-v2.sql");
 const V3_FIXTURE: &str = include_str!("fixtures/audit-v3.sql");
+const V4_FIXTURE: &str = include_str!("fixtures/audit-v4.sql");
 
 /// RFC-013 Amendment 1, item 5: `CREATE_SCHEMA_V1` must never be hand-
 /// edited to match a later version -- its only value is that it now
@@ -76,6 +79,20 @@ fn create_schema_v3_constant_matches_the_expected_fixture_exactly() {
     assert_eq!(CREATE_SCHEMA_V3.trim(), fixture_ddl.trim());
 }
 
+/// RFC-079: the same companion for v4. `audit-v4.sql` was derived from `audit-v3.sql` by the
+/// two textual edits the RFC names (the new outcome in the table-wide list and in the
+/// `safe_close_decision` row `CHECK`), not generated from the Rust constant, so this is a
+/// comparison of two independently written texts.
+#[test]
+fn create_schema_v4_constant_matches_the_expected_fixture_exactly() {
+    let fixture_ddl = V4_FIXTURE
+        .lines()
+        .filter(|line| !line.starts_with("PRAGMA"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(CREATE_SCHEMA_V4.trim(), fixture_ddl.trim());
+}
+
 /// RFC-013 Amendment 1, item 5: converted from `canonical_v1_fixture_
 /// opens_and_remains_current`, which only proved a v1 fixture *opened*
 /// -- exactly the test that kept passing while `CREATE_SCHEMA_V1` and
@@ -90,7 +107,7 @@ fn create_schema_v3_constant_matches_the_expected_fixture_exactly() {
 /// to silently degrade on this exact fixture (response 117's probe),
 /// now persists.
 ///
-/// **RFC-066 D10/Amendment 1: the database now ends at `user_version = 3`, not `2`** --
+/// **RFC-066 D10/Amendment 1 (3 then, 4 now under RFC-079): the database ends at the *current* `user_version`, not `2`** --
 /// `AuditStore::open` always migrates to the current schema, and a real `1 -> 2` upgrade
 /// runs straight through to `3` the same way a real `1 -> 2` upgrade always did to `2` when
 /// `2` was current. The property this test proves (the `1 -> 2` step's own anomaly fix
@@ -191,7 +208,7 @@ fn v1_fixture_with_existing_rows_migrates_to_v2_preserving_sequence_and_accepts_
 
     let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
     assert_eq!(pragma(&connection, "application_id"), 0x544B_4155);
-    assert_eq!(pragma(&connection, "user_version"), 3);
+    assert_eq!(pragma(&connection, "user_version"), AUDIT_SCHEMA_VERSION);
 }
 
 /// Response 119 Required: a store that was **purged** (all rows deleted,
@@ -278,7 +295,7 @@ fn a_purged_then_migrated_store_does_not_reuse_a_retired_sequence_number() {
 /// migrates_to_v2_...` already documents for the `1 -> 2` step. This version proves the real
 /// `2 -> 3` migration: pre-existing rows (inserted directly against the raw v2 schema, the
 /// same way a real prior installation would have them) survive with their original
-/// `sequence`, the database ends at `user_version = 3`, and -- the end-to-end proof the
+/// `sequence`, the database ends at the current `user_version` (3 when written, 4 now), and -- the end-to-end proof the
 /// defect this slice found is closed -- a `SafeCloseDecision::Blocked` write, which used to
 /// be silently rejected by the v2 `CHECK` constraint on this exact fixture, now persists.
 #[test]
@@ -374,19 +391,117 @@ fn v2_fixture_with_existing_rows_migrates_to_v3_preserving_sequence_and_accepts_
 
     let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
     assert_eq!(pragma(&connection, "application_id"), 0x544B_4155);
-    assert_eq!(pragma(&connection, "user_version"), 3);
+    assert_eq!(pragma(&connection, "user_version"), AUDIT_SCHEMA_VERSION);
 }
 
-/// A v3 fixture (no migration needed) must also open and stay current --
-/// the companion to the v1/v2 fixture migration tests, proving `audit-v3.sql` itself is
-/// a valid, openable v3 database, not just text that happens to match
-/// `CREATE_SCHEMA_V3`.
+/// RFC-079's **existing-store** evidence, the one a fresh store cannot give: a store that
+/// already exists at v3 -- with real rows in it, including closes recorded `failed` --
+/// migrates to v4 **and then accepts the new outcome**. A fresh install alone would pass
+/// even if the `3 -> 4` step did nothing, because a fresh install is built from
+/// `CREATE_SCHEMA_V4` directly; only an upgraded store depends on the step (SQLite bakes the
+/// `CHECK` into the table definition). Also proves the other half of "not relabelled": the
+/// old `failed` close is still `failed` afterwards.
 #[test]
-fn canonical_v3_fixture_opens_and_remains_current() {
-    let dirs = TestAuditDirs::new("migration-v3-fixture");
+fn v3_fixture_with_existing_rows_migrates_to_v4_and_accepts_nothing_to_confirm() {
+    let dirs = TestAuditDirs::new("migration-v3-to-v4");
     fs::create_dir_all(dirs.storage_path.audit_dir()).unwrap();
     let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
     connection.execute_batch(V3_FIXTURE).unwrap();
+    // Rows a real v3 installation wrote, inserted straight against the raw v3 schema: a close
+    // recorded `authorized` then `failed` (the vacuous close the old code recorded as a
+    // failure -- indistinguishable from a real one afterwards, which is the point).
+    let old_operation = "audit-operation-0000000a-0000-4000-8000-000000000000";
+    for (event, outcome) in [(1u8, "authorized"), (2u8, "failed")] {
+        connection
+            .execute(
+                "INSERT INTO audit_events \
+                    (event_id, schema_version, project_id, family, outcome, operation_id, \
+                     action_kind, actor_kind, action_source, subject_kind, subject_ref, \
+                     created_at) \
+                 VALUES (?1, 1, ?2, 'safe_close_decision', ?3, ?4, 'safe_close_terminate', \
+                         'user', 'trusted_ui', 'app_resource', 'terminal:1', \
+                         '2026-01-01T00:00:00Z')",
+                rusqlite::params![
+                    fixture_event_id(event),
+                    fixture_project_id(1),
+                    outcome,
+                    old_operation
+                ],
+            )
+            .unwrap();
+    }
+    // The v3 `CHECK` really does refuse the new outcome: the premise of the whole step.
+    let refused = connection.execute(
+        "INSERT INTO audit_events \
+            (event_id, schema_version, project_id, family, outcome, operation_id, \
+             action_kind, actor_kind, action_source, created_at) \
+         VALUES (?1, 1, ?2, 'safe_close_decision', 'nothing_to_confirm', ?3, \
+                 'safe_close_terminate', 'user', 'trusted_ui', '2026-01-01T00:00:00Z')",
+        rusqlite::params![fixture_event_id(3), fixture_project_id(1), old_operation],
+    );
+    assert!(
+        refused.is_err(),
+        "test precondition: the v3 schema must refuse `nothing_to_confirm`"
+    );
+    drop(connection);
+
+    let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
+
+    // The new outcome lands on the migrated store: phase one, then `NothingToConfirm` as
+    // phase two, with the store's own phase check in the way too.
+    let operation_id = crate::domain::AuditOperationId::for_test(21);
+    let project_id = ProjectId::for_test(21);
+    let mut authorized = DurableAuditRecordV1::new(
+        AuditEventFamily::SafeCloseDecision,
+        AuditOutcome::Authorized,
+        AuditActionKind::SafeCloseTerminate,
+        AuditActorKind::User,
+        AuditActionSource::TrustedUi,
+    );
+    authorized.project_id = Some(project_id);
+    authorized.operation_id = Some(operation_id);
+    store.append(&authorized).unwrap();
+    let mut nothing = authorized.clone();
+    nothing.event_id = crate::domain::AuditEventId::new_uuid();
+    nothing.outcome = AuditOutcome::NothingToConfirm;
+    let result = store.append(&nothing);
+    assert!(
+        result.is_ok(),
+        "a migrated store must accept NothingToConfirm: {result:?}"
+    );
+
+    let records = store.query(&AuditQuery::latest(10)).unwrap().records;
+    assert!(
+        records
+            .iter()
+            .any(|sequenced| sequenced.record.outcome == AuditOutcome::NothingToConfirm),
+        "the new outcome must come back from query on the migrated store"
+    );
+    let old_failed = records
+        .iter()
+        .find(|sequenced| sequenced.record.event_id.as_str() == fixture_event_id(2))
+        .expect("the pre-existing failed close must survive the migration");
+    assert_eq!(
+        old_failed.record.outcome,
+        AuditOutcome::Failed,
+        "an old `failed` close must stay `failed`: nothing is relabelled"
+    );
+    drop(store);
+
+    let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
+    assert_eq!(pragma(&connection, "application_id"), 0x544B_4155);
+    assert_eq!(pragma(&connection, "user_version"), 4);
+}
+
+/// A v4 fixture (no migration needed) must also open and stay current -- proving
+/// `audit-v4.sql` itself is a valid, openable v4 database, not just text that happens to
+/// match `CREATE_SCHEMA_V4`.
+#[test]
+fn canonical_v4_fixture_opens_and_remains_current() {
+    let dirs = TestAuditDirs::new("migration-v4-fixture");
+    fs::create_dir_all(dirs.storage_path.audit_dir()).unwrap();
+    let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
+    connection.execute_batch(V4_FIXTURE).unwrap();
     drop(connection);
 
     let store = AuditStore::open(dirs.storage_path.clone()).unwrap();
@@ -401,7 +516,7 @@ fn canonical_v3_fixture_opens_and_remains_current() {
 
     let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
     assert_eq!(pragma(&connection, "application_id"), 0x544B_4155);
-    assert_eq!(pragma(&connection, "user_version"), 3);
+    assert_eq!(pragma(&connection, "user_version"), AUDIT_SCHEMA_VERSION);
 }
 
 /// RFC-013 Amendment 1, item 4 -- the convergence test: a fresh install
@@ -615,11 +730,15 @@ fn concurrent_migration_holds_one_immediate_transaction_for_the_whole_step() {
 
 #[test]
 fn future_schema_and_foreign_application_are_rejected_without_writes() {
-    // RFC-066 D10/Amendment 1 bumped AUDIT_SCHEMA_VERSION to 3, so `3` is no
-    // longer future -- `4` is the genuinely-out-of-range probe now.
+    // Derived, not a literal: this probe went stale at every schema bump (RFC-066 made `3`
+    // current, RFC-079 made `4` current). **This is what an OLDER build does with a store
+    // written by a newer one**: the same code with a smaller `AUDIT_SCHEMA_VERSION` meets a
+    // `user_version` above it and refuses the whole store (`UnsupportedSchema`, surfaced to
+    // the user as "the store was written by a newer version of Tekstide") without a single
+    // write, at the identity gate, before any row is read. RFC-079 D3 records exactly this.
     assert_identity_rejected_without_writes(
         "migration-future",
-        "PRAGMA user_version = 4",
+        &format!("PRAGMA user_version = {}", AUDIT_SCHEMA_VERSION + 1),
         AuditStoreErrorReason::UnsupportedSchema,
     );
     assert_identity_rejected_without_writes(
@@ -640,7 +759,7 @@ fn missing_store_initializes_current_identity() {
     let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
     assert_eq!(pragma(&connection, "application_id"), 0x544B_4155);
     // RFC-066 D10/Amendment 1: a fresh install now starts at v3 directly.
-    assert_eq!(pragma(&connection, "user_version"), 3);
+    assert_eq!(pragma(&connection, "user_version"), AUDIT_SCHEMA_VERSION);
 }
 
 #[test]

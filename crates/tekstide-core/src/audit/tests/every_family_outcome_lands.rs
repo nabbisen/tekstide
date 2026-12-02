@@ -4,15 +4,21 @@
 //! validate()` but rejected by `CREATE_SCHEMA_V3`'s own `CHECK` constraint --
 //! a combination nobody had written a test for. RFC-066 PR-066-B fixed that
 //! one case; this is the enumeration that would have caught it, and now
-//! guards every other `(family, outcome, action_kind)` combination the type
-//! itself can produce, not only the ones a hand-written list happens to
-//! include.
+//! guards the `(family, outcome, action_kind)` combinations its chains list.
 //!
-//! **Derived from the type, not from a hand-written list of combinations.**
-//! `chains_for_family` dispatches on `AuditEventFamily` with no wildcard
-//! arm -- adding a family variant without adding it here is a compile
-//! error, the same bar `DurableAuditRecordV1::validate()`'s own `match
-//! self.family { ... }` (no wildcard) already holds this crate to. Every
+//! **Which axis is derived from the type, stated exactly (RFC-079 corrected this
+//! module's earlier, stronger claim).** The **family** axis is derived:
+//! `chains_for_family` dispatches on `AuditEventFamily` with no wildcard arm, so adding a
+//! family variant without adding it here is a compile error, the same bar
+//! `DurableAuditRecordV1::validate()`'s own `match self.family { ... }` (no wildcard)
+//! already holds this crate to. The **outcome** axis is *not*: each family's chains list
+//! its own outcomes by hand, so a new `AuditOutcome` variant is not enumerated here until
+//! someone adds it to the families that should accept it. What *is* enforced for outcomes
+//! is weaker and different: `ALL_OUTCOMES` below is forced to grow by an exhaustive match
+//! (`outcome_index`), and `every_outcome_variant_appears_in_at_least_one_chain` fails if a
+//! variant appears in no chain at all. That catches "added an outcome, enumerated it
+//! nowhere", not "enumerated it for the wrong set of families" -- the latter is a review
+//! question, not something this file can derive. Every
 //! record this module builds is checked against `validate()` before it is
 //! appended, so a mistake in this file's own construction is caught by the
 //! same Rust-level validator the real producers answer to, not assumed
@@ -305,6 +311,11 @@ fn safe_close_decision() -> Vec<Chain> {
         let failed_auth = authorized(action);
         let failed = next(&failed_auth, AuditOutcome::Failed);
         chains.push(vec![failed_auth, failed]);
+        // RFC-079: a close that went through with nothing to confirm. Second phase after
+        // `Authorized`, so the same two-record chain `Applied`/`Failed` are.
+        let nothing_auth = authorized(action);
+        let nothing = next(&nothing_auth, AuditOutcome::NothingToConfirm);
+        chains.push(vec![nothing_auth, nothing]);
 
         let mut cancelled = record(
             AuditEventFamily::SafeCloseDecision,
@@ -441,6 +452,72 @@ const ALL_FAMILIES: [AuditEventFamily; 12] = [
     AuditEventFamily::TranscriptPurge,
     AuditEventFamily::AuditStoreRecovery,
 ];
+
+/// Every `AuditOutcome`, in declaration order. A bare array length does not force growth by
+/// itself (`[_; 11]` just stays `11` when a 12th variant is added), so [`outcome_index`]'s
+/// exhaustive match -- no wildcard, a new variant is a compile error -- is the real guard,
+/// and `all_outcomes_cover_every_declared_index_exactly_once` is what then forces this array
+/// to be extended. The same shape the audit view's own `ALL_OUTCOMES` uses.
+const ALL_OUTCOMES: [AuditOutcome; 11] = [
+    AuditOutcome::Requested,
+    AuditOutcome::Authorized,
+    AuditOutcome::Applied,
+    AuditOutcome::Failed,
+    AuditOutcome::Started,
+    AuditOutcome::Terminated,
+    AuditOutcome::Blocked,
+    AuditOutcome::Cancelled,
+    AuditOutcome::Completed,
+    AuditOutcome::Anomaly,
+    AuditOutcome::NothingToConfirm,
+];
+
+const fn outcome_index(outcome: AuditOutcome) -> usize {
+    match outcome {
+        AuditOutcome::Requested => 0,
+        AuditOutcome::Authorized => 1,
+        AuditOutcome::Applied => 2,
+        AuditOutcome::Failed => 3,
+        AuditOutcome::Started => 4,
+        AuditOutcome::Terminated => 5,
+        AuditOutcome::Blocked => 6,
+        AuditOutcome::Cancelled => 7,
+        AuditOutcome::Completed => 8,
+        AuditOutcome::Anomaly => 9,
+        AuditOutcome::NothingToConfirm => 10,
+    }
+}
+
+#[test]
+fn all_outcomes_cover_every_declared_index_exactly_once() {
+    for (position, outcome) in ALL_OUTCOMES.into_iter().enumerate() {
+        assert_eq!(
+            outcome_index(outcome),
+            position,
+            "{outcome:?} is at position {position} in ALL_OUTCOMES but outcome_index says {}",
+            outcome_index(outcome)
+        );
+    }
+}
+
+/// The weaker, honest outcome-axis guard (see this module's doc): an outcome that no chain
+/// writes anywhere is a variant nobody enumerated -- exactly what happens when an
+/// `AuditOutcome` is added and only the compiler-guarded lists are updated.
+#[test]
+fn every_outcome_variant_appears_in_at_least_one_chain() {
+    let chains = every_chain();
+    for outcome in ALL_OUTCOMES {
+        assert!(
+            chains
+                .iter()
+                .flatten()
+                .any(|record| record.outcome == outcome),
+            "{outcome:?} appears in no chain of this enumeration: it was added to \
+             AuditOutcome but never enumerated against any family, so nothing here proves a \
+             real store can hold it"
+        );
+    }
+}
 
 /// Every chain `chains_for_family` produces, each of its records checked
 /// against `DurableAuditRecordV1::validate()` first -- a mistake in this

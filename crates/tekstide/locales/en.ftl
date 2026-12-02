@@ -1705,6 +1705,7 @@ audit-view-outcome-label = Outcome: { $outcome ->
     [blocked] Blocked
     [cancelled] Cancelled
     [completed] Completed
+    [nothing_to_confirm] Nothing to confirm
    *[anomaly] Anomaly
 }
 # `$project` is the project's own `display_name` (untrusted, project-
@@ -1744,6 +1745,7 @@ audit-view-row = { $created_at } · { $family ->
     [blocked] Blocked
     [cancelled] Cancelled
     [completed] Completed
+    [nothing_to_confirm] Nothing to confirm
    *[anomaly] Anomaly
 } · { $has_project ->
     [yes] project { $project }

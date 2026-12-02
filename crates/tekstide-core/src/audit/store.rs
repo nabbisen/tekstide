@@ -504,8 +504,15 @@ fn validate_operation_phase(
     let valid = if record.family == AuditEventFamily::ManagedProcessLifecycle {
         valid_managed_phase(&existing, record.outcome)
     } else {
+        // RFC-079: `NothingToConfirm` is a second-phase outcome too (the close's own record,
+        // after `Authorized`). This is a FIFTH list a new second-phase outcome must join, and
+        // an unguarded one: the family validator and the schema `CHECK` can both accept the
+        // record and this still refuses it as a `PhaseConflict`.
         existing.is_empty()
-            && matches!(record.outcome, AuditOutcome::Applied | AuditOutcome::Failed)
+            && matches!(
+                record.outcome,
+                AuditOutcome::Applied | AuditOutcome::Failed | AuditOutcome::NothingToConfirm
+            )
     };
     if !valid {
         return Err(AuditStoreError::new(AuditStoreErrorReason::PhaseConflict));
