@@ -33,9 +33,11 @@
 # CachyOS install) RE-NICES processes by their name, within about a second of their start.
 # A command whose process is named `bash` is put back to -4 (rule type "Doc-View"). Measured
 # here: processes named `cargo`, `rustc` and an unnamed-in-the-rules `sleepy` stay at 19; a
-# `bash` goes 19 -> -4 within 2 s. So do not use `bash -c ...` as the wrapped command when
-# the niceness matters (use `sh -c` or the real tool). The guard reads the niceness once, 0.3 s
-# after the start, and says so; it cannot see a later reset.
+# `bash` goes 19 -> -4, measured at about 0.3 s in some runs and not within 1.5 s in others
+# (its config has check_freq = 15, so a reset can come up to ~15 s later). So do not use
+# `bash -c ...` as the wrapped command when the niceness matters (use `sh -c` or the real
+# tool). The guard reads the niceness once, 2 s after the start (review 722), and says so; it
+# cannot see a later reset, and a command that ends within 2 s reports "not observed".
 #
 # WATCH, DO NOT FREEZE (the default): while the command runs, Tctl is sampled every 3 s. By
 # default the guard does NOT SIGSTOP (or otherwise pause) the command when it crosses 85 C.
@@ -321,7 +323,7 @@ while kill -0 "$child" 2>/dev/null; do
     last_sample_ms=$now
   fi
   # Observe the niceness the command really has, once nice has exec'd it (not before).
-  if [ -z "$seen_nice" ] && [ $(( now - start_ms )) -ge 300 ]; then
+  if [ -z "$seen_nice" ] && [ $(( now - start_ms )) -ge 2000 ]; then
     seen_nice=$(ps -o ni= -p "$child" 2>/dev/null | tr -d ' ')
     if [ -n "$seen_nice" ] && [ "$seen_nice" != 19 ]; then
       echo "heat-guard.sh: WARNING: the command's niceness is $seen_nice, not 19" >&2
@@ -356,9 +358,9 @@ fmt_s() { awk -v ms="$1" 'BEGIN { printf "%.1f", ms / 1000 }'; }
   echo "  command  : $*"
   echo "  duration : $(fmt_s $(( end_ms - start_ms ))) s (waited $(fmt_s "$waited_ms") s before starting)"
   if [ -n "$seen_nice" ]; then
-    echo "  niceness : $seen_nice (observed on the running command 0.3 s after its start)"
+    echo "  niceness : $seen_nice (observed on the running command 2 s after its start)"
   else
-    echo "  niceness : not observed (the command ended within 0.3 s); requested nice -n $nice_inc from $cur_nice"
+    echo "  niceness : not observed (the command ended within 2 s); requested nice -n $nice_inc from $cur_nice"
   fi
   if [ "$pause_on_heat" -eq 1 ]; then
     echo "  pausing  : on: $pauses pause(s), $(fmt_s "$paused_ms") s paused in total (of the duration above)"
