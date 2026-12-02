@@ -205,7 +205,7 @@ pub struct AuditActionResult<T> {
 /// meant: a session that was checked and could not be confirmed empty, or no session ever
 /// enumerated. The producer then had to infer the difference, which is exactly the
 /// information that was lost, and a close with nothing to check was recorded `Failed`.
-/// The mapping to an outcome is [`safe_close_closed_outcome`]; its table is pinned by a
+/// The mapping to an outcome is `safe_close_closed_outcome`; its table is pinned by a
 /// test for every combination.
 ///
 /// **History of the field this replaced: `terminal_session_confirmed_empty`, renamed again from
@@ -255,7 +255,7 @@ pub enum SafeCloseDecision {
         /// *not* go through from being recorded as confirmed (or as nothing-to-confirm). The
         /// `&& closed` the GUI used to apply by hand before collapsing the state to a `bool`
         /// lived in a conjunction; it is a field now so the mapping has to state every
-        /// combination (see [`safe_close_closed_outcome`]).
+        /// combination (see `safe_close_closed_outcome`).
         close_completed: bool,
     },
     Cancelled,

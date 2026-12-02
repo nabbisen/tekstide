@@ -15382,14 +15382,20 @@ mod audit_view {
         )
     }
 
-    fn family_filter_label(catalog: &super::Catalog, family: Option<AuditEventFamily>) -> String {
+    pub(super) fn family_filter_label(
+        catalog: &super::Catalog,
+        family: Option<AuditEventFamily>,
+    ) -> String {
         catalog.get_with_args(
             "audit-view-family-label",
             &CatalogArgs::new().trusted_symbol("family", family_filter_symbol(family)),
         )
     }
 
-    fn outcome_filter_label(catalog: &super::Catalog, outcome: Option<AuditOutcome>) -> String {
+    pub(super) fn outcome_filter_label(
+        catalog: &super::Catalog,
+        outcome: Option<AuditOutcome>,
+    ) -> String {
         catalog.get_with_args(
             "audit-view-outcome-label",
             &CatalogArgs::new().trusted_symbol("outcome", outcome_filter_symbol(outcome)),

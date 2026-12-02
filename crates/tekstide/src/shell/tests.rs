@@ -23634,6 +23634,91 @@ fn audit_view_row_text_names_the_project_or_says_none_was_recorded() {
     );
 }
 
+/// **The Fluent half of "a new outcome/family is shown as itself"** (review 724 Required 2).
+/// Both outcome selectors in `en.ftl` end in a default variant (`*[anomaly] Anomaly`, and
+/// `*[audit_store_recovery]` for families), which Fluent uses whenever no key matches -- so an
+/// outcome or family missing from a selector is **displayed as that default, and nothing
+/// fails**. `outcome_symbol`/`family_symbol` are exhaustive Rust matches, but they only produce
+/// the key; nothing else checked that the key reaches a variant of its own. This renders every
+/// entry of `ALL_OUTCOMES`/`ALL_FAMILIES` through the real functions (`row_text` and the filter
+/// labels) and requires the words to be pairwise distinct and the default's words to appear for
+/// the default's own variant only.
+#[test]
+fn audit_view_shows_every_outcome_and_family_as_itself_not_as_the_selector_default() {
+    let catalog = Catalog::resolve(LocalePreference::default());
+    let strip = |text: String| text.replace(['\u{2068}', '\u{2069}'], "");
+    let row = |family: tekstide_core::audit::AuditEventFamily,
+               outcome: tekstide_core::audit::AuditOutcome| {
+        strip(audit_view::row_text(
+            &catalog,
+            &tekstide_core::audit::SequencedAuditRecord {
+                sequence: 1,
+                record: audit_record(
+                    family,
+                    outcome,
+                    tekstide_core::audit::AuditActionKind::ProjectAdd,
+                ),
+            },
+        ))
+    };
+
+    // Outcomes: fix the family, vary the outcome. Both renderings the user sees: the row, and
+    // the filter label.
+    let fixed_family = tekstide_core::audit::AuditEventFamily::ProjectAdded;
+    let mut seen_rows = std::collections::BTreeMap::new();
+    let mut seen_labels = std::collections::BTreeMap::new();
+    for outcome in audit_view::ALL_OUTCOMES {
+        let row_text = row(fixed_family, outcome);
+        let label = strip(audit_view::outcome_filter_label(&catalog, Some(outcome)));
+        let is_default = outcome == tekstide_core::audit::AuditOutcome::Anomaly;
+        assert_eq!(
+            row_text.contains("Anomaly"),
+            is_default,
+            "{outcome:?}: the default variant's word \"Anomaly\" must appear in the row for \
+             Anomaly and for no other outcome, got: {row_text}"
+        );
+        assert_eq!(
+            label.contains("Anomaly"),
+            is_default,
+            "{outcome:?}: the filter label must not fall back to the default, got: {label}"
+        );
+        if let Some(previous) = seen_rows.insert(row_text.clone(), outcome) {
+            panic!("{outcome:?} and {previous:?} render the same row: {row_text}");
+        }
+        if let Some(previous) = seen_labels.insert(label.clone(), outcome) {
+            panic!("{outcome:?} and {previous:?} render the same filter label: {label}");
+        }
+    }
+
+    // Families: fix a non-default outcome, vary the family. The default's words are the ones
+    // `*[audit_store_recovery]` produces.
+    let fixed_outcome = tekstide_core::audit::AuditOutcome::Applied;
+    let mut seen_rows = std::collections::BTreeMap::new();
+    let mut seen_labels = std::collections::BTreeMap::new();
+    for family in audit_view::ALL_FAMILIES {
+        let row_text = row(family, fixed_outcome);
+        let label = strip(audit_view::family_filter_label(&catalog, Some(family)));
+        let is_default = family == tekstide_core::audit::AuditEventFamily::AuditStoreRecovery;
+        assert_eq!(
+            row_text.contains("Audit store recovery"),
+            is_default,
+            "{family:?}: the default variant's words must appear in the row for the default \
+             family only, got: {row_text}"
+        );
+        assert_eq!(
+            label.contains("Audit store recovery"),
+            is_default,
+            "{family:?}: the filter label must not fall back to the default, got: {label}"
+        );
+        if let Some(previous) = seen_rows.insert(row_text.clone(), family) {
+            panic!("{family:?} and {previous:?} render the same row: {row_text}");
+        }
+        if let Some(previous) = seen_labels.insert(label.clone(), family) {
+            panic!("{family:?} and {previous:?} render the same filter label: {label}");
+        }
+    }
+}
+
 /// RFC-059 PR-059-B's own first checklist item: a real store with real
 /// records renders; counts and filters are checked against the store,
 /// not against a fixture built beside it. Opens a real `AuditStore` at

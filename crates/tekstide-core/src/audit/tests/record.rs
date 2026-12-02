@@ -107,19 +107,28 @@ fn nothing_to_confirm_is_a_safe_close_second_phase_and_nowhere_else() {
     without_operation.operation_id = None;
     assert_invalid_family(without_operation);
 
-    for mut other in [
-        project_added(),
-        trust_revoke(),
-        paste_blocked(),
-        restricted_mode_blocked(),
-        root_blocked(),
-        config_reduce_applied(),
-        transcript_purge(),
-        store_recovery(),
-    ] {
+    // Derived from the one list of valid records, not hand-picked (review 724 Required 3): every
+    // record whose family is not `SafeCloseDecision`, including the families whose second phases
+    // already take an `operation_id` (trust, approval, managed launch, config) -- the ones most
+    // likely to accept it by mistake.
+    let mut checked = 0;
+    for mut other in valid_family_records() {
+        if other.family == AuditEventFamily::SafeCloseDecision {
+            continue;
+        }
+        let family = other.family;
         other.outcome = AuditOutcome::NothingToConfirm;
-        assert_invalid_family(other);
+        assert_eq!(
+            other.validate().unwrap_err().reason,
+            AuditRecordValidationErrorReason::InvalidFamilyFields,
+            "{family:?} must not accept NothingToConfirm"
+        );
+        checked += 1;
     }
+    assert!(
+        checked >= 15,
+        "the derivation must cover every non-close record, not a handful (got {checked})"
+    );
 }
 
 #[test]

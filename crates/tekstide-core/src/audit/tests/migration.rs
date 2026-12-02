@@ -490,7 +490,7 @@ fn v3_fixture_with_existing_rows_migrates_to_v4_and_accepts_nothing_to_confirm()
 
     let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
     assert_eq!(pragma(&connection, "application_id"), 0x544B_4155);
-    assert_eq!(pragma(&connection, "user_version"), 4);
+    assert_eq!(pragma(&connection, "user_version"), AUDIT_SCHEMA_VERSION);
 }
 
 /// A v4 fixture (no migration needed) must also open and stay current -- proving
@@ -529,12 +529,12 @@ fn canonical_v4_fixture_opens_and_remains_current() {
 /// `user_version` alone (what the old canonical-fixture test did) cannot
 /// see a DDL difference at all.
 ///
-/// **RFC-066 D10/Amendment 1: both sides now land at v3, not v2** (a fresh install via
-/// `create_current_schema`'s own `CREATE_SCHEMA_V3`; the v1 fixture via the full `1 -> 2 ->
-/// 3` sequential migration) -- the property this test proves (a fresh install and an upgrade
+/// **Both sides land at the current version** (v3 under RFC-066, v4 under RFC-079: a fresh
+/// install via `create_current_schema`'s own current `CREATE_SCHEMA_V*`; the v1 fixture via the
+/// full sequential migration chain) -- the property this test proves (a fresh install and an upgrade
 /// chain converge on byte-identical DDL) is unchanged by that, and still the only thing in
-/// this file that would catch the `2 -> 3` step's own rebuilt table drifting from
-/// `CREATE_SCHEMA_V3`.
+/// this file that would catch a migration step's own rebuilt table drifting from
+/// the current `CREATE_SCHEMA_V*`.
 #[test]
 fn fresh_install_and_migrated_v1_fixture_produce_identical_schema() {
     let fresh_dirs = TestAuditDirs::new("migration-convergence-fresh");
@@ -553,7 +553,7 @@ fn fresh_install_and_migrated_v1_fixture_produce_identical_schema() {
 
     assert_eq!(
         fresh_schema, migrated_schema,
-        "a fresh v2 install and a migrated-from-v1 database must have byte-identical \
+        "a fresh install at the current version and a migrated-from-v1 database must have byte-identical \
          sqlite_master entries for audit_events (table + every index)"
     );
     assert!(
