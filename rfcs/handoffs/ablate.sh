@@ -122,6 +122,17 @@ if [ -n "$(git status --porcelain)" ]; then
   git status --porcelain >&2
   exit 2
 fi
+# The restore trap is armed BEFORE the file is written, so there is no window in which a signal
+# leaves it ablated. It is armed only after the clean-tree check above, so the restore can only
+# ever discard the ablation (on a file not yet changed it is a no-op).
+relay_fifo=
+guard_pid=
+interrupted=0
+trap 'git checkout -- "$file" 2>/dev/null; [ -n "$relay_fifo" ] && rm -f "$relay_fifo"' EXIT
+# A signal is passed to the guard (which forwards it to cargo once cargo is running); the
+# script then falls through to the restore below instead of dying with the file ablated.
+# Until the guard exists there is nothing to pass it to, so the script just exits (and restores).
+trap 'interrupted=1; if [ -n "$guard_pid" ]; then kill -TERM "$guard_pid" 2>/dev/null; else exit 130; fi' INT TERM HUP
 if ! python3 - "$file" "$old" "$new" <<'PY'
 import sys
 path, old, new = sys.argv[1:4]
@@ -134,16 +145,7 @@ then
   git checkout -- "$file"
   exit 2
 fi
-# From here the file is ablated. Whatever happens next -- an error, a signal, a bug in this
-# script -- put it back: an ablated file left behind is the failure this script exists to
-# prevent. (The explicit restore at the end stays, so its clean-tree check can report.)
-relay_fifo=
-guard_pid=
-interrupted=0
-trap 'git checkout -- "$file" 2>/dev/null; [ -n "$relay_fifo" ] && rm -f "$relay_fifo"' EXIT
-# A signal is passed to the guard (which forwards it to cargo once cargo is running); the
-# script then falls through to the restore below instead of dying with the file ablated.
-trap 'interrupted=1; [ -n "$guard_pid" ] && kill -TERM "$guard_pid" 2>/dev/null' INT TERM HUP
+# From here the file is ablated.
 echo "=== $label"
 # The whole run goes to a log first, so **the filter below can never be the only
 # copy of the evidence**: the failing names are for reading, and the assertion
