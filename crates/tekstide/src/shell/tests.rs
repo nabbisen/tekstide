@@ -1113,11 +1113,29 @@ fn no_raw_color_construction_anywhere_in_the_crate() {
 /// by name if a future change reached for the obvious building blocks
 /// of a multi-select surface anyway.
 ///
+/// **The widget half of this denylist has TWO independent reasons, and retiring one does not
+/// retire the other** (0.43.0 work order item 4, `release-0.43.0-scoping.md` §5). It covers
+/// `checkbox`, `toggler`, `radio`, `pick_list`, `combo_box` and `slider`:
+///
+/// 1. **RFC-022: no multi-select** for approval decisions. A checkbox or toggler per row is the
+///    obvious first shape of one.
+/// 2. **No keyboard focus: none of the six registers a focusable in the pinned `iced`
+///    (`iced_widget` 0.14.2)**, so iced's focus operations cannot reach them -- in a product
+///    whose dialogs tell the user "Tab/Shift+Tab moves focus; Enter activates."
+///    (`combo_box` is the partial case: its inner text input takes focus from a mouse click and
+///    handles keys then, but `combo_box` does not forward `Widget::operate`.) So a control that
+///    satisfied reason 1 -- one toggler, one setting -- would still be unreachable by keyboard.
+///
+/// `button` registers no iced focusable either. Where this crate's buttons are reachable from the
+/// keyboard, that is the crate's own doing (keybindings, and its own focus state in dialogs), not
+/// iced's. Nothing does that for the six above: adding one means building and testing its
+/// keyboard path first, not only deleting a line here. Re-check reason 2 when `iced` is bumped.
+///
 /// **This is a denylist, not proof of absence** -- the same limitation
 /// `reference_adapter_binary_never_executes_the_argv_it_proposes`
 /// already discloses for its own scan. It names the concrete shapes a
-/// bulk-decide surface would plausibly reach for first (a checkbox
-/// widget, a `Vec`-of-ids-shaped decide entry point, an "approve all"/
+/// bulk-decide surface would plausibly reach for first (the widgets above, a
+/// `Vec`-of-ids-shaped decide entry point, an "approve all"/
 /// "select all"/"decide all" catalog key) and fails loudly if any
 /// appear; it cannot prove no bulk mechanism could ever be built by
 /// some other shape entirely.
@@ -1125,12 +1143,30 @@ fn no_raw_color_construction_anywhere_in_the_crate() {
 fn no_bulk_approval_or_multi_select_construct_exists_anywhere_in_the_crate() {
     for path in scannable_source_files() {
         let source = std::fs::read_to_string(&path).expect("scannable file must be readable");
-        assert!(
-            !source.contains("widget::checkbox") && !source.contains("checkbox("),
-            "{} must not introduce a checkbox widget -- RFC-022 requires no multi-select \
-             surface for approval decisions",
-            path.display()
-        );
+        // Each control in the three forms a call can take: the path, the helper function and
+        // the type's constructor. `slider(` and `Slider::new` also match the vertical slider.
+        for (helper, widget_type) in [
+            ("checkbox", "Checkbox"),
+            ("toggler", "Toggler"),
+            ("radio", "Radio"),
+            ("pick_list", "PickList"),
+            ("combo_box", "ComboBox"),
+            ("slider", "Slider"),
+        ] {
+            for form in [
+                format!("widget::{helper}"),
+                format!("{helper}("),
+                format!("{widget_type}::new"),
+            ] {
+                assert!(
+                    !source.contains(&form),
+                    "{}: found `{form}` -- a {helper} widget is refused for two independent \
+                     reasons: RFC-022 allows no multi-select surface for approval decisions, and \
+                     in the pinned iced it registers no keyboard focus (see this test's doc)",
+                    path.display()
+                );
+            }
+        }
         for forbidden in [
             "Vec<ApprovalId>",
             "Vec<tekstide_core::domain::ApprovalId>",
