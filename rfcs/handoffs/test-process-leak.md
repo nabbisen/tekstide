@@ -5472,3 +5472,22 @@ their binds and connects.
 shown to be it.
 
 **Nothing is changed in code.**
+
+## 2026-12-04 (work order item 6) -- measured, and the helper fixed; the row stays open
+
+**Measured on macOS, with no race in it.** `macos-measurement` job `144690888026`, run
+[47229033492](https://github.com/nabbisen/tekstide/actions/runs/47229033492), commit `e77a052`:
+
+> `is_gone_or_going(pid=10716): unreaped zombie = true, reaped = false`
+
+As predicted. A zombie is read correctly, so the helper's fault needs the pid to be reaped between
+its two observations: it is a race, not a wrong answer on every zombie.
+
+**Fixed, in the test helper only** (`52f3fee`). When `is_gone_or_going` says `false`,
+`process_is_alive` now asks `kill(pid, 0)` again and treats `ESRCH` as not alive.
+`decide_gone_or_going` is unchanged. The Linux body of `is_gone_or_going` answers `false` for a
+reaped pid too (no `/proc` entry, as read), so the same race was possible there.
+
+**Still not established:** that this race is what failed in any of the recorded occurrences. The
+measurement shows it was possible, not that it happened. Candidate 2 is not ruled out. A recurrence
+after `52f3fee` would count against this explanation.
