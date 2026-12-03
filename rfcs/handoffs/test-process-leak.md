@@ -5391,3 +5391,10 @@ and it does not rule out candidate 2. Nothing has been changed.
 **Production, as read:** `live_member_of_session` has the same shape (`getsid`, then
 `!is_gone_or_going`). There the wrong answer counts a vanished pid as a member for that one read.
 That errs towards signalling again and towards "not yet empty", not towards dropping a survivor.
+
+**Rerun, same code.** `a5d727b` differs from `a97948a` only in this file. On it,
+`macos-measurement` job `144358202073` (run
+[47132653543](https://github.com/nabbisen/tekstide/actions/runs/47132653543), attempt 2) passed:
+`tekstide-core --lib` 1211 passed, 0 failed, this test `ok`. Intermittent, therefore. As round 3
+requires of this row, that says nothing about whether it is harmless. (Three other macOS jobs on
+these two commits were never acquired by a hosted runner and ran no step.)
