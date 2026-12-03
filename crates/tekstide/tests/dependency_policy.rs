@@ -7,6 +7,7 @@
 //! - When CI goes red on a GPL crate, the cheapest fix is to add that licence to the allow-list.
 //! - Some `cargo deny` settings default permissively, so deleting a line weakens the check without
 //!   turning anything red (`rfcs/handoffs/dependency-advisories.md`).
+//! - Other settings, when added, drop crates from the check, and the run stays green over the rest.
 //!
 //! The published crate packages neither `rfcs/` nor `deny.toml`, so these skip, and say so, when
 //! `rfcs/` is absent. In the repository a missing `deny.toml` is a failure, not a skip.
@@ -15,6 +16,11 @@ use std::path::{Path, PathBuf};
 
 const OWNER_POLICY: &str = "The owner's licence policy, decided 2026-12-02: \"Our app stays at \
 Apache-2.0. MPL-2.0 can be accepted. However, GPL and LGPL never.\"";
+
+/// The start of the public claim (`rfcs/handoffs/dependency-licence-gate.md`, corrected in review
+/// 727). A setting that drops crates from the check makes it false.
+const PUBLIC_SENTENCE: &str = "\"The licence of every Rust crate Tekstide can be built with is \
+checked in CI with `cargo-deny`\"";
 
 fn repo_root() -> Option<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -130,5 +136,64 @@ fn every_setting_with_a_permissive_default_is_set_explicitly() {
         section(&config, "advisories").get("disable-yank-checking"),
         None,
         "deny.toml: yanked crates must be checked"
+    );
+}
+
+/// Keys that shrink the set of crates `cargo deny` looks at (read in `cargo-deny` 0.20.2's
+/// `root_cfg.rs` and `licenses.rs`). None of them turns a run red; it just checks less.
+///
+/// The `[graph]` keys are refused at the top level too: 0.20.2 still reads the old spelling there,
+/// and a top-level value overrides `[graph]`, `all-features` included.
+#[test]
+fn nothing_narrows_the_set_of_crates_that_is_checked() {
+    let Some(config) = deny_toml() else { return };
+    let graph = section(&config, "graph");
+    let falsifies = |key: &str| {
+        format!("deny.toml: `{key}` narrows what is checked, which would falsify {PUBLIC_SENTENCE}")
+    };
+
+    assert_eq!(
+        graph.get("all-features"),
+        Some(&toml::Value::Boolean(true)),
+        "{}",
+        falsifies("graph.all-features other than true")
+    );
+    assert_eq!(
+        config.get("all-features"),
+        None,
+        "{}",
+        falsifies("all-features (top level)")
+    );
+
+    for key in [
+        "targets",
+        "exclude",
+        "exclude-dev",
+        "exclude-unpublished",
+        "no-default-features",
+        "features",
+    ] {
+        assert_eq!(
+            graph.get(key),
+            None,
+            "{}",
+            falsifies(&format!("graph.{key}"))
+        );
+        assert_eq!(
+            config.get(key),
+            None,
+            "{}",
+            falsifies(&format!("{key} (top level)"))
+        );
+    }
+
+    // `ignore-sources` and `registries` act only when this is on.
+    assert_eq!(
+        section(&config, "licenses")
+            .get("private")
+            .and_then(|private| private.get("ignore")),
+        None,
+        "{}",
+        falsifies("licenses.private.ignore")
     );
 }
