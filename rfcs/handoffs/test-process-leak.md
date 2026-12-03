@@ -101,7 +101,8 @@ code change (`gh run rerun` on the same commit, both `gate` and `macos-measureme
 document's own established "disclose, don't chase" threshold for a single occurrence, same method as
 every prior recurrence in this row. |
 
-| *(unknown -- no test could be named)* | **New row, 2026-12-01 (review 720)** -- `macos-measurement`, run 46608786772 on `a0c60e0` (comment-only). `cargo test --workspace --all-targets --no-fail-fast` hung for 32 min 41 s until the 30-minute job timeout cancelled it; the job's log was not kept, so the stuck test is unknown. Not attributed to the commit. **Open: watch for a second occurrence; a step-level timeout should keep the log that names the test.** See the dated section at the end. |
+| *(unknown -- no test could be named)* | **New row, 2026-12-01 (review 720)** -- `macos-measurement`, run 46608786772 on `a0c60e0` (comment-only). `cargo test --workspace --all-targets --no-fail-fast` hung for 32 min 41 s until the 30-minute job timeout cancelled it; the job's log was not kept, so the stuck test is unknown. Not attributed to the commit. **Open: watch for a second occurrence; a step-level timeout should keep the log that names the test.** See the dated section at the end. **2026-12-04: the second occurrence came and its log names `a_bound_listener_receives_a_real_knock` (next row). That this first one was the same test is not known.** |
+| `a_bound_listener_receives_a_real_knock` (`project_lock::attention::tests`) | **New row, 2026-12-04** -- `macos-measurement`, run 47223223529 on `1582711` (documents only): hung until the test step's 15-minute timeout. 1210 passed and 10 ignored of 1221; this was the one test that never finished. Candidate cause, read in the source and not reproduced: on macOS its socket path is shared with `binding_over_a_stale_socket_file_still_succeeds`. **Open; nothing changed in code.** See the dated section at the end. |
 
 ## 2026-11-07, later the same day -- the `left: 43` is the input line's own echo, and that is a mechanism, not a load story
 
@@ -5431,3 +5432,43 @@ it no longer has any evidence that this reading does not also explain.
    toward "not yet empty", which is the safe direction.
 
 **This row stays open** until the fix has landed and the row's own method has run its course.
+
+## 2026-12-04 -- the second macOS test-step hang, and this time the log names the test: `a_bound_listener_receives_a_real_knock`
+
+**Review 720's watch condition, met.** `macos-measurement`, run
+[47223223529](https://github.com/nabbisen/tekstide/actions/runs/47223223529), job `144670647660`,
+commit `1582711`, which changes two documents. Image `macos-26-arm64`. The step
+`cargo test --workspace --all-targets --no-fail-fast` failed with *"has timed out after 15
+minutes"*. `dependencies` and `gate` passed.
+
+**The log survived**, which was the open hypothesis about the step-level timeout: the job went on to
+its later steps, and the log could be downloaded.
+
+**The test.** `tekstide-core --lib` was running 1221 tests; 1210 reported `ok` and 10 `ignored`.
+The one with no result is `project_lock::attention::tests::a_bound_listener_receives_a_real_knock`,
+reported as *"has been running for over 60 seconds"* at 23:03:22 UTC. The step was ended at
+23:16:41.
+
+**A candidate cause, read in the source and not reproduced.**
+
+- On macOS, `attention_socket_dir` ignores `state_root`: the socket is
+  `$TMPDIR/tekstide-attention/<id>.sock`. The test's private `test_root` therefore does not isolate
+  it. On Linux the path is under `state_root`, so it does.
+- `a_bound_listener_receives_a_real_knock` and `binding_over_a_stale_socket_file_still_succeeds`
+  both use the project id `"proj-1"`, so on macOS both use `.../tekstide-attention/proj1.sock`.
+- `bind_attention_listener` removes whatever file is at that path before it binds. If the stale-file
+  test binds after the knock test has bound and before the knock connects, the knock test's listener
+  is no longer reachable by name.
+- The knock test then calls `listener.accept()` on the main thread, with no time limit. No knock can
+  arrive at that listener, so it waits for ever, whether the connect reached the other listener or
+  failed.
+
+In the log, `binding_over_a_stale_socket_file_still_succeeds` reported `ok` at 23:02:22.165, within
+a few tens of milliseconds of when the stuck test must have started (its 60-second notice is at
+23:03:22.202). That is consistent with the two having overlapped; the log does not show the order of
+their binds and connects.
+
+**Review 720's occurrence** (run `46608786772`) has no log. It is consistent with this and is not
+shown to be it.
+
+**Nothing is changed in code.**
