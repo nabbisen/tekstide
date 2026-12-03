@@ -5398,3 +5398,36 @@ That errs towards signalling again and towards "not yet empty", not towards drop
 `tekstide-core --lib` 1211 passed, 0 failed, this test `ok`. Intermittent, therefore. As round 3
 requires of this row, that says nothing about whether it is harmless. (Three other macOS jobs on
 these two commits were never acquired by a hosted runner and ran no step.)
+
+## 2026-12-04 (review 729) -- round 8's verdict on candidate 1 is withdrawn, by the reviewer who wrote it
+
+**Withdrawn.** Review 683 round 8 (the "What remains open" paragraph above) concluded that
+"candidate 1 does not survive". Its first step was: "the assertion failing means `process_is_alive`
+returned `true`, which means `is_gone_or_going` was `false`", read as "the pid was alive and not
+exiting". The step does not hold. `is_gone_or_going` also returns `false` when **neither source has
+any record of the pid**: `decide_gone_or_going(None, None)`. The dev team found this in 729, and I
+have checked it in `launch.rs`. Every later step of round 8 rested on that one.
+
+**What the captures are consistent with, once that step is gone.** The `SIGKILL` works, and the
+production sweep correctly finds the session empty. The job, orphaned when its shell died, is reaped
+by its new parent. If that happens between `process_is_alive`'s `kill(pid, 0)` (which still finds
+the zombie) and its `is_gone_or_going` (which finds no record), the helper answers "alive" for a
+process that no longer exists. By the time the diagnostic looks, everything answers `ESRCH`.
+
+That fits all three occurrences:
+
+- the bulk list going empty, which is what a successful kill *should* produce;
+- `ESRCH` everywhere in the diagnostic;
+- the job "gone within" 750 ns to 1.2 µs.
+
+Under this reading the failure is a false red in a test helper, not a containment failure. **It is
+not proven:** the race has not been reproduced. Candidate 2, session escape, is not ruled out, but
+it no longer has any evidence that this reading does not also explain.
+
+**What is ordered** (`0.43.0-work-order.md`, item 6, before the cut):
+
+1. **Measure** what `is_gone_or_going` answers on macOS for an unreaped zombie and for a reaped pid.
+2. **Fix the test helper only.** `decide_gone_or_going` is not changed: production's `false` errs
+   toward "not yet empty", which is the safe direction.
+
+**This row stays open** until the fix has landed and the row's own method has run its course.
