@@ -1,6 +1,6 @@
 ---
 title: "Dependency licence gate: cargo-deny in CI, under the owner's licence policy"
-status: "**Scoped 2026-12-02 by the reviewer**, at `05bfb40`, on the owner's licence decision of the same day. This is work-order item 5 (`0.43.0-work-order.md`). The dual-licence reading was confirmed by the owner the same day. Not started."
+status: "**Scoped 2026-12-02 by the reviewer**, at `05bfb40`, on the owner's licence decision of the same day. This is work-order item 5 (`0.43.0-work-order.md`). The dual-licence reading was confirmed by the owner the same day. **Landed 2026-12-03 (`27ca976`) and accepted in review 727**; the public sentence below was corrected on acceptance."
 target_milestone: "M14"
 created: "2026-12-02"
 ---
@@ -103,10 +103,24 @@ alternatives above. **No MPL-2.0 crate is in the graph today.**
   the binary;
 - **bundled C sources**, such as SQLite, which is public domain and already in `NOTICE`.
 
-These stay tracked by hand in `NOTICE`. Once this item lands, the claim we can make is:
+These stay tracked by hand in `NOTICE`. The claim we can make, **corrected on acceptance (review
+727)**:
 
-> "Every Rust dependency's licence is checked in CI with `cargo-deny`, against an allow-list of
-> permissive licences and MPL-2.0; GPL and LGPL are refused. Security advisories are checked with
-> `cargo audit` weekly and before every release."
+> "The licence of every Rust crate Tekstide can be built with is checked in CI with `cargo-deny`,
+> against an allow-list of permissive licences and MPL-2.0; GPL and LGPL are refused. Security
+> advisories are checked with `cargo-deny` every week and with `cargo audit` before every release.
+> Bundled assets and C sources are listed by hand in `NOTICE`."
+
+**Three corrections to the sentence as first scoped:**
+
+- **The weekly tool is `cargo-deny`, not `cargo audit`.** `cargo audit` 0.22.2 can ignore advisory
+  ids only. Two register rows are yanked crates with no id, so a weekly `cargo audit` run could not
+  fail on a new yank and pass on the two known ones.
+- **"Every crate Tekstide can be built with", not "every dependency".** `Cargo.lock` lists 437
+  packages. `cargo-deny` checks 420, the set that `cargo tree --target all --all-features` reaches.
+  The other 17 are in the lock but are built on no target with any feature. Their licences would
+  pass anyway, but the sentence must not claim more than the check covers.
+- **The last sentence is required.** This section's heading says that what `cargo-deny` cannot see
+  is to be said in any public sentence.
 
 The README and docs wording goes in with the item's CHANGELOG line, at the 0.43.0 cut.
