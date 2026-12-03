@@ -1767,6 +1767,9 @@ pub(super) fn report_committed_exit_extension(_pid: u32, _phase: &str, _elapsed:
 /// (an already-departing process redundantly signalled and briefly
 /// over-counted) was never the dangerous direction: see the fail-closed
 /// paragraph above for which direction is.
+///
+/// **`false` includes "no record of this pid"** (a reaped one, for
+/// instance), so it is not by itself a claim that the process is alive.
 #[cfg(target_os = "macos")]
 pub(crate) fn is_gone_or_going(pid: libc::pid_t) -> bool {
     // SAFETY: `info` is a plain, fully-zeroed `proc_bsdinfo` the call
@@ -1863,6 +1866,9 @@ pub(super) fn decide_gone_or_going(
 /// has no measured, observable "exiting but not yet a corpse" window to
 /// exclude on -- only a real one, not a presumed absence of one, would
 /// justify matching the other body's wider exclusion.
+///
+/// **`false` includes "no record of this pid"** (no `/proc` entry), so it is
+/// not by itself a claim that the process is alive.
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) fn is_gone_or_going(pid: libc::pid_t) -> bool {
     process_stat(pid).is_some_and(|stat| stat.state == 'Z')
@@ -1907,13 +1913,63 @@ pub(crate) fn is_gone_or_going(pid: libc::pid_t) -> bool {
 /// code, not a production capability pair D2's tier model governs --
 /// but the same move in spirit: the thing moves to where it structurally
 /// belongs, same as `ProjectId` in Stage 1.
+///
+/// **Work order item 6 (review 729): "not gone" is not "alive".** A pid
+/// reaped after the first `kill(pid, 0)` leaves [`is_gone_or_going`] with no
+/// record, so it answers `false`. A second `kill(pid, 0)` then settles it:
+/// see [`decide_process_is_alive`].
 #[cfg(test)]
 pub(crate) fn process_is_alive(pid: u32) -> bool {
-    let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if result != 0 {
-        return std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+    let pid = pid as libc::pid_t;
+    decide_process_is_alive(
+        signal_zero(pid),
+        || is_gone_or_going(pid),
+        || signal_zero(pid),
+    )
+}
+
+/// What one `kill(pid, 0)` answered.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SignalZero {
+    /// It succeeded: the pid is in the process table, running or a zombie.
+    Delivered,
+    /// `ESRCH`: there is no such process.
+    NoSuchProcess,
+    /// Any other error, such as `EPERM`: it exists and cannot be signalled.
+    OtherError,
+}
+
+#[cfg(test)]
+fn signal_zero(pid: libc::pid_t) -> SignalZero {
+    // SAFETY: signal `0` sends nothing; the kernel only checks the target.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        SignalZero::Delivered
+    } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+        SignalZero::NoSuchProcess
+    } else {
+        SignalZero::OtherError
     }
-    !is_gone_or_going(pid as libc::pid_t)
+}
+
+/// [`process_is_alive`]'s decision, pure in its three readings. The later two
+/// are closures so that each is taken only if the ones before it have not
+/// settled the answer: `gone_or_going` only after a first `kill` that
+/// succeeded, and `second` only when `gone_or_going` said `false`.
+///
+/// The second reading can only turn "alive" into "not alive", and only on
+/// `ESRCH`: a process that is really still there keeps answering.
+#[cfg(test)]
+pub(super) fn decide_process_is_alive(
+    first: SignalZero,
+    gone_or_going: impl FnOnce() -> bool,
+    second: impl FnOnce() -> SignalZero,
+) -> bool {
+    match first {
+        SignalZero::NoSuchProcess => false,
+        SignalZero::OtherError => true,
+        SignalZero::Delivered => !gone_or_going() && second() != SignalZero::NoSuchProcess,
+    }
 }
 
 /// Bounded enumeration, not sized-to-fit -- see [`processes_in_session`]'s

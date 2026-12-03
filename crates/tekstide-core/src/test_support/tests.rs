@@ -225,7 +225,8 @@ fn kill_on_drop_child_cleans_up_on_ordinary_drop_too() {
 /// sites: every caller had to remember to also exclude
 /// `is_gone_or_going` itself, and most did not. [`process_is_alive`]
 /// is now the honest answer on its own (`kill(pid, 0) == 0 &&
-/// !is_gone_or_going(pid)`), so this test now proves *both* the raw
+/// !is_gone_or_going(pid)`, and since work order item 6 a second `kill` when
+/// that says `false`), so this test now proves *both* the raw
 /// kernel fact (`kill` alone still succeeds -- that part of POSIX
 /// has not changed) *and* that the now-corrected helper is immune to
 /// it (`process_is_alive` itself reads `false`). The second

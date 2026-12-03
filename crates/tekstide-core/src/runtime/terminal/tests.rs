@@ -866,6 +866,54 @@ fn decide_gone_or_going_answers_false_when_neither_source_has_a_record() {
     assert!(!super::launch::decide_gone_or_going(None, None));
 }
 
+/// Work order item 6 (review 729): the race `process_is_alive` had. The pid is
+/// reaped after the first `kill(pid, 0)`, `is_gone_or_going` has no record and
+/// answers `false`, and only the second `kill` can tell.
+#[test]
+fn a_pid_reaped_between_the_two_readings_is_not_alive() {
+    use super::launch::{SignalZero, decide_process_is_alive};
+    assert!(!decide_process_is_alive(
+        SignalZero::Delivered,
+        || false,
+        || SignalZero::NoSuchProcess,
+    ));
+}
+
+/// The other side, the direction that must never be lost: a real survivor
+/// still answers the second `kill`, whether it accepts the signal or refuses
+/// it.
+#[test]
+fn a_process_that_still_answers_the_second_reading_is_alive() {
+    use super::launch::{SignalZero, decide_process_is_alive};
+    for second in [SignalZero::Delivered, SignalZero::OtherError] {
+        assert!(
+            decide_process_is_alive(SignalZero::Delivered, || false, || second),
+            "second reading {second:?}"
+        );
+    }
+}
+
+/// A later reading is not taken once an earlier one has settled the answer.
+#[test]
+fn process_is_alive_takes_no_reading_after_the_answer_is_settled() {
+    use super::launch::{SignalZero, decide_process_is_alive};
+    assert!(!decide_process_is_alive(
+        SignalZero::Delivered,
+        || true,
+        || panic!("gone or going: no second kill"),
+    ));
+    assert!(!decide_process_is_alive(
+        SignalZero::NoSuchProcess,
+        || panic!("no such process: nothing more to read"),
+        || panic!("no such process: nothing more to read"),
+    ));
+    assert!(decide_process_is_alive(
+        SignalZero::OtherError,
+        || panic!("kill refused: the process exists"),
+        || panic!("kill refused: the process exists"),
+    ));
+}
+
 /// Work order item 6 (review 729): a measurement with no race in it. What the
 /// macOS `is_gone_or_going` answers for the two states an exited process passes
 /// through: not yet reaped (a zombie), and reaped.
