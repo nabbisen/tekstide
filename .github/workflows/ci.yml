@@ -219,6 +219,21 @@ jobs:
           fi
           echo "0 fixture entries left."
 
+  # The dependency licence gate (rfcs/handoffs/dependency-licence-gate.md). Deterministic: its
+  # result changes only when `Cargo.lock` or `deny.toml` changes. Advisories are deliberately not
+  # here; `advisories.yml` runs them weekly. `deny.toml` holds the policy.
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install cargo-deny (pinned version, verified checksum)
+        run: .github/scripts/install-cargo-deny.sh
+
+      - name: cargo deny check licenses bans sources
+        run: cargo deny --locked check licenses bans sources
+
   macos-measurement:
     # RFC-028 PR-028-F: fully blocking now -- see this file's own header.
     runs-on: macos-latest

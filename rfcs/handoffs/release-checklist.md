@@ -362,6 +362,10 @@ above already describes, from the other end.
       shape as the filtered-gate rule in `test-process-leak.md`: a green summary that hides what you
       needed to see.
 
+- [ ] **`deny.toml`'s `ignore` list matches `dependency-advisories.md`**, one entry per row. The
+      weekly `advisories` workflow fails on an advisory that is not ignored and on an ignore that no
+      longer matches, but nothing compares the two files with each other.
+
 ## The Book Against The Changelog
 
 **Added 2026-10-07, after `0.28.0` shipped a contradiction.** Its changelog said *"The editor has undo

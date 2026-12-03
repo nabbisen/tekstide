@@ -309,3 +309,30 @@ pin-project-lite@0.2.17 --target all` shows it reached through `zbus`, `futures-
 locked one package, `0.2.17 -> 0.2.19`. `Cargo.lock` only. `cargo audit` afterward: zero
 vulnerabilities and the same nine warnings. **The pass condition is unchanged: zero vulnerabilities
 and exactly those nine.** I did not look up why `0.2.17` was yanked.
+
+## 2026-12-03 -- `deny.toml` now exists; this register is its `ignore` list
+
+The licence gate (`dependency-licence-gate.md`) added `deny.toml`, so the section above that says
+**"the thing to protect is the absence of configuration"** no longer describes the repository. Its
+condition for a config file is met this way: `crates/tekstide/tests/dependency_policy.rs` fails if
+`unmaintained`, `unsound`, `yanked` or `unused-ignored-advisory` is missing or weakened.
+
+- **Weekly:** `.github/workflows/advisories.yml` runs `cargo deny check advisories`. It fails on any
+  vulnerability, on anything not ignored by name, and on an ignore that no longer matches.
+- **At release:** the `cargo audit` gate above is unchanged.
+- **Keeping the two files equal is by hand.** Adding or retiring a row here means changing
+  `deny.toml`'s `ignore` list in the same commit. The nine current rows:
+
+| `deny.toml` ignore entry | Row |
+| --- | --- |
+| `RUSTSEC-2024-0436` | `paste`, unmaintained |
+| `RUSTSEC-2026-0192` | `ttf-parser`, unmaintained |
+| `RUSTSEC-2026-0253` | `lru`, unsound |
+| `RUSTSEC-2026-0370` | `zvariant`, unmaintained |
+| `RUSTSEC-2026-0371` | `zbus_names`, unmaintained |
+| `RUSTSEC-2026-0372` | `zvariant_derive`, unmaintained |
+| `RUSTSEC-2026-0441` | `pin-utils`, unmaintained |
+| `clipboard-win@5.4.1` | `clipboard-win`, yanked |
+| `async-executor@1.14.0` | `async-executor`, yanked |
+
+A yanked entry names a version, so a different yanked version of the same crate is a new finding.

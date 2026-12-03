@@ -1,0 +1,35 @@
+# Weekly security-advisory check of `Cargo.lock` (rfcs/handoffs/dependency-licence-gate.md, item 3).
+#
+# **Why this is not in the per-push gate.** The advisory database changes without any commit of
+# ours, so a per-push check would turn unrelated commits red. A red run here is a finding about the
+# dependencies, not about the last commit. The release checklist's own `cargo audit` gate stays.
+#
+# What fails it: any vulnerability; any unmaintained or unsound advisory, or yanked crate, that
+# `deny.toml` does not ignore by name; and an ignore entry that no longer matches anything. The
+# ignore list is `rfcs/handoffs/dependency-advisories.md`, one entry per row.
+#
+# GitHub disables scheduled workflows in a repository with no activity for 60 days.
+
+name: advisories
+
+on:
+  schedule:
+    # Mondays, 05:23 UTC. Not on the hour, where scheduled runs queue longest.
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install cargo-deny (pinned version, verified checksum)
+        run: .github/scripts/install-cargo-deny.sh
+
+      - name: cargo deny check advisories
+        run: cargo deny --locked check advisories

@@ -1,0 +1,78 @@
+# Dependency policy, checked by cargo-deny.
+# Specification: rfcs/handoffs/dependency-licence-gate.md
+#
+# - `.github/workflows/ci.yml` (job `dependencies`) checks `licenses bans sources` on every push.
+# - `.github/workflows/advisories.yml` checks `advisories` weekly.
+# - `crates/tekstide/tests/dependency_policy.rs` fails if the allow-list gains a GPL-family
+#   licence, or if one of the settings below that would otherwise default permissively is removed.
+
+[graph]
+# Every target in `Cargo.lock` (no `targets` list), with every feature of our own crates.
+all-features = true
+
+[licenses]
+# The owner's licence policy, decided 2026-12-02:
+#
+#   "Our app stays at Apache-2.0. MPL-2.0 can be accepted. However, GPL and LGPL never."
+#
+# and, confirmed the same day: "pure GPL and pure LGPL are never permitted in this project."
+#
+# GPL and LGPL mean every version and variant, AGPL included. This is an allow-list: anything not
+# on it fails, including a permissive licence that is new to us. Adding one is a decision to make,
+# not a silent pass. A crate licensed `A OR B` passes when one alternative is listed, and is used
+# under that alternative (today: `self_cell` under Apache-2.0, `r-efi` under MIT or Apache-2.0).
+#
+# The list is the permissive licences measured in the graph on 2026-12-02, plus MPL-2.0 (accepted
+# by the policy; no crate in the graph uses it yet).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "Zlib",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "MPL-2.0",
+]
+# cargo-deny's default for `include-dev` is false, which would leave dev-only crates unchecked.
+include-dev = true
+include-build = true
+
+[bans]
+wildcards = "deny"
+# `iced`'s graph carries duplicates that we do not control.
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[advisories]
+# Every class is set explicitly. cargo-deny's `unsound` is a scope, and its default leaves out
+# transitive crates, which is every crate we do not write ourselves
+# (rfcs/handoffs/dependency-advisories.md, "Our gate was checked against someone else's failure").
+# A vulnerability always fails; it has no setting.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# A row that no longer appears upstream must be deleted here and in the register, not left to rot.
+unused-ignored-advisory = "deny"
+# One entry per row of rfcs/handoffs/dependency-advisories.md, and nothing else. Never ignore a
+# vulnerability here: it is fixed, or the release does not go.
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "register row: paste, unmaintained" },
+    { id = "RUSTSEC-2026-0192", reason = "register row: ttf-parser, unmaintained" },
+    { id = "RUSTSEC-2026-0253", reason = "register row: lru, unsound" },
+    { id = "RUSTSEC-2026-0370", reason = "register row: zvariant, unmaintained" },
+    { id = "RUSTSEC-2026-0371", reason = "register row: zbus_names, unmaintained" },
+    { id = "RUSTSEC-2026-0372", reason = "register row: zvariant_derive, unmaintained" },
+    { id = "RUSTSEC-2026-0441", reason = "register row: pin-utils, unmaintained" },
+    { crate = "clipboard-win@5.4.1", reason = "register row: clipboard-win, yanked" },
+    { crate = "async-executor@1.14.0", reason = "register row: async-executor, yanked" },
+]
