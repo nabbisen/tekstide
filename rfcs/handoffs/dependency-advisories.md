@@ -297,3 +297,15 @@ warnings** -- the seven already accepted (`paste`, `ttf-parser`, `lru`, `zvarian
 `zvariant_derive`, `clipboard-win`), plus `pin-utils` and `async-executor`. `rustix` and the
 `libsqlite3-sys` vulnerability are both gone, not merely unmentioned. A tenth warning, or either
 of those two reappearing, is a finding.
+
+## 2026-12-03 -- a tenth warning, found while building the licence gate; fixed
+
+`cargo audit` reported **ten** warnings against the register's nine: the new one was
+`pin-project-lite 0.2.17`, **yanked** (no advisory id). `cargo tree -e normal -i
+pin-project-lite@0.2.17 --target all` shows it reached through `zbus`, `futures-lite`,
+`futures-util` and more under `iced` -> `tekstide`.
+
+**Fixed, not accepted**, as `tokio` and `rustix` were: `cargo update -p pin-project-lite@0.2.17`
+locked one package, `0.2.17 -> 0.2.19`. `Cargo.lock` only. `cargo audit` afterward: zero
+vulnerabilities and the same nine warnings. **The pass condition is unchanged: zero vulnerabilities
+and exactly those nine.** I did not look up why `0.2.17` was yanked.
