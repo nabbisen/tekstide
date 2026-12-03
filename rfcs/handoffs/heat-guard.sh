@@ -376,8 +376,16 @@ fmt_s() { awk -v ms="$1" 'BEGIN { printf "%.1f", ms / 1000 }'; }
     echo "  Tctl     : $unreadable sample(s) could not be read during the run; the peak is a lower bound"
   fi
   if [ "$peak_t10" -ge "$PAUSE_AT_T10" ]; then
-    if [ "$pause_on_heat" -eq 1 ]; then
+    if [ "$pause_on_heat" -eq 1 ] && [ "$pauses" -gt 0 ]; then
       echo "  CROSSED 85 C: yes (peak ${peak_tctl} C), paused as above; the next run waits for < 70 C."
+    elif [ "$pause_on_heat" -eq 1 ]; then
+      # A hot reading pauses a running command, so with no pause there was none to pause (review 725).
+      if [ -n "$signalled" ] || [ "$stalled" -eq 1 ]; then
+        why="pausing is off once a signal or a stall kill is under way"
+      else
+        why="the command ended before the sample that read it"
+      fi
+      echo "  CROSSED 85 C: yes (peak ${peak_tctl} C), but NOTHING WAS PAUSED: $why. The next run waits for < 70 C."
     else
       echo "  CROSSED 85 C: yes (peak ${peak_tctl} C). The guard did not pause the command, by design; the next run waits for < 70 C."
     fi

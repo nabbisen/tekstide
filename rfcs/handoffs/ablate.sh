@@ -207,23 +207,30 @@ exit_code=0
 
 echo "--- step 1: build (cargo test --no-run), pause-on-heat ON"
 run_step --pause-on-heat -- cargo test --no-run --all-targets "$@"
-if [ "$step_started" -eq 0 ]; then
+# `interrupted` is checked FIRST: the guard forwards the signal to cargo and exits with cargo's
+# non-zero status, which would otherwise read as a build that did not compile (review 725).
+if [ "$interrupted" -eq 1 ]; then
+  echo "ablate.sh: interrupted during the BUILD step; no result. The tests were not run." >&2
+  exit_code=130
+elif [ "$step_started" -eq 0 ]; then
   echo "ablate.sh: THE TESTS DID NOT RUN -- the guard exited $step_rc before starting the BUILD step (see its message above)." >&2
   exit_code=4
 elif [ "$step_rc" -ne 0 ]; then
   echo "ablate.sh: BUILD FAILED -- the ablated tree did not compile (cargo exited $step_rc). This is NOT a red result for the ablation; the tests were not run." >&2
-  step_part | grep -E -A6 '^error' | head -60
+  # Cut at the guard's report, or the excerpt runs into it and the report prints twice.
+  step_part | awk '/^heat-guard\.sh: report/ { exit } 1' | grep -E -A6 '^error' | head -60
   echo "--- guard report (build step)"
   step_report
   exit_code=5
-elif [ "$interrupted" -eq 1 ]; then
-  exit_code=130
 else
   echo "--- guard report (build step)"
   step_report
   echo "--- step 2: tests (cargo test), pause-on-heat OFF"
   run_step -- cargo test --all-targets --no-fail-fast "$@"
-  if [ "$step_started" -eq 0 ]; then
+  if [ "$interrupted" -eq 1 ]; then
+    echo "ablate.sh: interrupted during the TEST step; no result (any failures above or in the log are from a partial run)." >&2
+    exit_code=130
+  elif [ "$step_started" -eq 0 ]; then
     echo "ablate.sh: THE TESTS DID NOT RUN -- the guard exited $step_rc before starting the TEST step (see its message above)." >&2
     exit_code=4
   else
