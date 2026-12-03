@@ -23649,15 +23649,22 @@ fn audit_view_shows_every_outcome_and_family_as_itself_not_as_the_selector_defau
     let strip = |text: String| text.replace(['\u{2068}', '\u{2069}'], "");
     let row = |family: tekstide_core::audit::AuditEventFamily,
                outcome: tekstide_core::audit::AuditOutcome| {
+        let mut record = audit_record(
+            family,
+            outcome,
+            tekstide_core::audit::AuditActionKind::ProjectAdd,
+        );
+        // Pinned: `audit_record` stamps the wall clock to the second, so without this two rows
+        // that differ only in their timestamp (a loop crossing a second boundary) would count
+        // as "distinct" and hide a duplicated word in a selector (review 724 round 2 nit).
+        record.created_at =
+            tekstide_core::domain::DomainTimestamp::from_utc_string("2026-01-01T00:00:00Z")
+                .expect("a fixed, valid UTC timestamp");
         strip(audit_view::row_text(
             &catalog,
             &tekstide_core::audit::SequencedAuditRecord {
                 sequence: 1,
-                record: audit_record(
-                    family,
-                    outcome,
-                    tekstide_core::audit::AuditActionKind::ProjectAdd,
-                ),
+                record,
             },
         ))
     };
