@@ -329,6 +329,17 @@ jobs:
             runtime::terminal::tests::a_real_backgrounded_job_is_dead_after_a_real_close \
             -- --exact --nocapture
 
+      - name: is_gone_or_going zombie/reaped measurement (--nocapture)
+        # 0.43.0 work order item 6 (review 729). The test asserts both answers
+        # and the suite-wide step above runs it; this step puts the two readings
+        # in the log of a passing run too (the libproc-visibility step's rule).
+        if: always()
+        run: |
+          set -euo pipefail
+          TMPDIR="$CI_TMPDIR" cargo test -p tekstide-core --lib \
+            runtime::terminal::tests::is_gone_or_going_reads_an_unreaped_zombie_and_then_the_same_pid_reaped \
+            -- --exact --nocapture
+
       - name: explorer breadth-ratio measurement (--nocapture)
         # Review 690: same rule as libproc-visibility/kern-proc-session
         # above -- a measurement that is only visible when some other

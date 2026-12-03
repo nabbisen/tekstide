@@ -855,6 +855,63 @@ fn project_szomb_matches_the_real_platform_constant() {
     assert_eq!(super::launch::SZOMB, libc::SZOMB);
 }
 
+/// Work order item 6 (review 729). **`false` here means "no record", not
+/// "alive".** `(None, None)` is libproc not answering and `sysctl` having no
+/// record of the pid, which is what is expected of a reaped process. A caller
+/// that means "alive" has to establish that the process exists by other means.
+/// Production's `live_member_of_session` relies on this answer being `false`:
+/// it errs toward "this session is not yet empty".
+#[test]
+fn decide_gone_or_going_answers_false_when_neither_source_has_a_record() {
+    assert!(!super::launch::decide_gone_or_going(None, None));
+}
+
+/// Work order item 6 (review 729): a measurement with no race in it. What the
+/// macOS `is_gone_or_going` answers for the two states an exited process passes
+/// through: not yet reaped (a zombie), and reaped.
+///
+/// The readings are printed as well as asserted, and `ci.yml` runs this test
+/// again alone with `--nocapture`, because a passing test's output is otherwise
+/// discarded.
+#[cfg(target_os = "macos")]
+#[test]
+fn is_gone_or_going_reads_an_unreaped_zombie_and_then_the_same_pid_reaped() {
+    let _real_process_slot = crate::test_support::RealProcessLimiter::acquire();
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .spawn()
+        .expect("spawn a child that exits by itself");
+    let pid = child.id() as libc::pid_t;
+
+    // SAFETY: `info` is a plain, zeroed `siginfo_t` the call writes into.
+    // `WNOWAIT` waits for the exit without reaping.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let waited = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &raw mut info,
+            libc::WEXITED | libc::WNOWAIT,
+        )
+    };
+    assert_eq!(
+        waited, 0,
+        "test precondition: the child has exited and is not reaped"
+    );
+
+    // Both readings are taken before either is asserted, so a failure shows both.
+    let unreaped = super::launch::is_gone_or_going(pid);
+    child.wait().expect("reap the child");
+    let reaped = super::launch::is_gone_or_going(pid);
+    eprintln!("is_gone_or_going(pid={pid}): unreaped zombie = {unreaped}, reaped = {reaped}");
+
+    assert!(unreaped, "an unreaped zombie must read as gone or going");
+    assert!(
+        !reaped,
+        "a reaped pid is expected to read false: neither source has a record of it"
+    );
+}
+
 /// Review 683 round 4 (`rfcs/handoffs/release-checklist.md`'s own
 /// containment-watch entry): `decide_processes_in_session` against a
 /// fixed, constructed reading rather than a live `proc_listallpids`
