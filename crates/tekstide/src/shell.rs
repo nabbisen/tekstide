@@ -1285,7 +1285,9 @@ pub struct State {
     /// afterward -- the one user-facing surface for the promise
     /// `project-close-dialog-running-process-detail` makes before the
     /// click (*"Anything started from these terminals ends too,
-    /// including a backgrounded job"*), which the close then kept
+    /// including a backgrounded job, except one detached with nohup,
+    /// disown or setsid, and, rarely, one started at the very moment
+    /// of closing."*), which the close then kept
     /// silent on regardless of whether it could verify it. **App-level,
     /// not project-scoped**: by the time this is known, the project tab
     /// is already gone, so there is no project surface

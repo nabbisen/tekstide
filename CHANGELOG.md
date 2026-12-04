@@ -42,11 +42,12 @@ It is not. A configuration-defined profile's bare `command` is looked for only i
 
 ### Corrected — closing a project does not always end a process started at that moment
 
-*Closing ends what those terminals started* claimed more than Tekstide guarantees. Closing makes
-one pass to end what is running. A process started during that pass can survive it, and the
-close can then still report the session as confirmed empty. Rare in testing, but possible. This
-has been true since containment shipped, not new in `0.43.0`. The *Working with projects* page
-now says so. A fix that repeats the pass until nothing is found is planned.
+*Closing ends what those terminals started* claimed more than Tekstide guarantees. Closing does
+not repeat its sweep until nothing is left, so a process started while it runs can survive it,
+and, by reading of the code, the close can then still report the session as confirmed empty. No
+project close in testing left one running. This has been true since containment shipped, not new
+in `0.43.0`. The close dialog and the *Working with projects* page now say so. A fix that repeats
+the sweep until nothing is found is planned.
 
 ### Documentation
 
