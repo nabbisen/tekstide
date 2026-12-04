@@ -40,6 +40,14 @@ It is not. A configuration-defined profile's bare `command` is looked for only i
 `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. **If you relied on the old wording**, give
 `command` an absolute path.
 
+### Corrected — closing a project does not always end a process started at that moment
+
+*Closing ends what those terminals started* claimed more than Tekstide guarantees. Closing makes
+one pass to end what is running. A process started during that pass can survive it, and the
+close can then still report the session as confirmed empty. Rare in testing, but possible. This
+has been true since containment shipped, not new in `0.43.0`. The *Working with projects* page
+now says so. A fix that repeats the pass until nothing is found is planned.
+
 ### Documentation
 
 *Getting started* and the README now say up front that supervising an AI CLI run needs an AI CLI you

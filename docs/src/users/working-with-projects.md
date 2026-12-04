@@ -34,6 +34,11 @@ dialog says so before you click. A process you deliberately detached with `nohup
 boundary this respects. That is the opt-out: use it if you want something to outlive the project
 you are closing.
 
+A process that starts at the very moment you close can, rarely, survive the close. Tekstide
+makes one pass to end what it finds, and does not yet repeat it. When it cannot confirm that
+the terminal's session is empty, it tells you, but it does not always detect a process that
+appeared during that pass.
+
 **An unsaved file, a pending approval or a review-ready change refuses the close outright — and
 says so, with no confirm button to press.** The dialog reads *"This project can't be closed yet,"*
 names what is blocking it (*"Blocked by: 1 unsaved file"*), and offers a single **Dismiss**. There
