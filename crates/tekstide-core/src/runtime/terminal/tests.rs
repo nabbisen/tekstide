@@ -2563,26 +2563,65 @@ fn review_731_wait_for_file(path: &Path) -> String {
     }
 }
 
-/// Cleanup for the experiments: enumerate and kill until one enumeration finds nobody.
-fn review_731_kill_whole_session(session_id: libc::pid_t) {
+/// Enumerate and kill until one enumeration finds nobody, at most `rounds` times. Returns the
+/// last enumeration: `Some([])` is empty, `None` is a failed enumeration.
+fn review_731_sweep(session_id: libc::pid_t, rounds: usize) -> Option<Vec<libc::pid_t>> {
     let mut recalled = Vec::new();
-    for _ in 0..500 {
-        if let Some(members) = super::launch::processes_in_session(session_id, &mut recalled) {
-            if members.is_empty() {
-                return;
+    let mut last = None;
+    for _ in 0..rounds {
+        last = super::launch::processes_in_session(session_id, &mut recalled);
+        match &last {
+            Some(members) if members.is_empty() => break,
+            Some(members) => {
+                super::termination::signal_candidates(
+                    session_id,
+                    members.iter().copied(),
+                    libc::SIGKILL,
+                );
             }
-            super::termination::signal_candidates(session_id, members, libc::SIGKILL);
+            None => {}
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    panic!("session {session_id} would not empty");
+    last
+}
+
+fn review_731_kill_whole_session(session_id: libc::pid_t) {
+    let last = review_731_sweep(session_id, 500);
+    assert_eq!(
+        last,
+        Some(Vec::new()),
+        "session {session_id} would not empty"
+    );
+}
+
+fn review_731_say(line: String) {
+    use std::io::Write;
+    let _ = std::io::stderr().write_all(format!("[review-731] {line}\n").as_bytes());
+}
+
+/// What the system says about a pid that outlived a `SIGKILL`.
+fn review_731_describe(stage: &str, pid: libc::pid_t) {
+    let ps = std::process::Command::new("ps")
+        .args(["-o", "pid,ppid,pgid,stat,flags,wchan,command", "-p"])
+        .arg(pid.to_string())
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_else(|error| error.to_string());
+    // SAFETY: both calls only take a pid; the signal is aimed at the experiment's own process.
+    let (sid, kill) = unsafe { (libc::getsid(pid), libc::kill(pid, libc::SIGKILL)) };
+    let error = std::io::Error::last_os_error();
+    review_731_say(format!(
+        "stage={stage} pid={pid} getsid={sid} kill_returned={kill} errno_if_failed={error} ps={:?}",
+        ps.lines().collect::<Vec<_>>()
+    ));
 }
 
 /// `signal_session_survivors` is `signal_candidates(processes_in_session(..))`. This forces a
 /// fork between those two calls, with the production functions on both sides.
 #[test]
 fn review_731_a_member_forked_between_enumeration_and_signals_survives_that_pass() {
-    let (root, runtime, _handle, session_id) = review_731_launch(
+    let (root, mut runtime, handle, session_id) = review_731_launch(
         "review-731-seam",
         "trap '' HUP\n\
          echo ready > \"$1/ready\"\n\
@@ -2617,13 +2656,45 @@ fn review_731_a_member_forked_between_enumeration_and_signals_survives_that_pass
     let after = super::launch::processes_in_session(session_id, &mut recalled)
         .expect("the session should enumerate");
     let confirmed = super::launch::session_confirmed_empty(session_id, &mut recalled);
-    review_731_kill_whole_session(session_id);
+    review_731_say(format!(
+        "seam before={before:?} child={child} after={after:?} confirmed={confirmed}"
+    ));
+
+    // What it then takes to empty the session: master open and unread, then read, then closed.
+    let unread = review_731_sweep(session_id, 100);
+    review_731_say(format!(
+        "stage=master-open-unread last_enumeration={unread:?}"
+    ));
+    if unread != Some(Vec::new()) {
+        for pid in unread.iter().flatten().copied().chain([session_id]) {
+            review_731_describe("master-open-unread", pid);
+        }
+        let mut drained = 0;
+        for _ in 0..20 {
+            if let Ok((chunk, _)) =
+                runtime.read_available_bounded_for(&handle, Duration::from_millis(10), 64 * 1024)
+            {
+                drained += chunk.len();
+            }
+        }
+        let read = review_731_sweep(session_id, 100);
+        review_731_say(format!(
+            "stage=master-read drained_bytes={drained} last_enumeration={read:?}"
+        ));
+        for pid in read.iter().flatten().copied() {
+            review_731_describe("master-read", pid);
+        }
+    }
     drop(runtime);
+    let closed = review_731_sweep(session_id, 100);
+    review_731_say(format!("stage=master-closed last_enumeration={closed:?}"));
+
     assert!(
         after.contains(&child),
         "child {child} should survive the pass; after: {after:?}"
     );
     assert!(!confirmed, "a survivor must not read as an empty session");
+    assert_eq!(closed, Some(Vec::new()), "the experiment must not leak");
 }
 
 /// The suggested example, measured: a member that keeps forking long-lived children, closed
@@ -2631,6 +2702,7 @@ fn review_731_a_member_forked_between_enumeration_and_signals_survives_that_pass
 /// outcome; it counts. At most 220 children, each exiting by itself after 20 s, which keeps one
 /// sweep under `signal_candidates`'s 256-pid bound.
 #[test]
+#[ignore = "review 731 measurement, run by name"]
 fn review_731_measure_a_forking_member_closed_while_it_forks() {
     use std::io::Write;
     const FORKER: &str = "trap '' HUP\n\
