@@ -5577,3 +5577,17 @@ code changed. Temporary tests: `95cc959` and `35b0c6c`, reverted by `025712c`.
   enumeration after the master closed. The next run (`35b0c6c`) emptied the same scenario with the
   master still open. Both production teardown paths close the master before signalling. Cause not
   known; nothing here establishes one.
+
+### Reviewer, 2026-12-04 (review 732): a hypothesis for the unexplained observation, not a finding
+
+The member that survived 500 `SIGKILL` rounds while the PTY master was open and unread, then died
+within one poll of the master closing, fits **a process blocked in a write to a full terminal**. On
+macOS that sleep would not act on the pending `SIGKILL` until the master closes and the write
+fails. To test this if it recurs, sample the stuck pid's wait channel (`ps -o wchan=`) or its state
+before the master is closed. Both production paths close the master before they signal, so neither
+is touched by this, whatever its cause.
+
+**Separately, from review 732.** Production calls `request_terminate` in exactly one place, the
+project close (`shell.rs:6336`). Every other way a live pane ends, quitting the app included, is
+`Drop` alone, which records nothing. The repeat-until-empty fix is to be an RFC after `0.43.0`.
+`0.43.0` corrects the public close claim (review 731, round 2).
