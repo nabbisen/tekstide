@@ -268,3 +268,69 @@ To the *Scope* section above, add: a `MigrationStep` for the `CHECK` constraint;
 `valid_safe_close` arm and what it requires of `operation_id`; the new combination in
 `every_family_outcome_lands`; and whatever the older-build-meets-newer-`user_version` check turns
 out to do. **Still one release's work, and no longer "one variant, one mapping".**
+
+## Final Acceptance Decision
+
+**Accepted for release as part of `0.43.0`, 2026-12-04, by the reviewer, across review 724 (two
+rounds) and the release-candidate review 731.** Written before the tag, per the checklist's
+review-526 item. The review responses in `.git-exclude/reviewed/` are correspondence and are not
+in the repository, so this section is the record of what the acceptance rests on.
+
+**What the acceptance rests on.** Each point was checked against the tree and CI, not taken from
+the report.
+
+- **Every list the new outcome had to join was shown to turn a test red** when the outcome was
+  removed from it, through `ablate.sh`. There are five lists, not the four this document's
+  correction named:
+  - the `valid_safe_close` arm;
+  - the `3 -> 4` migration step;
+  - `validate_operation_phase`'s second-phase list, a fifth list found by the dev team;
+  - the two `en.ftl` outcome selectors, whose `*[anomaly]` default would have displayed a missing
+    outcome as "Anomaly";
+  - the compiler-guarded `impl_code!` and the cycle index.
+- **The existing-store test is the evidence a fresh store cannot give.** A v3 fixture with rows
+  migrates, then accepts `NothingToConfirm`, and an old `failed` row stays `failed`. With the step
+  rebuilding from the v3 DDL, exactly that one test goes red.
+- **The v4 DDL differs from v3 in exactly the two `CHECK` lines.** The two macros were diffed.
+  `CREATE_SCHEMA_V3` and its fixture are byte-unchanged.
+- **D2 as decided.** `TerminalSessionConfirmation` is defined once, in core, and used by the GUI.
+  `safe_close_closed_outcome` is exhaustive over both inputs, and a test pins all six combinations.
+  A close that did not complete is `Failed` by design, no longer by the accident of `&& closed`.
+- **D3 was confirmed, not assumed.** The `user_version = AUDIT_SCHEMA_VERSION + 1` probe, as it
+  stood at `0959166`, was literally a v3 build meeting a v4 store. It refused the store whole
+  (`UnsupportedSchema`) without a write, green in CI on that commit. Recovery also refuses a
+  future store.
+- **The Required finding on `every_family_outcome_lands`** is met. Its module doc now states which
+  axis is derived from the type, and a core `ALL_OUTCOMES` guard fails if an outcome appears in no
+  chain.
+- **The candidate.** CI was green on `e29df2b` in `gate`, `dependencies`, `macos-measurement` and
+  `docs`. The containment Standing Watch was shown able to fail this cycle on both platforms
+  (`0527354`, run `47239063262`). Its revert `c22a0a8` leaves the tree byte-identical to the
+  candidate.
+
+**Defects found and fixed during review:**
+
+- **724 round 1: the first push left CI's `gate` red.** Two intra-doc links pointed at a private
+  function, and every step after `cargo doc` was skipped. The GUI suite had therefore run nowhere,
+  and the request had treated "queued" as "pending evidence". Fixed in `aad3ae3`.
+- **The Fluent selectors were an unguarded list.** This document's own scope line called the audit
+  view's filter list one "the compiler will demand"; that was true of the Rust half only. A test
+  now renders every outcome and family and requires each to show as itself.
+- **`nothing_to_confirm_is_a_safe_close_second_phase_and_nowhere_else` checked 8 records while
+  claiming every family.** It now derives its set from `valid_family_records()`.
+
+**Deferred rather than fixed,** so none of it is rediscovered as new:
+
+- **Old rows are not relabelled.** Closes recorded `Failed` before `0.43.0` stay `Failed`, and no
+  reader can tell which were vacuous. This is stated in the CHANGELOG.
+- **Downgrade is one-way.** After `0.43.0` upgrades the store to schema 4, an earlier build refuses
+  it. This is stated in the CHANGELOG and in `local-data-and-privacy.md`.
+- **The containment Standing Watch row stays open.** Review 683 round 8's verdict on its cause was
+  withdrawn (review 729). A reap race in the test helper `process_is_alive` was fixed (`52f3fee`),
+  but it is not shown to have caused any occurrence. A recurrence after `52f3fee` counts against
+  that explanation.
+- **This RFC had no handoff pack.** This section is the record, following RFC-078's precedent.
+
+**Not yet done at the time of writing: the tag and the publish.** Those are the owner's to
+authorise. This section is the pre-tag record the checklist requires, not a statement that the
+release shipped.

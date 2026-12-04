@@ -1,6 +1,6 @@
 ---
 title: "0.43.0 scoping"
-status: "**Scoped 2026-11-22 by the reviewer; awaiting the owner's authorisation.** Written against the measured state after `0.42.0` published. The central fact: **no RFC in the tree can be implemented** — `accepted/` holds only RFC-069, whose D1 the owner withdrew, and `proposed/` is empty. Whatever 0.43.0 is, its first work is writing a document."
+status: "**Scoped 2026-11-22 by the reviewer; authorised by the owner the same day** (status line corrected 2026-12-04, review 731: it still read 'awaiting'). Carried out as `0.43.0-work-order.md`; candidate cut `e29df2b`, accepted in review 731. Written against the measured state after `0.42.0` published. The central fact: **no RFC in the tree can be implemented** — `accepted/` holds only RFC-069, whose D1 the owner withdrew, and `proposed/` is empty. Whatever 0.43.0 is, its first work is writing a document."
 target_milestone: "M14"
 created: "2026-11-22"
 ---
