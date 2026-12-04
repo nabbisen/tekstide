@@ -5558,3 +5558,22 @@ running.
     false `true`?
 - **No rerun is treated as evidence about this.** A green rerun says only that the race did not
   happen that time.
+
+## 2026-12-04 (review 732) -- the analysis: the sweep does not repeat, and a member forked during it survives
+
+Request: `.git-exclude/review-request/732-containment-sweep-and-a-forking-member.md`. No production
+code changed. Temporary tests: `95cc959` and `35b0c6c`, reverted by `025712c`.
+
+- **No repeat-until-empty.** `request_terminate` makes one `SIGKILL` pass, and `Drop` at most one
+  more. The waits between them only enumerate.
+- **The race is real and can be forced.** A member forked between a pass's enumeration and its
+  signals survives that pass (this machine, and both runners).
+- **Unforced, with a member that keeps forking:** `Drop` alone left one live process in 2 of 20
+  trials here, 1 of 20 on the Linux runner, 4 of 20 on the macOS runner.
+- **This does not identify pid 5756 above.** It shows that the first reading can happen.
+- **One unexplained observation, once, in a temporary test** (`ci` run `47268126050`,
+  `macos-measurement`, `95cc959`): with the PTY master still open and unread, a session member was
+  still enumerated after 500 enumerate-and-`SIGKILL` rounds, and was gone by `Drop`'s second
+  enumeration after the master closed. The next run (`35b0c6c`) emptied the same scenario with the
+  master still open. Both production teardown paths close the master before signalling. Cause not
+  known; nothing here establishes one.
