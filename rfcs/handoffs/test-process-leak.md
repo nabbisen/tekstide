@@ -102,7 +102,7 @@ document's own established "disclose, don't chase" threshold for a single occurr
 every prior recurrence in this row. |
 
 | *(unknown -- no test could be named)* | **New row, 2026-12-01 (review 720)** -- `macos-measurement`, run 46608786772 on `a0c60e0` (comment-only). `cargo test --workspace --all-targets --no-fail-fast` hung for 32 min 41 s until the 30-minute job timeout cancelled it; the job's log was not kept, so the stuck test is unknown. Not attributed to the commit. **Open: watch for a second occurrence; a step-level timeout should keep the log that names the test.** See the dated section at the end. **2026-12-04: the second occurrence came and its log names `a_bound_listener_receives_a_real_knock` (next row). That this first one was the same test is not known.** |
-| `a_bound_listener_receives_a_real_knock` (`project_lock::attention::tests`) | **New row, 2026-12-04** -- `macos-measurement`, run 47223223529 on `1582711` (documents only): hung until the test step's 15-minute timeout. 1210 passed and 10 ignored of 1221; this was the one test that never finished. Candidate cause, read in the source and not reproduced: on macOS its socket path is shared with `binding_over_a_stale_socket_file_still_succeeds`. **Open; nothing changed in code.** See the dated section at the end. |
+| `a_bound_listener_receives_a_real_knock` (`project_lock::attention::tests`) | **New row, 2026-12-04** -- `macos-measurement`, run 47223223529 on `1582711` (documents only): hung until the test step's 15-minute timeout. 1210 passed and 10 ignored of 1221; this was the one test that never finished. Candidate cause, read in the source and not reproduced: on macOS its socket path is shared with `binding_over_a_stale_socket_file_still_succeeds`. **Test fixed in `9c99a77` (work order item 7): own socket id, and the `accept` has a 5 s deadline, so a lost knock now fails by name instead of hanging.** See the dated sections at the end. |
 
 ## 2026-11-07, later the same day -- the `left: 43` is the input line's own echo, and that is a mechanism, not a load story
 
@@ -5491,3 +5491,19 @@ reaped pid too (no `/proc` entry, as read), so the same race was possible there.
 **Still not established:** that this race is what failed in any of the recorded occurrences. The
 measurement shows it was possible, not that it happened. Candidate 2 is not ruled out. A recurrence
 after `52f3fee` would count against this explanation.
+
+## 2026-12-04 (work order item 7) -- the knock test can no longer share a socket, or hang
+
+**Tests only** (`9c99a77`, after the mechanism test in the commit before it).
+
+- `a_second_bind_at_the_same_id_takes_the_knocks_from_the_first` pins what a second bind does to
+  the first, with one state root, on both platforms and with no race.
+- Each attention test that binds or knocks has its own id (process id and sequence number in the
+  last 12 characters) and removes its socket file when it ends.
+- The knock test's `accept` is non-blocking, with a 5 s deadline and a message naming the id.
+
+**Ablation, on Linux:** a second bind at the same id inside the knock test turns it red by name
+after 5.00 s: *"no knock reached the listener for id ... within 5s"*.
+
+**What this does not show:** that the shared id is what hung run `47223223529`. If this test hangs
+or misses its knock again, that explanation was not the whole one.
