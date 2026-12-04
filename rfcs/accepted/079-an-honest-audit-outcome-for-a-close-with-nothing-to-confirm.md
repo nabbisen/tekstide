@@ -1,13 +1,15 @@
 # RFC-079: An Honest Audit Outcome For A Close With Nothing To Confirm
 
-Status: **Accepted 2026-11-22 by the owner**; proposed the same day at the owner's authorisation of
+Status: **Implemented 2026-12-03 (`f3bd5ea`, review 724), in the `0.43.0` candidate cut 2026-12-04
+(not yet published); moves to `done/` only at the publish.** Accepted 2026-11-22 by the owner;
+proposed the same day at the owner's authorisation of
 the `0.43.0` scoping ([`release-0.43.0-scoping.md`](../handoffs/release-0.43.0-scoping.md),
 candidate 1). Number taken from the tree's own maximum at the moment the file was created, per
 RFC-058's own 2026-10-22 correction. **D1–D4 as written, and the three acceptance-time decisions
 decided by the architect on acceptance** — the owner accepted without ruling them, which is the
 RFC-043/RFC-053 precedent ("decided by the architect on acceptance and recorded in this file before
 implementation begins"). See *Decided on acceptance* below; say otherwise and any of them reverses
-at no cost, because nothing is implemented yet.
+at no cost, because nothing is implemented yet (true when this was accepted).
 
 **Read *Corrected on acceptance* before starting work.** This document's own estimate of the cost
 was wrong when it was written, and the correction is larger than the estimate.

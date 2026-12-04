@@ -57,6 +57,9 @@ There is no in-app command to clear it. Delete the file to reset it.
 (`~/.local/state/tekstide/audit/audit.sqlite3` if `XDG_STATE_HOME` is unset; `~/Library/Application
 Support/tekstide/audit/audit.sqlite3` on macOS).
 
+**`0.43.0` upgrades the store to schema 4, and there is no way back for that file.** An earlier
+Tekstide then refuses the whole store as *"written by a newer version of Tekstide"*.
+
 **Pressing `Ctrl+Alt+T` to open a terminal creates this database**, the first time you do it.
 
 What it records, and what its schema makes impossible:
@@ -76,7 +79,9 @@ What it records, and what its schema makes impossible:
   a symlink out of it, records which of those two reasons applied — never the path itself.
 - **Safe-close decisions.** Closing a project with live work running records whether the user
   chose to terminate it or leave it running, or that this was itself treated as a destructive
-  action — never which processes, their output, or their command lines.
+  action — never which processes, their output, or their command lines. A close that went through
+  with no terminal session to check is recorded as *Nothing to confirm* (since `0.43.0`; earlier
+  releases recorded it as *Failed*, and those rows keep that word).
 - **Audit store recovery.** A session that repaired its own audit store after an interruption
   records that a recovery completed — never what was found broken or what was discarded.
 - **Terminal sessions.** Each launch records a `Started` event; if the session later exits —

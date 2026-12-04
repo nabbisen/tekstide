@@ -84,3 +84,14 @@ and the moment it is used. That is inherent to filesystems, not specific to this
 
 Whether trust should expire on its own — for example when a project's git remote changes —
 has been an open question since RFC-004 and is not settled here.
+
+## Dependencies and licences
+
+*Decided 2026-12-02 by the project owner:* Tekstide stays Apache-2.0, MPL-2.0 dependencies are
+accepted, and GPL and LGPL never are. A crate that offers a permissive licence as an alternative to
+a GPL-family one is used under the permissive licence.
+
+The licence of every Rust crate Tekstide can be built with is checked in CI with `cargo-deny`,
+against an allow-list of permissive licences and MPL-2.0; GPL and LGPL are refused. Security
+advisories are checked with `cargo-deny` every week and with `cargo audit` before every release.
+Bundled assets and C sources are listed by hand in `NOTICE`.

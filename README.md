@@ -188,3 +188,8 @@ change without a restart. See
 - [Contributing](https://github.com/nabbisen/tekstide/blob/main/CONTRIBUTING.md): the gate, the RFC lifecycle, and the evidence conventions.
 
 Licensed under the terms in [LICENSE](https://github.com/nabbisen/tekstide/blob/main/LICENSE); see also [NOTICE](https://github.com/nabbisen/tekstide/blob/main/NOTICE).
+
+The licence of every Rust crate Tekstide can be built with is checked in CI with `cargo-deny`,
+against an allow-list of permissive licences and MPL-2.0; GPL and LGPL are refused. Security
+advisories are checked with `cargo-deny` every week and with `cargo audit` before every release.
+Bundled assets and C sources are listed by hand in `NOTICE`.

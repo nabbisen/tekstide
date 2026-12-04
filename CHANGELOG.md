@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.43.0 - Nothing To Confirm Is Not A Failure
+
+Status: **candidate, not yet published.**
+
+### Changed — a close with nothing to confirm is no longer recorded as a failure (RFC-079)
+
+A project close that went through with no terminal session to check — for example a project whose
+only live work was an agent run with no terminal of its own — was recorded in the audit store as
+*Failed*, the same as a session that was checked and could not be confirmed empty. It is now
+recorded, shown and filtered as **Nothing to confirm**.
+
+- **Old rows are not relabelled.** Closes recorded *Failed* before `0.43.0` stay *Failed*, and the
+  record cannot tell which of them had nothing to confirm. If you counted or filtered failed closes
+  from an earlier release, treat that number as including some that did not fail.
+- **Downgrading is one-way for the audit store.** `0.43.0` upgrades the store to schema 4. Once it
+  has, an earlier Tekstide refuses the whole store as *"written by a newer version of Tekstide"*.
+- The store is `$XDG_STATE_HOME/tekstide/audit/audit.sqlite3`
+  (`~/.local/state/tekstide/audit/audit.sqlite3` if unset;
+  `~/Library/Application Support/tekstide/audit/audit.sqlite3` on macOS). The Audit view can purge
+  it, per project or entirely; purging a project's records also revokes its trust.
+
+### Fixed — a file that cannot run no longer hides a working AI CLI
+
+Tekstide looks for the AI CLI in a fixed list of directories. A file of that name that was not
+executable, such as a stale `~/.local/bin/claude`, ended the search with a refusal even when a
+working one sat in `/usr/local/bin`. It is now skipped and the search goes on, as a shell's lookup
+does. While a project is Restricted, a match that resolves into that project still stops the
+search.
+
+### Changed — the "no AI CLI found" message says what was looked for
+
+It now names the command and the directories searched. For a profile that gives an absolute path,
+it names the path and says it is missing or not executable.
+
+### Corrected — the configuration page said a bare command name was "found on the system path"
+
+It is not. A configuration-defined profile's bare `command` is looked for only in
+`/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. **If you relied on the old wording**, give
+`command` an absolute path.
+
+### Documentation
+
+*Getting started* and the README now say up front that supervising an AI CLI run needs an AI CLI you
+install yourself, and where the built-in profile looks for it. The hand-verified install steps now
+say what to do if `~/.local/bin` is not on your `PATH`.
+
+### Dependency and licence checks
+
+The licence of every Rust crate Tekstide can be built with is checked in CI with `cargo-deny`,
+against an allow-list of permissive licences and MPL-2.0; GPL and LGPL are refused. Security
+advisories are checked with `cargo-deny` every week and with `cargo audit` before every release.
+Bundled assets and C sources are listed by hand in `NOTICE`.
+
+`pin-project-lite` `0.2.17` had been yanked from crates.io; the lockfile now has `0.2.19`.
+
+### Internal
+
+- The guard that refuses multi-select controls now also refuses `toggler`, `radio`, `pick_list`,
+  `combo_box` and `slider`, which register no keyboard focus in the pinned `iced`.
+- Two test defects fixed. The containment tests' liveness helper could report a process as alive
+  when it had just been reaped; one macOS test could hang for ever because two tests shared a
+  socket path.
+- Local test and ablation runs now wait for a cool, idle machine; the macOS test step has its own
+  timeout, so a hung test is named in the log.
+
+**macOS: `0.39.0`'s own disclosure (RFC-028 *Acceptance* option (2), no Apple hardware available
+to this project) covers this release too, unchanged** for the Run It gate.
+
 ## 0.42.0 - Closing The Recall Gap
 
 Status: **released 2026-11-21.**
