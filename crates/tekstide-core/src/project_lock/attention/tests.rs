@@ -1,8 +1,12 @@
 use std::fs;
+use std::io;
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{bind_attention_listener, max_socket_path_len, request_attention};
+use super::{
+    bind_attention_listener, max_socket_path_len, remove_attention_socket, request_attention,
+};
 
 /// Deliberately short, pid-plus-counter rather than
 /// `recovery::tests::test_root`'s own nanosecond-timestamp shape --
@@ -24,6 +28,47 @@ fn test_root(label: &str) -> PathBuf {
 
 fn cleanup_root(root: PathBuf) {
     let _ = fs::remove_dir_all(root);
+}
+
+/// One test's attention socket: an id no other test uses, nor another test
+/// process on this machine, with the socket file removed when the test ends.
+///
+/// macOS needs both. `attention_socket_dir` ignores `state_root` there, so
+/// every test and every test process shares `$TMPDIR/tekstide-attention`, which
+/// `cleanup_root` never reaches (work order item 7, review 730).
+struct TestAttention {
+    root: PathBuf,
+    id: String,
+}
+
+impl TestAttention {
+    fn new(label: &str) -> Self {
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        // Only the last 12 characters, hyphens removed, reach the file name
+        // (review 651's correction). The process id and the sequence number are
+        // exactly those 12, so they go last.
+        let id = format!("{label}-{:08x}-{sequence:04x}", std::process::id());
+        Self {
+            root: test_root(label),
+            id,
+        }
+    }
+
+    fn bind(&self) -> Option<UnixListener> {
+        bind_attention_listener(&self.root, &self.id)
+    }
+
+    fn knock(&self) -> bool {
+        request_attention(&self.root, &self.id)
+    }
+}
+
+impl Drop for TestAttention {
+    fn drop(&mut self) {
+        remove_attention_socket(&self.root, &self.id);
+        let _ = fs::remove_dir_all(&self.root);
+    }
 }
 
 /// Review 602: the same regression `approval::channel`'s own
@@ -162,6 +207,35 @@ fn macos_attention_socket_path_headroom_assertion_against_the_real_ambient_tmpdi
          anchor itself, may have grown"
     );
     cleanup_root(state_root);
+}
+
+/// Work order item 7 (review 730): **what a second bind does to the first.**
+/// One state root, so the path is shared on every platform, and no race. From
+/// the second bind on, the first listener cannot be reached by name: a knock
+/// lands on the second. This pins the mechanism, which is not itself a defect:
+/// production binds once for a project, after taking its lock.
+#[test]
+fn a_second_bind_at_the_same_id_takes_the_knocks_from_the_first() {
+    let attention = TestAttention::new("rebind");
+    let first = attention.bind().expect("first bind should succeed");
+    let second = attention.bind().expect("second bind should succeed");
+
+    assert!(attention.knock(), "the knock reaches a listener");
+
+    // Non-blocking, so neither `accept` can wait: a connection that `connect`
+    // has returned for is already queued.
+    first.set_nonblocking(true).expect("set non-blocking");
+    second.set_nonblocking(true).expect("set non-blocking");
+    let from_second = second.accept();
+    assert!(
+        from_second.is_ok(),
+        "the second listener has the knock: {from_second:?}"
+    );
+    let from_first = first.accept();
+    assert!(
+        matches!(&from_first, Err(error) if error.kind() == io::ErrorKind::WouldBlock),
+        "the first listener has no connection: {from_first:?}"
+    );
 }
 
 /// D10: a knock is delivered as a real accepted connection, not an
