@@ -2,7 +2,7 @@
 
 ## 0.43.0 - Nothing To Confirm Is Not A Failure
 
-Status: **candidate, not yet published.**
+Status: **released 2026-12-05.**
 
 ### Changed — a close with nothing to confirm is no longer recorded as a failure (RFC-079)
 

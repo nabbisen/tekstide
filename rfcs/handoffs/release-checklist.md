@@ -778,6 +778,14 @@ occurrence is in place; what is outstanding is an occurrence to read it on.
       `.crate` is a gzip envelope; the published and local archives differ byte-wise every time.
       `tar xzf` both and `diff -r` the extracted trees.
 
+      **Added 2026-12-05, at `0.43.0`: compare against the tagged commit, not `target/package/`.**
+      `cargo publish --workspace` does not overwrite `target/package/<name>-<v>.crate`. At `0.43.0`
+      those archives were from the candidate's dry run (`c22a0a8`), three rounds before the tag. A
+      diff against them listed exactly the files changed since, and said nothing about the publish.
+      Compare each published file with `git show <tag>:<path>`. `Cargo.toml.orig` is the crate's
+      manifest. `LICENSE` and `NOTICE` come from the root, and so does a `readme = "../../README.md"`.
+      Check the generated `Cargo.toml`, `Cargo.lock` and `.cargo_vcs_info.json` by the rules below.
+
 - [ ] **Two differences are expected, and neither is a defect. Anything else is.** Added 2026-09-12,
       after `0.18.0`'s verification produced both and they read alarming for about a minute:
 

@@ -1,7 +1,8 @@
 # RFC-079: An Honest Audit Outcome For A Close With Nothing To Confirm
 
-Status: **Implemented 2026-12-03 (`f3bd5ea`, review 724), in the `0.43.0` candidate cut 2026-12-04
-(not yet published); moves to `done/` only at the publish.** Accepted 2026-11-22 by the owner;
+Status: **Implemented and closed 2026-12-05, moved to `done/` as part of the `0.43.0` release,
+published 2026-12-05.** Implemented 2026-12-03 (`f3bd5ea`, review 724); see
+[`release-0.43.0.md`](../handoffs/release-0.43.0.md). Accepted 2026-11-22 by the owner;
 proposed the same day at the owner's authorisation of
 the `0.43.0` scoping ([`release-0.43.0-scoping.md`](../handoffs/release-0.43.0-scoping.md),
 candidate 1). Number taken from the tree's own maximum at the moment the file was created, per
@@ -334,3 +335,6 @@ the report.
 **Not yet done at the time of writing: the tag and the publish.** Those are the owner's to
 authorise. This section is the pre-tag record the checklist requires, not a statement that the
 release shipped.
+
+**Published 2026-12-05.** The owner authorised; the reviewer tagged `0.43.0` at `68ac93d` and
+published from it. The record is [`release-0.43.0.md`](../handoffs/release-0.43.0.md).
