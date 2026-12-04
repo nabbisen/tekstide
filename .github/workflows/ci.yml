@@ -266,12 +266,12 @@ jobs:
         # (ordinary: ~3) and the job was cancelled by the 30-minute job
         # timeout above -- and a cancelled job's log was not kept, so the
         # stuck test could not be named. A timeout on THIS step, shorter
-        # than the job's, should make a hang fail the step instead (the
-        # job then finishes normally and its log should survive). That
-        # GitHub keeps the log in that case is a hypothesis, to be
-        # confirmed on the first occurrence, not a fact. 15 is generous
-        # against the ordinary ~3 minutes; the job's own 30 is NOT raised
-        # (review 598 is why it is 30).
+        # than the job's, makes a hang fail the step instead: the job
+        # then finishes normally and its log survives. Confirmed on the
+        # first occurrence, run 47223223529 (2026-12-04): the step failed
+        # at 15 minutes, the job went on, and the log named the stuck
+        # test. 15 is generous against the ordinary ~3 minutes; the job's
+        # own 30 is NOT raised (review 598 is why it is 30).
         timeout-minutes: 15
         run: |
           set -euo pipefail

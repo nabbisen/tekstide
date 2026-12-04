@@ -1,8 +1,9 @@
 use std::fs;
 use std::io;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use super::{
     bind_attention_listener, max_socket_path_len, remove_attention_socket, request_attention,
@@ -238,29 +239,46 @@ fn a_second_bind_at_the_same_id_takes_the_knocks_from_the_first() {
     );
 }
 
+/// Accepts one connection, or fails by name within a few seconds. A blocking
+/// `accept` on a listener that the knock cannot reach waits for ever, which is
+/// how a lost knock hung a macOS CI step for 15 minutes (work order item 7).
+fn accept_within_deadline(listener: &UnixListener, id: &str) -> UnixStream {
+    const DEADLINE: Duration = Duration::from_secs(5);
+    listener.set_nonblocking(true).expect("set non-blocking");
+    let started = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => return stream,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                assert!(
+                    started.elapsed() < DEADLINE,
+                    "no knock reached the listener for id {id} within {DEADLINE:?}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("accept for id {id} failed: {error}"),
+        }
+    }
+}
+
 /// D10: a knock is delivered as a real accepted connection, not an
 /// in-memory flag -- the holder's own `accept()` is what fires.
 #[test]
 fn a_bound_listener_receives_a_real_knock() {
-    let root = test_root("knock");
-    let listener = bind_attention_listener(&root, "proj-1").expect("bind should succeed");
+    let attention = TestAttention::new("knock");
+    let listener = attention.bind().expect("bind should succeed");
 
     let knocked = std::thread::spawn({
-        let root = root.clone();
-        move || request_attention(&root, "proj-1")
+        let root = attention.root.clone();
+        let id = attention.id.clone();
+        move || request_attention(&root, &id)
     });
 
-    let accepted = listener.accept();
-    assert!(
-        accepted.is_ok(),
-        "the knock must arrive as a real connection: {accepted:?}"
-    );
+    accept_within_deadline(&listener, &attention.id);
     assert!(
         knocked.join().expect("knocking thread must not panic"),
         "request_attention must report the holder as reached"
     );
-
-    cleanup_root(root);
 }
 
 /// A knock against a project with no bound listener at all (nobody holds
@@ -268,12 +286,11 @@ fn a_bound_listener_receives_a_real_knock() {
 /// own "best-effort" framing applies to the knocker too.
 #[test]
 fn knocking_with_no_listener_bound_fails_quietly() {
-    let root = test_root("no-listener");
+    let attention = TestAttention::new("no-listener");
     assert!(
-        !request_attention(&root, "nobody-is-listening"),
+        !attention.knock(),
         "a knock against nothing must report false, not hang or panic"
     );
-    cleanup_root(root);
 }
 
 /// D10 shares D4's own hazard: whatever makes the holder discoverable
@@ -283,15 +300,13 @@ fn knocking_with_no_listener_bound_fails_quietly() {
 /// still succeed, not treat the stale special file as still in use.
 #[test]
 fn binding_over_a_stale_socket_file_still_succeeds() {
-    let root = test_root("stale");
-    let first = bind_attention_listener(&root, "proj-1").expect("first bind should succeed");
+    let attention = TestAttention::new("stale");
+    let first = attention.bind().expect("first bind should succeed");
     drop(first);
 
-    let second = bind_attention_listener(&root, "proj-1");
+    let second = attention.bind();
     assert!(
         second.is_some(),
         "a dropped listener's own leftover socket file must not block the next bind"
     );
-
-    cleanup_root(root);
 }
