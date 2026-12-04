@@ -150,21 +150,6 @@ jobs:
           set -euo pipefail
           RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
-      - name: TEMPORARY git-config-origin watch (0.43.0 cut, reverted next commit)
-        run: |
-          set -euo pipefail
-          d=$(mktemp -d)
-          clean=(env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 "HOME=$HOME")
-          product=(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1)
-          origins() { tr '\0' '\n' | { grep -E '^(file|command line|blob|standard input):' || true; } | sort | uniq -c; }
-          /usr/bin/git --version
-          "${clean[@]}" "${product[@]}" git init -q "$d/repo"
-          echo "--- product environment"
-          "${clean[@]}" "${product[@]}" git -C "$d/repo" config --list --show-origin --null | origins
-          echo "--- control, the three overrides removed"
-          "${clean[@]}" git -C "$d/repo" config --list --show-origin --null | origins
-          rm -rf "$d"
-
       - name: cargo build --workspace --bins
         # `release-checklist.md`'s own "Package Smoke" lesson, hit for real on the
         # first live run of this workflow rather than only read about: several
@@ -272,21 +257,6 @@ jobs:
           rustup default stable
           rustc --version
           cargo --version
-
-      - name: TEMPORARY git-config-origin watch (0.43.0 cut, reverted next commit)
-        run: |
-          set -euo pipefail
-          d=$(mktemp -d)
-          clean=(env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 "HOME=$HOME")
-          product=(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1)
-          origins() { tr '\0' '\n' | { grep -E '^(file|command line|blob|standard input):' || true; } | sort | uniq -c; }
-          /usr/bin/git --version
-          "${clean[@]}" "${product[@]}" git init -q "$d/repo"
-          echo "--- product environment"
-          "${clean[@]}" "${product[@]}" git -C "$d/repo" config --list --show-origin --null | origins
-          echo "--- control, the three overrides removed"
-          "${clean[@]}" git -C "$d/repo" config --list --show-origin --null | origins
-          rm -rf "$d"
 
       - name: cargo build --workspace
         run: cargo build --workspace
