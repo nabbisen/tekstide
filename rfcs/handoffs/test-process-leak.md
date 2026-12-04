@@ -5588,6 +5588,9 @@ before the master is closed. Both production paths close the master before they 
 is touched by this, whatever its cause.
 
 **Separately, from review 732.** Production calls `request_terminate` in exactly one place, the
-project close (`shell.rs:6336`). Every other way a live pane ends, quitting the app included, is
-`Drop` alone, which records nothing. The repeat-until-empty fix is to be an RFC after `0.43.0`.
+project close (`shell.rs:6336`). Every other way a live pane ends is `Drop` alone, which records
+nothing. **Corrected in review 731 round 2:** quitting is `Drop` only for a window close. macOS
+`Cmd+Q` (AppKit `terminate:`) and an unhandled signal end the process with **no sweep at all**,
+only the kernel's hang-up when the master closes, so a job that ignores `SIGHUP` survives them every
+time, not by a race. Read from `iced_winit` 0.14.0 and `winit` 0.30.13, not run. The repeat-until-empty fix is to be an RFC after `0.43.0`.
 `0.43.0` corrects the public close claim (review 731, round 2).
