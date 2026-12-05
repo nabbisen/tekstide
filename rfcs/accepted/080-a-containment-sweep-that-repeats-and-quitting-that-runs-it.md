@@ -1,8 +1,10 @@
 # RFC-080: A Containment Sweep That Repeats, And Quitting That Runs It
 
-Status: **Proposed 2026-12-05.** Written by the reviewer after `0.43.0`, as recorded in the `0.43.0`
-work order's "Not in this order" list and in review 732. Number taken from the tree's own maximum
-plus one, per RFC-058's 2026-10-22 correction. Nothing here is implemented.
+Status: **Accepted 2026-12-05 by the owner, with all three acceptance-time decisions as recommended.**
+See *Decided on acceptance* at the end. Proposed the same day by the reviewer after `0.43.0`, as
+recorded in the `0.43.0` work order's "Not in this order" list and in review 732. Number taken from
+the tree's own maximum plus one, per RFC-058's 2026-10-22 correction. Nothing here is implemented
+yet; slice A may start.
 
 ## Summary
 
@@ -354,3 +356,22 @@ Local runs go through `heat-guard.sh`. CI is the full matrix.
 - **For `Cmd+Q`:** the Apple documentation citation that settles which hook runs. This project has
   no Apple hardware. That `Cmd+Q` was not pressed by a person is disclosed, as for every macOS
   release (RFC-028 *Acceptance* option (2)).
+
+## Decided on acceptance (2026-12-05, by the owner)
+
+The owner accepted this RFC and every recommendation in *Acceptance-time decisions*, in these
+words: "All the recommendations of yours are accepted." So:
+
+1. **The quit time is accepted.** A window close may take up to about 1.2 s per pane whose session
+   resists. The normal case is unchanged. The measurement at acceptance of the implementation still
+   has to show both cases, as *Evidence* requires.
+2. **The race clause in the close dialog goes only on the evidence.** It is removed only if D7 item
+   5 shows no survivor in 100 trials, for each path and each platform. Otherwise it stays, and D8's
+   wording is adjusted to the measured result.
+3. **A confirmation before quitting with live work is scoped as its own RFC, after this one.** It
+   applies §3 of the security document ("say it before the click") to the window close, the one
+   quit route that can still ask. It is not designed here. The reviewer writes it once this RFC's
+   slices A-C are accepted, so that it is written against the sweep that actually ships.
+
+D1-D8 stand as written. The slices go in the order A, B, C, D. Each slice is its own commit and its
+own review request.

@@ -25,7 +25,6 @@ RFCs open for review.
 
 | RFC | Title | Status |
 | --- | --- | --- |
-| 080 | [A Containment Sweep That Repeats, And Quitting That Runs It](./proposed/080-a-containment-sweep-that-repeats-and-quitting-that-runs-it.md) | **Proposed 2026-12-05**, by the reviewer after `0.43.0` (reviews 731, 732). The containment sweep makes one `SIGKILL` pass, so a process forked during it can survive; one empty reading confirms a session empty; and quitting by `Cmd+Q` or a signal runs no sweep at all. Proposes a sweep that repeats until two readings in a row find nobody, within the existing deadlines, and one exit sweep for every quit route that can run code. The session stays the boundary. Three decisions for the owner. |
 
 ## Accepted
 
@@ -35,6 +34,7 @@ belongs here, not there.
 
 | RFC | Title | Status |
 | --- | --- | --- |
+| 080 | [A Containment Sweep That Repeats, And Quitting That Runs It](./accepted/080-a-containment-sweep-that-repeats-and-quitting-that-runs-it.md) | **Accepted 2026-12-05 by the owner**, with all three acceptance-time decisions as recommended; not yet implemented, slice A may start. The containment sweep repeats until two readings in a row find nobody, within the existing deadlines (D1, D2); a failed enumeration is retried (D4); `Drop` runs the same sweep (D5); quitting by `main` returning, `Cmd+Q` or `SIGTERM`/`SIGINT`/`SIGHUP` runs one exit sweep over every live session (D6). The session stays the boundary; no group-wide signals (D3). A confirmation before quitting is scoped as its own RFC after this one. |
 | 069 | [An Adapter For A Real AI CLI](./accepted/069-an-adapter-for-a-real-ai-cli.md) | **Accepted 2026-11-15; D1 withdrawn the same day at the owner's direction — no bridge is shipped.** `REQ-AGENT-013` is a prohibition (*must not claim* enforcement unless an adapter or wrapper reports) and was read as a mandate; the other three requirements cited are scoped to **adapter-mediated** commands and were already satisfied. PR-069-A's measurement found the interception opt-in fail-closed on two axes, overridable by a plugin mod on a personal account, and blind to several categories — which is now the evidence for *why* this is not done. D2–D7 stand; the contract stays published and anything that chooses to speak it is supervised. **`0.41.0` shipped without it** (RFC-077's capability split and the honest-containment notice instead) |
 
 ### Numbers already in use by planned work — check this before authoring
