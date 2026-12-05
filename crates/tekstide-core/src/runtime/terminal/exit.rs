@@ -5,7 +5,7 @@
 //! kernel's hang-up alone, which a job that ignores `SIGHUP` survives. This module is the net
 //! under those routes:
 //!
-//! - **A registry** of the session ids of every live [`RunningTerminal`](super::launch): each one
+//! - **A registry** of the session ids of every live `RunningTerminal`: each one
 //!   registers when it launches and deregisters at the end of its own `Drop`.
 //! - **[`sweep_all_live_sessions`]**: `SIGHUP`, one shared grace, then D1's sweep over every
 //!   session against one shared deadline.
