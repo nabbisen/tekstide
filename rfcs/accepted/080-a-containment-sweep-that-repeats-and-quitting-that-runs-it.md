@@ -375,3 +375,27 @@ words: "All the recommendations of yours are accepted." So:
 
 D1-D8 stand as written. The slices go in the order A, B, C, D. Each slice is its own commit and its
 own review request.
+
+## Corrected 2026-12-05 (review 734): the normal quit is not unchanged
+
+Decision 1 above rested on my statement that "the normal case is unchanged". **Slice B measured it,
+and it is not.**
+
+Ten idle live panes, dropped as a window close drops them (median of ten rounds):
+
+| Machine | Before (`b3fd9dc8`) | After (`b75034ff`) |
+| --- | --- | --- |
+| dev machine | 43 ms | 161 ms |
+| Linux runner | 84 ms | 231 ms |
+| macOS runner | 268 ms | 460 ms |
+
+That is about 12-19 ms more per pane. The cause is D2's second reading, now also taken in `Drop`,
+10 ms after the first. D2's own "Cost: 10 ms more" was the right figure; D5's "unchanged" was not.
+
+**It buys this:** a member that keeps forking, cleaned up through `Drop`, was left running in 25 to
+40 of 100 trials before, and in 0 of 100 after, on all three machines.
+
+**The owner was asked again, with these figures, and accepted the cost (2026-12-05).** The owner
+added that if the time ever becomes a serious issue for users, it can be met with UI/UX that eases
+the wait, not by giving the second reading back. **Recorded as the direction for that day, not as
+work now.**

@@ -160,6 +160,10 @@ word for it.
 
 ## Slice D: the public text (RFC D8)
 
+- **Also `crates/tekstide-core/README.md:16`** (found in review 734). Since slice B it says the
+  `SIGKILL` pass *"is not repeated until the session is empty"*, which is now false. It is packaged
+  with the next release, so slice D corrects it before any release.
+
 Mine to write, after A-C are accepted, against the measured results. Do not draft it. The
 dialog's race clause goes only if slice B's rate test shows no survivor in 100 trials, for each
 path on each platform.
