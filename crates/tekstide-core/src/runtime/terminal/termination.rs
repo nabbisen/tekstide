@@ -177,7 +177,7 @@ impl TerminalRuntime {
     ///    has it, `spawn_pty_child`'s own `TIOCSCTTY`) hangs up its own
     ///    background jobs when it is itself hung up -- most of the work
     ///    is done here, by the shell that already knows what it started.
-    /// 2. Sweep the session ([`sweep_session`], RFC-080 D1): enumerate
+    /// 2. Sweep the session (`sweep_session`, RFC-080 D1): enumerate
     ///    whoever is left, `SIGKILL` each survivor, and repeat until the
     ///    session is confirmed empty or `sigkill_timeout` has passed. Each
     ///    signal is preceded by a re-check that the pid is still a member
@@ -188,7 +188,7 @@ impl TerminalRuntime {
     ///    unsignalled). The leader's own exit status is collected in what
     ///    is left of the same budget.
     /// 3. [`TerminalRuntimeEvent::SessionConfirmedEmpty`] reports what was
-    ///    observed (D3), and `true` only by [`decide_session_confirmed`]:
+    ///    observed (D3), and `true` only by `decide_session_confirmed`:
     ///    never inferred from which signal was sent or which
     ///    `TerminationOutcome` the session leader itself produced.
     ///
