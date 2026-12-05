@@ -117,6 +117,15 @@ word for it.
 - **Re-run review 732's rate test, not as a gate:** 100 trials through `Drop` and 100 through
   `request_terminate`, on Linux locally and on both runners through a temporary commit and its
   revert, as in 732. Report it as a table, with the 732 table beside it.
+- **The rate test also reports the outcome of each close** (added in review 733), as counts of
+  `KilledAfterTimeout`, `OrphanedUnknown` and the rest, beside the same counts at `b3fd9dc8`. Slice A
+  made the sweep and the leader's status wait share one budget. A shift towards `OrphanedUnknown`
+  would be the cost of that, and has to be seen, not assumed absent.
+- **Correct `OrphanedUnknown`'s *"session confirmed empty only after the grace period had already
+  expired"*** (added in review 733). Since slice A it is also reached when the sweep confirmed in
+  time and only the leader's exit status did not arrive, and there "only after" says something
+  untrue. Split the two cases, each with a summary that says what happened. Name every place the
+  summary reaches (the audit record, the audit view) in the review request.
 - **Measure the quit time:** 10 live panes, dropped as the app drops them. Measure the normal case
   (each shell exits on `SIGHUP`), and the case where every session holds a job that ignores `HUP`.
   Report both.
