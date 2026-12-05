@@ -150,6 +150,10 @@ word for it.
   - `SA_RESETHAND`;
   - an inherited `SIG_IGN` left alone;
   - a 100 ms bound on the registry lock.
+- **`Cmd+Q`, decided in review 735:** observe `NSApplication.willTerminateNotification`. Do not
+  rely on `atexit` for it. See RFC-080, *Decided in review 735*, for the documentation, the
+  conditions, and the dependency rule: macOS-only, `objc2`-family versions already in `Cargo.lock`,
+  and no new package in the lockfile. The item below is kept as the record of why.
 - **`Cmd+Q`: cite Apple's documentation** for what `-[NSApplication terminate:]` does to end the
   process, before relying on `atexit` for it. If it does not end with `exit()`, stop and report;
   the RFC's fallback (`applicationWillTerminate:`) touches `winit`, and is mine and the owner's to

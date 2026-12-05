@@ -399,3 +399,51 @@ That is about 12-19 ms more per pane. The cause is D2's second reading, now also
 added that if the time ever becomes a serious issue for users, it can be met with UI/UX that eases
 the wait, not by giving the second reading back. **Recorded as the direction for that day, not as
 work now.**
+
+## Decided in review 735 (2026-12-05, by the reviewer): `Cmd+Q` is covered by Apple's notification, not by `atexit`
+
+D6 relied on `atexit` for `Cmd+Q` **if** AppKit ends the process with `exit()`, and required a
+citation. **There is none.** Apple's page for `terminate(_:)` does not say how the process ends.
+Asked to stop there, the dev team stopped.
+
+**What Apple does document,** read by the reviewer from Apple's own documentation data on
+2026-12-05:
+
+- **`NSApplication.terminate(_:)`:** if `applicationShouldTerminate(_:)` returns `terminateNow`,
+  *"this method posts a willTerminateNotification notification to the default notification
+  center."* It also says *"Don't bother to put final cleanup code in your app's main() function—it
+  will never be executed."*
+- **`NSApplication.willTerminateNotification`:** *"The system posts this notification on the main
+  actor in response to the terminate(_:) method"*. It is posted only if
+  `applicationShouldTerminate(_:)` allows it, and *"This notification isn't sent during sudden
+  termination of an app."*
+
+**The conditions hold for Tekstide, checked in the pinned sources:**
+
+- `winit` 0.30.13's delegate implements no `applicationShouldTerminate:`, so the default,
+  `terminateNow`, applies.
+- Sudden termination is something an app opts into. Neither Tekstide, `winit` 0.30.13 nor
+  `iced_winit` 0.14.0 calls `enableSuddenTermination` or sets `NSSupportsSuddenTermination`, and
+  Tekstide ships as a bare executable with no `Info.plist`.
+
+**Decided:**
+
+- **On macOS the app registers an observer** for `NSApplication.willTerminateNotification` on the
+  default notification center, and it runs the exit sweep.
+- **It is registered from the `tekstide` crate, not `tekstide-core`.** Only the app has an
+  `NSApplication`; the core library stays free of AppKit.
+- **It does not touch `winit`'s delegate.** That is why this is the reviewer's decision within D6,
+  not the owner's: D6 asked for a documented hook, and the work order reserved only a change to
+  `winit` for the owner.
+- **`atexit` stays,** for `main` returning and `std::process::exit`. It is **not** relied on for
+  `Cmd+Q`.
+
+**The dependency.** Calling AppKit needs Objective-C bindings. A **macOS-only** direct dependency of
+`tekstide` on the `objc2` family is allowed, **at versions already in `Cargo.lock`**. Both
+`objc2-foundation` 0.3.2 and 0.2.2 are already in the macOS graph, through `iced`. So it must add
+**no new package to the lockfile**, and `cargo deny` must stay green. That is the RFC's own clause,
+"it goes through the licence gate like any other", met by adding nothing to the graph.
+
+**What the public text may then say (slice D):** `Cmd+Q` runs the sweep, because Apple documents
+that `Cmd+Q`'s `terminate:` posts the notification, and Tekstide's test shows the observer sweeps on
+it. If a later macOS or `winit` changes either condition, the claim has to be rechecked.
