@@ -201,22 +201,13 @@ pub enum TerminalRuntimeEvent {
         handle: TerminalRuntimeHandle,
         after_signal: TerminationSignal,
     },
-    /// RFC-043 D3, pushed once by `request_terminate`, right before
-    /// `Terminated`, carrying exactly what re-enumerating the session
-    /// observed.
-    ///
-    /// `confirmed: true` is reported only when two successful enumerations
-    /// both find no member, the second starts at least 10 ms after the first
-    /// ends, and no signal was sent between them (RFC-080 D2). `false` for a
-    /// grace period that expired with survivors, an enumeration that could
-    /// not run, or anything else short of that.
-    ///
-    /// **What it does not claim.** A process that keeps forking a child and
-    /// exiting, faster than an enumeration takes, can still go unseen. That
-    /// is a process working to leave, like one that detaches, and the field
-    /// claims what was observed.
-    ///
-    /// Never inferred from which `TerminationOutcome` variant the
+    /// RFC-043 D3: `request_terminate`'s step 4, and *only* step 4 --
+    /// pushed once, right before `Terminated`, carrying exactly what the
+    /// real re-enumeration of the session observed. `true` only when
+    /// that `/proc` scan found nothing left; `false` for a grace period
+    /// that expired with survivors, an enumeration that could not run,
+    /// or anything else short of a positive, current observation of
+    /// empty. Never inferred from which `TerminationOutcome` variant the
     /// session leader itself produced -- that inference is the exact gap
     /// this event exists to close (a backgrounded job can survive in its
     /// own process group regardless of how the leader's own termination
