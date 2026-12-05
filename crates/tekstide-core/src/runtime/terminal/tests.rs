@@ -2764,3 +2764,180 @@ fn a_session_that_cannot_be_read_before_the_deadline_is_not_confirmed() {
         "nothing was signalled, so the job is still there"
     );
 }
+
+/// Review 733: D2 as `request_terminate` uses it. The first reading of the
+/// close is forced to say "nobody" while a job is alive. The close must not
+/// believe it.
+///
+/// The shell exits before the close, so that nothing but the second reading
+/// stands between that one wrong reading and `confirmed: true`: on macOS a
+/// leader that still exists would also have held the close back.
+#[test]
+fn a_close_whose_first_reading_is_wrongly_empty_still_kills_the_job() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let root = CleanupOnDrop(test_root("close-forced-empty"));
+    let project = project_session(ProjectId::for_test(1), &root);
+    let spec = TerminalLaunchSpec::plain_shell(project.id().clone(), "Shell", &*root, "/bin/sh");
+    let mut runtime = TerminalRuntime::new();
+    let (terminal, _) = runtime
+        .launch_project_shell(&project, spec)
+        .expect("plain shell launch should succeed");
+    let handle = TerminalRuntimeHandle::new(terminal.id.clone(), project.id().clone());
+    let session_id = runtime
+        .sessions
+        .get(&terminal.id)
+        .expect("just-launched session must be present")
+        .process_group_id;
+    let job = spawn_hup_immune_job(&mut runtime, &handle, &root, "job");
+    runtime
+        .write_input(&handle, b"exit\n")
+        .expect("exit should write to PTY");
+    // Read while waiting: a macOS shell can wait in `proc_exit` for its output to be taken.
+    let started = Instant::now();
+    while crate::runtime::terminal::process_is_alive(session_id as u32) {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "test precondition: the shell never exited"
+        );
+        let _ = runtime.read_available_bounded_for(&handle, Duration::from_millis(10), 16 * 1024);
+    }
+    assert!(
+        crate::runtime::terminal::process_is_alive(job as u32),
+        "test precondition: the job outlives the shell"
+    );
+
+    let signalled: Rc<RefCell<Vec<libc::pid_t>>> = Rc::default();
+    let hook = super::termination::set_sweep_test_hook({
+        let signalled = Rc::clone(&signalled);
+        move |_, members| signalled.borrow_mut().extend_from_slice(members)
+    });
+    let forced = super::launch::empty_next_enumerations(1);
+    let events = runtime
+        .request_terminate(
+            &handle,
+            TerminationRequest {
+                source: TerminationRequestSource::TestHarness,
+                reason: BoundedRuntimeSummary::new("a first reading that wrongly finds nobody"),
+            },
+            Duration::from_millis(100),
+            Duration::from_secs(2),
+        )
+        .expect("termination request should complete");
+    assert_eq!(forced.left(), 0, "the forced reading must have been taken");
+    drop(hook);
+
+    assert!(
+        signalled.borrow().contains(&job),
+        "the close's own sweep, not `Drop`, must signal job {job}: {events:?}"
+    );
+    assert!(
+        events.contains(&TerminalRuntimeEvent::TerminationTimedOut {
+            handle: handle.clone(),
+            after_signal: TerminationSignal::Sighup,
+        }),
+        "one empty reading must not end the first wait: {events:?}"
+    );
+    assert!(
+        events.contains(&TerminalRuntimeEvent::SessionConfirmedEmpty {
+            handle: handle.clone(),
+            confirmed: true,
+        }),
+        "the session must be confirmed empty, by real readings: {events:?}"
+    );
+    assert!(
+        !crate::runtime::terminal::process_is_alive(job as u32),
+        "job {job} must be dead after the close"
+    );
+}
+
+/// Review 733: D2 as the sweep uses it, with its first reading forced to say
+/// "nobody" while a job is alive.
+#[test]
+fn a_sweep_whose_first_reading_is_wrongly_empty_still_kills_the_job() {
+    let (_root, runtime, session_id, job) = shell_with_a_background_job("sweep-forced-empty");
+    let forced = super::launch::empty_next_enumerations(1);
+    let report = super::termination::sweep_session(
+        session_id,
+        Instant::now() + Duration::from_secs(5),
+        &mut Vec::new(),
+    );
+    assert_eq!(forced.left(), 0, "the forced reading must have been taken");
+    drop(forced);
+
+    assert!(
+        !crate::runtime::terminal::process_is_alive(job),
+        "one empty reading must not end the sweep; job {job} survived: {report:?}"
+    );
+    assert!(report.confirmed, "{report:?}");
+    assert!(report.signals_sent >= 1, "{report:?}");
+    drop(runtime);
+}
+
+/// Starts a background job that ignores `SIGHUP`, and returns its pid once the
+/// trap is in place.
+fn spawn_hup_immune_job(
+    runtime: &mut TerminalRuntime,
+    handle: &TerminalRuntimeHandle,
+    root: &Path,
+    name: &str,
+) -> libc::pid_t {
+    let pid_file = root.join(name);
+    // The job writes its own pid after the trap, so no `$!` is needed: macOS's `/bin/sh` expands
+    // `!` as history.
+    let command = format!(
+        "sh -c 'trap \"\" HUP; echo $$ > \"$0\"; exec sleep 300' '{}' &\n",
+        pid_file.display()
+    );
+    runtime
+        .write_input(handle, command.as_bytes())
+        .expect("the job should start");
+    wait_for_line_in(&pid_file)
+        .parse()
+        .expect("the job's own pid")
+}
+
+/// Review 733: the signal cap binds. Two jobs and a cap of one: one signal is
+/// sent, and the sweep then only watches until its deadline.
+#[test]
+fn a_sweep_sends_no_more_signals_than_its_cap_and_does_not_confirm() {
+    let root = CleanupOnDrop(test_root("sweep-signal-cap"));
+    let project = project_session(ProjectId::for_test(1), &root);
+    let spec = TerminalLaunchSpec::plain_shell(project.id().clone(), "Shell", &*root, "/bin/sh");
+    let mut runtime = TerminalRuntime::new();
+    let (terminal, _) = runtime
+        .launch_project_shell(&project, spec)
+        .expect("plain shell launch should succeed");
+    let handle = TerminalRuntimeHandle::new(terminal.id.clone(), project.id().clone());
+    let session_id = runtime
+        .sessions
+        .get(&terminal.id)
+        .expect("just-launched session must be present")
+        .process_group_id;
+    // `HUP`-immune, so that the shell's own death, if it takes the one signal, kills neither.
+    let jobs = [
+        spawn_hup_immune_job(&mut runtime, &handle, &root, "first"),
+        spawn_hup_immune_job(&mut runtime, &handle, &root, "second"),
+    ];
+
+    let report = super::termination::sweep_session_with_signal_cap(
+        session_id,
+        Instant::now() + Duration::from_millis(200),
+        &mut Vec::new(),
+        1,
+    );
+
+    assert_eq!(report.signals_sent, 1, "{report:?}");
+    assert_eq!(report.passes, 1, "{report:?}");
+    assert!(!report.confirmed, "{report:?}");
+    let left: Vec<libc::pid_t> = jobs
+        .into_iter()
+        .filter(|job| crate::runtime::terminal::process_is_alive(*job as u32))
+        .collect();
+    assert!(!left.is_empty(), "one signal cannot have killed both jobs");
+    for job in left {
+        // SAFETY: a positive pid this test has just seen alive: its own job.
+        unsafe { libc::kill(job, libc::SIGKILL) };
+    }
+}

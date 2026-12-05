@@ -678,6 +678,17 @@ pub(super) fn sweep_session(
     deadline: Instant,
     recalled: &mut Vec<libc::pid_t>,
 ) -> SweepReport {
+    sweep_session_capped(session_id, deadline, recalled, MAX_SWEEP_SIGNALS)
+}
+
+/// [`sweep_session`] with its signal cap as an argument, so that a test can
+/// show the cap binds without 4096 processes. Private: the product has one cap.
+fn sweep_session_capped(
+    session_id: libc::pid_t,
+    deadline: Instant,
+    recalled: &mut Vec<libc::pid_t>,
+    max_signals: usize,
+) -> SweepReport {
     let mut signals_sent = 0;
     let mut passes = 0;
     let confirmed = loop {
@@ -689,7 +700,7 @@ pub(super) fn sweep_session(
                 }
             }
             Some(members) => {
-                let allowance = MAX_SWEEP_SIGNALS - signals_sent;
+                let allowance = max_signals - signals_sent;
                 if allowance > 0 {
                     passes += 1;
                     #[cfg(any(test, feature = "test-support"))]
@@ -712,6 +723,17 @@ pub(super) fn sweep_session(
         signals_sent,
         passes,
     }
+}
+
+/// [`sweep_session_capped`], for the test of the cap.
+#[cfg(test)]
+pub(super) fn sweep_session_with_signal_cap(
+    session_id: libc::pid_t,
+    deadline: Instant,
+    recalled: &mut Vec<libc::pid_t>,
+    max_signals: usize,
+) -> SweepReport {
+    sweep_session_capped(session_id, deadline, recalled, max_signals)
 }
 
 /// `now + budget`, without the panic `Instant`'s own `+` has for a budget

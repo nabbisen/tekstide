@@ -887,8 +887,8 @@ pub(super) fn processes_in_session(
     _recalled: &mut Vec<libc::pid_t>,
 ) -> Option<Vec<libc::pid_t>> {
     #[cfg(test)]
-    if take_one_forced_enumeration_failure() {
-        return None;
+    if let Some(reading) = take_forced_reading() {
+        return reading;
     }
     let entries = std::fs::read_dir(proc_root()).ok()?;
     Some(
@@ -964,8 +964,8 @@ pub(super) fn processes_in_session(
     recalled: &mut Vec<libc::pid_t>,
 ) -> Option<Vec<libc::pid_t>> {
     #[cfg(test)]
-    if take_one_forced_enumeration_failure() {
-        return None;
+    if let Some(reading) = take_forced_reading() {
+        return reading;
     }
     if enumeration_forced_to_fail() {
         return None;
@@ -2907,44 +2907,70 @@ pub(super) fn test_proc_root(path: &std::path::Path) -> TestProcRootGuard {
     TestProcRootGuard { _private: () }
 }
 
+/// What a forced reading of a session says, in place of a real enumeration.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+enum ForcedReading {
+    /// The enumeration failed.
+    Failed,
+    /// The enumeration succeeded and found nobody, whoever is really there.
+    Empty,
+}
+
 #[cfg(test)]
 thread_local! {
-    /// RFC-080 D7: how many more enumerations on this thread are to fail;
-    /// `None` when no [`FailNextEnumerationsGuard`] is alive.
-    static TEST_ENUMERATIONS_TO_FAIL: std::cell::Cell<Option<usize>> =
+    /// RFC-080 D7: what the next enumerations on this thread are to say, and
+    /// how many of them; `None` when no [`ForcedReadingsGuard`] is alive.
+    static TEST_FORCED_READINGS: std::cell::Cell<Option<(ForcedReading, usize)>> =
         const { std::cell::Cell::new(None) };
 }
 
+/// The forced result of this enumeration, if one is left to take.
 #[cfg(test)]
-fn take_one_forced_enumeration_failure() -> bool {
-    TEST_ENUMERATIONS_TO_FAIL.with(|cell| match cell.get() {
-        Some(left) if left > 0 => {
-            cell.set(Some(left - 1));
-            true
+fn take_forced_reading() -> Option<Option<Vec<libc::pid_t>>> {
+    TEST_FORCED_READINGS.with(|cell| match cell.get() {
+        Some((reading, left)) if left > 0 => {
+            cell.set(Some((reading, left - 1)));
+            Some(match reading {
+                ForcedReading::Failed => None,
+                ForcedReading::Empty => Some(Vec::new()),
+            })
         }
-        _ => false,
+        _ => None,
     })
 }
 
-/// RAII guard for [`fail_next_enumerations`].
+/// RAII guard for [`fail_next_enumerations`] and [`empty_next_enumerations`].
 #[cfg(test)]
-pub(super) struct FailNextEnumerationsGuard {
+pub(super) struct ForcedReadingsGuard {
     _private: (),
 }
 
 #[cfg(test)]
-impl FailNextEnumerationsGuard {
-    /// Forced failures not yet taken.
+impl ForcedReadingsGuard {
+    /// Forced readings not yet taken.
     pub(super) fn left(&self) -> usize {
-        TEST_ENUMERATIONS_TO_FAIL.with(|cell| cell.get().unwrap_or(0))
+        TEST_FORCED_READINGS.with(|cell| cell.get().map_or(0, |(_, left)| left))
     }
 }
 
 #[cfg(test)]
-impl Drop for FailNextEnumerationsGuard {
+impl Drop for ForcedReadingsGuard {
     fn drop(&mut self) {
-        TEST_ENUMERATIONS_TO_FAIL.with(|cell| cell.set(None));
+        TEST_FORCED_READINGS.with(|cell| cell.set(None));
     }
+}
+
+#[cfg(test)]
+fn force_next_readings(reading: ForcedReading, count: usize) -> ForcedReadingsGuard {
+    TEST_FORCED_READINGS.with(|cell| {
+        assert!(
+            cell.get().is_none(),
+            "readings forced twice on the same thread without dropping the first guard"
+        );
+        cell.set(Some((reading, count)));
+    });
+    ForcedReadingsGuard { _private: () }
 }
 
 /// Makes the next `count` calls of [`processes_in_session`] on this thread
@@ -2952,16 +2978,16 @@ impl Drop for FailNextEnumerationsGuard {
 /// [`test_proc_root`], which fails every call for as long as it is held; this
 /// one needs no path, so it works on both platforms.
 #[cfg(test)]
-pub(super) fn fail_next_enumerations(count: usize) -> FailNextEnumerationsGuard {
-    TEST_ENUMERATIONS_TO_FAIL.with(|cell| {
-        assert!(
-            cell.get().is_none(),
-            "fail_next_enumerations called twice on the same thread without dropping the first \
-             guard"
-        );
-        cell.set(Some(count));
-    });
-    FailNextEnumerationsGuard { _private: () }
+pub(super) fn fail_next_enumerations(count: usize) -> ForcedReadingsGuard {
+    force_next_readings(ForcedReading::Failed, count)
+}
+
+/// Makes the next `count` calls of [`processes_in_session`] on this thread
+/// report an empty session, and the ones after them read for real: the wrong
+/// reading RFC-080 D2's second one exists to catch.
+#[cfg(test)]
+pub(super) fn empty_next_enumerations(count: usize) -> ForcedReadingsGuard {
+    force_next_readings(ForcedReading::Empty, count)
 }
 
 /// RFC-028 D5: the platform-neutral guard RFC-043 D3's own required
