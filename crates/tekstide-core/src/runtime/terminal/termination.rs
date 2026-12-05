@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use super::launch::{
     pid_has_committed_to_exit, processes_in_session, report_child_status_at_timeout,
-    report_committed_exit_extension, report_pty_responsiveness_at_timeout, session_confirmed_empty,
-    session_id_of, session_leader_known_to_still_exist,
+    report_committed_exit_extension, report_pty_responsiveness_at_timeout, session_id_of,
+    session_leader_known_to_still_exist,
 };
 use super::{
     BoundedRuntimeSummary, TerminalRuntime, TerminalRuntimeError, TerminalRuntimeEvent,
@@ -18,6 +18,19 @@ use super::{
 /// holds a handful of processes -- so a pathological session can never
 /// turn the enumerate-then-signal step below into an unbounded loop.
 const MAX_SESSION_SIGNAL_ITERATIONS: usize = 256;
+
+/// RFC-080 D1: how long the sweep, and `wait_for_session_outcome`, wait
+/// between one reading of a session and the next.
+const SWEEP_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// RFC-080 D2: the second of the two empty readings starts at least this
+/// long after the first one ends.
+const CONFIRMATION_GAP: Duration = Duration::from_millis(10);
+
+/// RFC-080 D1: the most signals one sweep sends. After that it only
+/// observes until its deadline, so a session that keeps forking ends in
+/// "not confirmed", never in an unbounded loop.
+const MAX_SWEEP_SIGNALS: usize = 4096;
 
 /// Review 657 round 3: **tried, measured, and withdrawn -- not deleted,
 /// because its own history is worth more than a quiet revert.** This used
@@ -164,18 +177,20 @@ impl TerminalRuntime {
     ///    has it, `spawn_pty_child`'s own `TIOCSCTTY`) hangs up its own
     ///    background jobs when it is itself hung up -- most of the work
     ///    is done here, by the shell that already knows what it started.
-    /// 2. Enumerate whoever is left in the session and `SIGKILL` each
-    ///    survivor -- re-verifying, immediately before every signal,
-    ///    that the pid is still a member of this session (security
-    ///    document §1: a pid can exit and be reused by an unrelated
-    ///    process in the gap between enumeration and signalling; leaving
-    ///    an orphan is a bug, killing a stranger is an incident. If the
-    ///    check fails, the pid is left unsignalled). Wait
-    ///    `sigkill_timeout`.
-    /// 3. Re-enumerate to confirm empty -- this observation, and only
-    ///    this one, is what [`TerminalRuntimeEvent::SessionConfirmedEmpty`]
-    ///    reports (D3): never inferred from which signal was sent or
-    ///    which `TerminationOutcome` the session leader itself produced.
+    /// 2. Sweep the session ([`sweep_session`], RFC-080 D1): enumerate
+    ///    whoever is left, `SIGKILL` each survivor, and repeat until the
+    ///    session is confirmed empty or `sigkill_timeout` has passed. Each
+    ///    signal is preceded by a re-check that the pid is still a member
+    ///    of this session (security document §1: a pid can exit and be
+    ///    reused by an unrelated process in the gap between enumeration
+    ///    and signalling; leaving an orphan is a bug, killing a stranger
+    ///    is an incident. If the check fails, the pid is left
+    ///    unsignalled). The leader's own exit status is collected in what
+    ///    is left of the same budget.
+    /// 3. [`TerminalRuntimeEvent::SessionConfirmedEmpty`] reports what was
+    ///    observed (D3), and `true` only by [`decide_session_confirmed`]:
+    ///    never inferred from which signal was sent or which
+    ///    `TerminationOutcome` the session leader itself produced.
     ///
     /// RFC-043 D1's own disjunction, response 342: closes the PTY master
     /// (`RunningTerminal::close_master`) before the `SIGHUP` below, the
@@ -249,20 +264,30 @@ impl TerminalRuntime {
             after_signal: TerminationSignal::Sighup,
         });
 
-        let signalled = signal_session_survivors(
+        let deadline = deadline_after(sigkill_timeout);
+        let sweep = sweep_session(
             session_id,
-            libc::SIGKILL,
+            deadline,
             &mut self.session_mut(handle)?.recalled_session_members,
         );
-        if signalled > 0 {
+        if sweep.signals_sent > 0 {
             events.push(TerminalRuntimeEvent::TerminationSignalSent {
                 handle: handle.clone(),
                 signal: TerminationSignal::Sigkill,
             });
         }
 
-        if let Some(outcome) = self.wait_for_session_outcome(handle, session_id, sigkill_timeout)? {
-            let outcome = if signalled > 0 {
+        // The sweep answers for the session. The leader's own exit status is
+        // still collected where it always was, in what is left of the same
+        // budget.
+        if sweep.confirmed
+            && let Some(outcome) = self.wait_for_session_outcome(
+                handle,
+                session_id,
+                deadline.saturating_duration_since(Instant::now()),
+            )?
+        {
+            let outcome = if sweep.signals_sent > 0 {
                 TerminationOutcome::KilledAfterTimeout {
                     initial_signal: TerminationSignal::Sighup,
                     fallback_signal: TerminationSignal::Sigkill,
@@ -282,13 +307,12 @@ impl TerminalRuntime {
             return Ok(events);
         }
 
-        // Step 4, named and re-run explicitly rather than relied on from
-        // the wait loop's own last iteration above: this call, and only
-        // this call, is what `SessionConfirmedEmpty` actually rests on.
-        // A grace period expiring with survivors still present reports
-        // `false` here -- not a hopeful `true` inferred from "SIGKILL was
-        // sent."
-        let confirmed = session_confirmed_empty(
+        // Step 3, named and run again explicitly rather than relied on from
+        // the sweep or the wait above: here, `SessionConfirmedEmpty` rests on
+        // these two readings. A grace period expiring with survivors still
+        // present reports `false` -- not a hopeful `true` inferred from
+        // "SIGKILL was sent."
+        let confirmed = confirm_session_empty(
             session_id,
             &mut self.session_mut(handle)?.recalled_session_members,
         );
@@ -427,9 +451,9 @@ impl TerminalRuntime {
     }
 
     /// The session-scoped replacement for the old `-process_group_id`
-    /// polling: returns `Some(outcome)` only once a real `/proc`
-    /// enumeration observes the *session* empty, not merely the session
-    /// leader's own process group -- a backgrounded job in a sibling
+    /// polling: returns `Some(outcome)` only once the *session* is
+    /// confirmed empty ([`confirm_session_empty`], two readings in a
+    /// row), not merely the session leader's own process group -- a backgrounded job in a sibling
     /// group inside the same session is exactly what the old check could
     /// not see. Still collects the leader's own real exit status
     /// opportunistically (`try_child_outcome`), the same as before, so a
@@ -449,7 +473,7 @@ impl TerminalRuntime {
                 child_outcome = self.try_child_outcome(handle)?;
             }
 
-            let confirmed = session_confirmed_empty(
+            let confirmed = confirm_session_empty(
                 session_id,
                 &mut self.session_mut(handle)?.recalled_session_members,
             );
@@ -467,7 +491,7 @@ impl TerminalRuntime {
                 // this point unreaped was exactly that zombie, so the
                 // block "returns essentially instantly." That reasoning
                 // was correct about the zombie case and wrong about what
-                // happens when `session_confirmed_empty` itself is
+                // happens when the "session is empty" reading itself is
                 // wrong -- a bug in RFC-028 D5's macOS enumeration port
                 // (`getsid` failing was silently read as "not a member"
                 // instead of "could not confirm") turned this into an
@@ -513,7 +537,7 @@ impl TerminalRuntime {
                 return Ok(None);
             }
 
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(SWEEP_POLL_INTERVAL);
         }
     }
 
@@ -570,26 +594,187 @@ impl TerminalRuntime {
     }
 }
 
-/// Enumerates the session and signals every survivor found. Returns how
-/// many were actually signalled. `recalled`: RFC-078 D1's own per-session
-/// recall state, threaded through so a pid an earlier enumeration in this
-/// same close already saw is re-checked rather than read as departed.
-fn signal_session_survivors(
+/// RFC-080 D2: whether two readings of a session may be reported as
+/// "confirmed empty". A reading is `None` when the enumeration failed.
+/// Every `confirmed: true` is decided here.
+///
+/// `confirmed: true` is reported only when two successful enumerations both
+/// find no member, the second starts at least 10 ms after the first ends,
+/// and no signal was sent between them.
+///
+/// **What it does not claim.** A process that keeps forking a child and
+/// exiting, faster than an enumeration takes, can still go unseen. That is a
+/// process working to leave, like one that detaches, and the field claims
+/// what was observed.
+pub(super) fn decide_session_confirmed(
+    first: Option<&[libc::pid_t]>,
+    second: Option<&[libc::pid_t]>,
+    signal_sent_between: bool,
+) -> bool {
+    matches!((first, second), (Some([]), Some([]))) && !signal_sent_between
+}
+
+/// The one reading the sweep and the confirmation take. `None` is a reading
+/// that failed, and it stays `None`: it is never turned into an empty list
+/// (RFC-080 D4).
+fn read_session(
     session_id: libc::pid_t,
-    signal: libc::c_int,
     recalled: &mut Vec<libc::pid_t>,
-) -> usize {
-    signal_candidates(
-        session_id,
-        processes_in_session(session_id, recalled)
-            .into_iter()
-            .flatten(),
-        signal,
-    )
+) -> Option<Vec<libc::pid_t>> {
+    processes_in_session(session_id, recalled)
+}
+
+/// Takes the second of D2's two readings, [`CONFIRMATION_GAP`] after a first
+/// one that has just ended. Nothing is signalled in between.
+fn second_reading_confirms(
+    session_id: libc::pid_t,
+    first: Option<&[libc::pid_t]>,
+    recalled: &mut Vec<libc::pid_t>,
+) -> bool {
+    std::thread::sleep(CONFIRMATION_GAP);
+    let second = read_session(session_id, recalled);
+    decide_session_confirmed(first, second.as_deref(), false)
+}
+
+/// Two readings of the session, and D2's answer about them. A first reading
+/// that failed or found a member answers `false` without a second one.
+fn confirm_session_empty(session_id: libc::pid_t, recalled: &mut Vec<libc::pid_t>) -> bool {
+    match read_session(session_id, recalled).as_deref() {
+        first @ Some([]) => second_reading_confirms(session_id, first, recalled),
+        _ => false,
+    }
+}
+
+/// What one [`sweep_session`] did.
+#[derive(Debug)]
+pub(super) struct SweepReport {
+    /// D2's rule was met before the deadline.
+    pub(super) confirmed: bool,
+    /// Signals delivered, counted per `kill`: a pid signalled in two passes
+    /// counts twice.
+    pub(super) signals_sent: usize,
+    /// Passes that signalled: one reading that found members, then the
+    /// signals to them.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by tests; production has no use for it yet")
+    )]
+    pub(super) passes: usize,
+}
+
+/// RFC-080 D1: reads the session, `SIGKILL`s whoever it finds, and repeats
+/// until two readings in a row find nobody or `deadline` passes. A process
+/// forked while a pass runs is found by a later one.
+///
+/// It stays inside the session: every signal goes to one pid that
+/// [`signal_candidates`] has just re-verified. It is bounded three ways: 256
+/// pids per pass, [`MAX_SWEEP_SIGNALS`] signals in all, and the deadline. A
+/// reading that fails is retried; if none succeeds, the answer is "not
+/// confirmed".
+///
+/// The `SIGHUP` step is the caller's, and comes first.
+pub(super) fn sweep_session(
+    session_id: libc::pid_t,
+    deadline: Instant,
+    recalled: &mut Vec<libc::pid_t>,
+) -> SweepReport {
+    let mut signals_sent = 0;
+    let mut passes = 0;
+    let confirmed = loop {
+        match read_session(session_id, recalled) {
+            None => {}
+            Some(members) if members.is_empty() => {
+                if second_reading_confirms(session_id, Some(&members), recalled) {
+                    break true;
+                }
+            }
+            Some(members) => {
+                let allowance = MAX_SWEEP_SIGNALS - signals_sent;
+                if allowance > 0 {
+                    passes += 1;
+                    #[cfg(any(test, feature = "test-support"))]
+                    run_sweep_test_hook(passes, &members);
+                    signals_sent += signal_candidates(
+                        session_id,
+                        members.into_iter().take(allowance),
+                        libc::SIGKILL,
+                    );
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(SWEEP_POLL_INTERVAL);
+    };
+    SweepReport {
+        confirmed,
+        signals_sent,
+        passes,
+    }
+}
+
+/// `now + budget`, without the panic `Instant`'s own `+` has for a budget
+/// too large to represent.
+fn deadline_after(budget: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(budget)
+        .unwrap_or_else(|| now + Duration::from_secs(60 * 60 * 24 * 365))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type SweepTestHook = Box<dyn FnMut(usize, &[libc::pid_t])>;
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// RFC-080 D7: called by [`sweep_session`] after a pass's enumeration and
+    /// before its signals. Thread-local: a sweep runs on its caller's thread.
+    static TEST_SWEEP_HOOK: std::cell::RefCell<Option<SweepTestHook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn run_sweep_test_hook(pass: usize, members: &[libc::pid_t]) {
+    TEST_SWEEP_HOOK.with(|cell| {
+        if let Some(hook) = cell.borrow_mut().as_mut() {
+            hook(pass, members);
+        }
+    });
+}
+
+/// RAII guard for [`set_sweep_test_hook`] -- removes the hook on drop.
+#[cfg(test)]
+pub(super) struct SweepTestHookGuard {
+    _private: (),
+}
+
+#[cfg(test)]
+impl Drop for SweepTestHookGuard {
+    fn drop(&mut self) {
+        TEST_SWEEP_HOOK.with(|cell| *cell.borrow_mut() = None);
+    }
+}
+
+/// Installs `hook` for sweeps on this thread, for the returned guard's
+/// lifetime. It gets the pass number, from 1, and the list that pass is about
+/// to signal.
+#[cfg(test)]
+pub(super) fn set_sweep_test_hook(
+    hook: impl FnMut(usize, &[libc::pid_t]) + 'static,
+) -> SweepTestHookGuard {
+    TEST_SWEEP_HOOK.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        assert!(
+            cell.is_none(),
+            "set_sweep_test_hook called twice on the same thread without dropping the first guard"
+        );
+        *cell = Some(Box::new(hook));
+    });
+    SweepTestHookGuard { _private: () }
 }
 
 /// The re-verifying signal loop itself, separated from
-/// [`signal_session_survivors`]'s own enumeration so a test can hand it
+/// [`sweep_session`]'s own enumeration so a test can hand it
 /// a *controlled* candidate list -- including a pid deliberately not a
 /// member of `session_id` -- without needing to win a real, inherently
 /// racy PID-reuse timing window to prove the check matters.

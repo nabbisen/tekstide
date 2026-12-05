@@ -826,6 +826,11 @@ fn assert_session_is_empty(session_id: libc::pid_t, recalled: &mut Vec<libc::pid
     );
 }
 
+/// **One reading.** Since RFC-080 D2 one reading no longer makes
+/// `request_terminate` report `confirmed: true`; that is
+/// `termination::decide_session_confirmed`'s answer about two. `Drop` still
+/// stops escalating on this one reading.
+///
 /// D3's own honesty rule, in one place rather than re-derived at every
 /// call site: `true` only when a real enumeration positively observed
 /// nobody left in `session_id`. `None` from [`processes_in_session`]
@@ -881,6 +886,10 @@ pub(super) fn processes_in_session(
     session_id: libc::pid_t,
     _recalled: &mut Vec<libc::pid_t>,
 ) -> Option<Vec<libc::pid_t>> {
+    #[cfg(test)]
+    if take_one_forced_enumeration_failure() {
+        return None;
+    }
     let entries = std::fs::read_dir(proc_root()).ok()?;
     Some(
         entries
@@ -954,6 +963,10 @@ pub(super) fn processes_in_session(
     session_id: libc::pid_t,
     recalled: &mut Vec<libc::pid_t>,
 ) -> Option<Vec<libc::pid_t>> {
+    #[cfg(test)]
+    if take_one_forced_enumeration_failure() {
+        return None;
+    }
     if enumeration_forced_to_fail() {
         return None;
     }
@@ -2892,6 +2905,63 @@ pub(super) fn test_proc_root(path: &std::path::Path) -> TestProcRootGuard {
         *cell = Some(path.to_path_buf());
     });
     TestProcRootGuard { _private: () }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// RFC-080 D7: how many more enumerations on this thread are to fail;
+    /// `None` when no [`FailNextEnumerationsGuard`] is alive.
+    static TEST_ENUMERATIONS_TO_FAIL: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn take_one_forced_enumeration_failure() -> bool {
+    TEST_ENUMERATIONS_TO_FAIL.with(|cell| match cell.get() {
+        Some(left) if left > 0 => {
+            cell.set(Some(left - 1));
+            true
+        }
+        _ => false,
+    })
+}
+
+/// RAII guard for [`fail_next_enumerations`].
+#[cfg(test)]
+pub(super) struct FailNextEnumerationsGuard {
+    _private: (),
+}
+
+#[cfg(test)]
+impl FailNextEnumerationsGuard {
+    /// Forced failures not yet taken.
+    pub(super) fn left(&self) -> usize {
+        TEST_ENUMERATIONS_TO_FAIL.with(|cell| cell.get().unwrap_or(0))
+    }
+}
+
+#[cfg(test)]
+impl Drop for FailNextEnumerationsGuard {
+    fn drop(&mut self) {
+        TEST_ENUMERATIONS_TO_FAIL.with(|cell| cell.set(None));
+    }
+}
+
+/// Makes the next `count` calls of [`processes_in_session`] on this thread
+/// return `None`, and the ones after them read for real. Beside
+/// [`test_proc_root`], which fails every call for as long as it is held; this
+/// one needs no path, so it works on both platforms.
+#[cfg(test)]
+pub(super) fn fail_next_enumerations(count: usize) -> FailNextEnumerationsGuard {
+    TEST_ENUMERATIONS_TO_FAIL.with(|cell| {
+        assert!(
+            cell.get().is_none(),
+            "fail_next_enumerations called twice on the same thread without dropping the first \
+             guard"
+        );
+        cell.set(Some(count));
+    });
+    FailNextEnumerationsGuard { _private: () }
 }
 
 /// RFC-028 D5: the platform-neutral guard RFC-043 D3's own required

@@ -2509,3 +2509,258 @@ fn libproc_visibility_plain_child_vs_pty_child_and_a_non_libproc_view() {
     let _ = runtime.wait_for_exit(&handle, Duration::from_secs(5));
     cleanup_root(root);
 }
+
+// RFC-080 slice A: the sweep that repeats, and the two readings behind "confirmed empty".
+
+/// Waits for the line another process writes to `path`, and returns it trimmed.
+fn wait_for_line_in(path: &Path) -> String {
+    let started = Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && text.ends_with('\n')
+        {
+            return text.trim().to_owned();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{path:?} never appeared"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// RFC-080 D7 item 1. A member that ignores `SIGHUP` forks a child after the
+/// first pass has enumerated the session and before it signals, so that pass
+/// cannot reach the child. A later pass must.
+#[test]
+fn a_child_forked_after_a_pass_enumerated_the_session_is_killed_by_a_later_pass() {
+    use std::cell::{Cell, RefCell};
+    use std::io::Write;
+    use std::rc::Rc;
+
+    let root = CleanupOnDrop(test_root("sweep-late-fork"));
+    // A script file, not typed text: macOS's `/bin/sh` is an interactive bash with history
+    // expansion.
+    let script = root.join("member.sh");
+    std::fs::write(
+        &script,
+        "trap '' HUP\n\
+         echo ready > \"$1/ready\"\n\
+         while [ ! -e \"$1/go\" ]; do sleep 0.01; done\n\
+         sleep 30 &\n\
+         echo $! > \"$1/child\"\n\
+         wait\n",
+    )
+    .expect("the member script should be written");
+    let project = project_session(ProjectId::for_test(1), &root);
+    let spec = TerminalLaunchSpec::plain_shell(project.id().clone(), "Shell", &*root, "/bin/sh");
+    let mut runtime = TerminalRuntime::new();
+    let (terminal, _) = runtime
+        .launch_project_shell(&project, spec)
+        .expect("plain shell launch should succeed");
+    let handle = TerminalRuntimeHandle::new(terminal.id.clone(), project.id().clone());
+    let command = format!("sh '{}' '{}' &\n", script.display(), root.display());
+    runtime
+        .write_input(&handle, command.as_bytes())
+        .expect("the member should start");
+    wait_for_line_in(&root.join("ready"));
+
+    // Each pass's number and the members it was about to signal.
+    type PassLog = Vec<(usize, Vec<libc::pid_t>)>;
+    let passes: Rc<RefCell<PassLog>> = Rc::default();
+    let child: Rc<Cell<libc::pid_t>> = Rc::default();
+    let hook = super::termination::set_sweep_test_hook({
+        let (passes, child, root) = (Rc::clone(&passes), Rc::clone(&child), root.0.clone());
+        move |pass, members| {
+            passes.borrow_mut().push((pass, members.to_vec()));
+            if pass == 1 {
+                std::fs::write(root.join("go"), "go\n").expect("cue the fork");
+                child.set(
+                    wait_for_line_in(&root.join("child"))
+                        .parse()
+                        .expect("the child's pid"),
+                );
+            }
+        }
+    });
+    let events = runtime
+        .request_terminate(
+            &handle,
+            TerminationRequest {
+                source: TerminationRequestSource::TestHarness,
+                reason: BoundedRuntimeSummary::new("a fork between enumeration and signals"),
+            },
+            Duration::from_millis(100),
+            Duration::from_secs(2),
+        )
+        .expect("termination request should complete");
+    drop(hook);
+
+    let child = child.get();
+    let passes = passes.borrow();
+    // Written to the stream itself, so a passing run's trace reaches the CI log.
+    let say = |line: String| {
+        let _ = std::io::stderr().write_all(format!("[rfc-080-sweep] {line}\n").as_bytes());
+    };
+    for (pass, members) in passes.iter() {
+        say(format!("pass {pass} signals {members:?}"));
+    }
+    say(format!("child forked during pass 1: {child}"));
+    for event in &events {
+        match event {
+            TerminalRuntimeEvent::SessionConfirmedEmpty { confirmed, .. } => {
+                say(format!("confirmed={confirmed}"));
+            }
+            TerminalRuntimeEvent::Terminated { outcome, .. } => say(format!("outcome={outcome:?}")),
+            _ => {}
+        }
+    }
+
+    assert!(child > 1, "the hook must have run and made the member fork");
+    assert!(
+        !passes[0].1.contains(&child),
+        "test precondition: the child was forked after pass 1's enumeration"
+    );
+    assert!(
+        events.contains(&TerminalRuntimeEvent::SessionConfirmedEmpty {
+            handle: handle.clone(),
+            confirmed: true,
+        }),
+        "the sweep must end with the session confirmed empty: {events:?}"
+    );
+    assert!(passes.len() >= 2, "one pass cannot be enough: {passes:?}");
+    assert!(
+        passes[1..]
+            .iter()
+            .any(|(_, members)| members.contains(&child)),
+        "a later pass of the sweep, not `Drop`, must be what signalled child {child}: {passes:?}"
+    );
+    assert!(
+        !crate::runtime::terminal::process_is_alive(child as u32),
+        "the child forked during pass 1 must be dead after the close"
+    );
+}
+
+/// RFC-080 D7 item 2: every pair of readings, with and without a signal
+/// between them. One combination confirms.
+#[test]
+fn only_two_empty_readings_with_no_signal_between_confirm_a_session_empty() {
+    let readings: [(&str, Option<&[libc::pid_t]>); 3] = [
+        ("failed", None),
+        ("empty", Some(&[])),
+        ("occupied", Some(&[7])),
+    ];
+    let mut confirming = Vec::new();
+    for (first_name, first) in readings {
+        for (second_name, second) in readings {
+            for signal_between in [false, true] {
+                if super::termination::decide_session_confirmed(first, second, signal_between) {
+                    confirming.push((first_name, second_name, signal_between));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        confirming,
+        [("empty", "empty", false)],
+        "(first reading, second reading, signal between) that confirmed"
+    );
+}
+
+/// A fresh terminal with one real background job: the runtime, the session id and the job's pid.
+fn shell_with_a_background_job(name: &str) -> (CleanupOnDrop, TerminalRuntime, libc::pid_t, u32) {
+    let root = CleanupOnDrop(test_root(name));
+    let project = project_session(ProjectId::for_test(1), &root);
+    let spec = TerminalLaunchSpec::plain_shell(project.id().clone(), "Shell", &*root, "/bin/sh");
+    let mut runtime = TerminalRuntime::new();
+    let (terminal, _) = runtime
+        .launch_project_shell(&project, spec)
+        .expect("plain shell launch should succeed");
+    let handle = TerminalRuntimeHandle::new(terminal.id.clone(), project.id().clone());
+    let session_id = runtime
+        .sessions
+        .get(&terminal.id)
+        .expect("just-launched session must be present")
+        .process_group_id;
+    runtime
+        .write_input(&handle, b"sleep 300 & echo BGPID=$!\n")
+        .expect("backgrounded sleep command should write to PTY");
+    let job = read_until_parsed(&mut runtime, &handle, parse_bgpid).unwrap_or_else(|output| {
+        panic!(
+            "the job's pid should be parseable; captured: {}",
+            String::from_utf8_lossy(&output)
+        )
+    });
+    assert!(
+        crate::runtime::terminal::process_is_alive(job),
+        "test precondition: the background job is alive"
+    );
+    (root, runtime, session_id, job)
+}
+
+/// Sweeps a real session while its first `failures` enumerations fail.
+fn sweep_survives_failed_enumerations(name: &str, failures: usize) {
+    let (_root, _runtime, session_id, job) = shell_with_a_background_job(name);
+
+    let forced = super::launch::fail_next_enumerations(failures);
+    let report = super::termination::sweep_session(
+        session_id,
+        Instant::now() + Duration::from_secs(2),
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        forced.left(),
+        0,
+        "test precondition: the sweep met every forced failure"
+    );
+    drop(forced);
+
+    assert!(
+        !crate::runtime::terminal::process_is_alive(job),
+        "a failed reading must be retried, not read as an empty session; job {job} survived: \
+         {report:?}"
+    );
+    assert!(
+        report.signals_sent >= 1,
+        "somebody was signalled: {report:?}"
+    );
+    assert!(
+        report.confirmed,
+        "and the session then read empty: {report:?}"
+    );
+}
+
+/// RFC-080 D7 item 3: the first enumeration fails and the next is real.
+#[test]
+fn a_sweep_whose_first_enumeration_fails_still_kills_the_survivor() {
+    sweep_survives_failed_enumerations("sweep-one-failed-reading", 1);
+}
+
+/// RFC-080 D4: two failures in a row. If a failed reading were read as
+/// "nobody", these two would be the two empty readings that confirm.
+#[test]
+fn a_sweep_whose_first_two_enumerations_fail_still_kills_the_survivor() {
+    sweep_survives_failed_enumerations("sweep-two-failed-readings", 2);
+}
+
+/// RFC-080 D4: if every reading up to the deadline fails, the answer is "not
+/// confirmed", and nothing is signalled blind.
+#[test]
+fn a_session_that_cannot_be_read_before_the_deadline_is_not_confirmed() {
+    let (_root, _runtime, session_id, job) = shell_with_a_background_job("sweep-unreadable");
+
+    let forced = super::launch::fail_next_enumerations(usize::MAX);
+    let report = super::termination::sweep_session(
+        session_id,
+        Instant::now() + Duration::from_millis(100),
+        &mut Vec::new(),
+    );
+    drop(forced);
+
+    assert!(!report.confirmed, "{report:?}");
+    assert_eq!((report.signals_sent, report.passes), (0, 0), "{report:?}");
+    assert!(
+        crate::runtime::terminal::process_is_alive(job),
+        "nothing was signalled, so the job is still there"
+    );
+}
