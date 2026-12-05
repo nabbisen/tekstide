@@ -168,8 +168,7 @@ mod macos {
             .unwrap_or_else(|| fail("main() is not on the main thread; NSApplication needs it"));
 
         // The line the ablation removes.
-        // TEMPORARY ABLATION (RFC-080 slice C, review 736): the observer is not registered.
-        // super::exit_observer::observe_will_terminate();
+        super::exit_observer::observe_will_terminate();
 
         // Diagnostics only: a second observer that counts deliveries, so that a red run says
         // whether the notification reached observers at all.
