@@ -76,10 +76,15 @@ mod macos {
         (!text.is_empty()).then_some(text)
     }
 
-    /// Alive means running or stopped. A process that was killed and is waiting to be reaped (a
-    /// zombie, state `Z`) is dead for this test: `kill -0` would still say it exists.
+    /// Alive means running or stopped: the project's own `is_gone_or_going` (`tekstide-core`,
+    /// `launch.rs`) reads a zombie, or a process with `P_WEXIT` set, as dead, and so does this.
+    /// `ps` shows the first as `Z` and the second as `E` ("trying to exit"). The second is what
+    /// a `SIGKILL`ed member looks like on macOS while the session's PTY master is still open, as
+    /// it is here (reviews 625-629): it will never run again, and it leaves the process table when
+    /// the master closes, which the end of the process does. `kill -0` is no judge: it succeeds
+    /// for both.
     fn job_is_alive(pid: u32) -> bool {
-        ps_state(pid).is_some_and(|state| !state.starts_with('Z'))
+        ps_state(pid).is_some_and(|state| !state.starts_with('Z') && !state.contains('E'))
     }
 
     /// One line for the log: what `ps` shows of the job, whatever the verdict.
