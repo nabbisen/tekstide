@@ -2941,3 +2941,98 @@ fn a_sweep_sends_no_more_signals_than_its_cap_and_does_not_confirm() {
         unsafe { libc::kill(job, libc::SIGKILL) };
     }
 }
+
+// RFC-080 slice B.
+
+/// A terminal whose shell has started a member that ignores `SIGHUP` and, once `go` appears in the
+/// returned directory, forks a child and writes that child's pid to `child`.
+fn terminal_with_a_member_that_forks_on_cue(
+    name: &str,
+) -> (CleanupOnDrop, TerminalRuntime, TerminalRuntimeHandle) {
+    let root = CleanupOnDrop(test_root(name));
+    let script = root.join("member.sh");
+    std::fs::write(
+        &script,
+        "trap '' HUP\n\
+         echo ready > \"$1/ready\"\n\
+         while [ ! -e \"$1/go\" ]; do sleep 0.01; done\n\
+         sleep 30 &\n\
+         echo $! > \"$1/child\"\n\
+         wait\n",
+    )
+    .expect("the member script should be written");
+    let project = project_session(ProjectId::for_test(1), &root);
+    let spec = TerminalLaunchSpec::plain_shell(project.id().clone(), "Shell", &*root, "/bin/sh");
+    let mut runtime = TerminalRuntime::new();
+    let (terminal, _) = runtime
+        .launch_project_shell(&project, spec)
+        .expect("plain shell launch should succeed");
+    let handle = TerminalRuntimeHandle::new(terminal.id.clone(), project.id().clone());
+    let command = format!("sh '{}' '{}' &\n", script.display(), root.display());
+    runtime
+        .write_input(&handle, command.as_bytes())
+        .expect("the member should start");
+    wait_for_line_in(&root.join("ready"));
+    (root, runtime, handle)
+}
+
+/// Review 733 round 2: the arm of `request_terminate` that follows an unconfirmed sweep. A child
+/// is forked after the only pass has enumerated the session, the pass outlasts the deadline, and
+/// the final arm's first reading is forced to say "nobody". The child is alive, so the close must
+/// not report a confirmed session.
+#[test]
+fn a_close_that_ran_out_of_time_does_not_confirm_on_one_empty_reading() {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    const SIGKILL_TIMEOUT: Duration = Duration::from_millis(100);
+
+    let (root, mut runtime, handle) = terminal_with_a_member_that_forks_on_cue("final-arm");
+    let child: Rc<Cell<libc::pid_t>> = Rc::default();
+    let forced: Rc<RefCell<Option<super::launch::ForcedReadingsGuard>>> = Rc::default();
+    let hook = super::termination::set_sweep_test_hook({
+        let (child, forced, root) = (Rc::clone(&child), Rc::clone(&forced), root.0.clone());
+        move |_, _| {
+            // Once: `Drop`, inside the same call, may sweep this session again.
+            if child.get() != 0 {
+                return;
+            }
+            std::fs::write(root.join("go"), "go\n").expect("cue the fork");
+            child.set(
+                wait_for_line_in(&root.join("child"))
+                    .parse()
+                    .expect("the child's pid"),
+            );
+            std::thread::sleep(SIGKILL_TIMEOUT * 3);
+            // The sweep has no reading left to take: the next one is the final arm's first.
+            forced.replace(Some(super::launch::empty_next_enumerations(1)));
+        }
+    });
+    let events = runtime
+        .request_terminate(
+            &handle,
+            TerminationRequest {
+                source: TerminationRequestSource::TestHarness,
+                reason: BoundedRuntimeSummary::new("a close that runs out of time"),
+            },
+            Duration::from_millis(100),
+            SIGKILL_TIMEOUT,
+        )
+        .expect("termination request should complete");
+    drop(hook);
+
+    assert!(child.get() > 1, "the hook must have run");
+    assert_eq!(
+        forced.borrow().as_ref().expect("the hook set it").left(),
+        0,
+        "the forced reading must have been taken"
+    );
+    assert!(
+        events.contains(&TerminalRuntimeEvent::SessionConfirmedEmpty {
+            handle: handle.clone(),
+            confirmed: false,
+        }),
+        "child {} was alive, so one empty reading must not confirm: {events:?}",
+        child.get()
+    );
+}
