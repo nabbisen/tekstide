@@ -25,6 +25,7 @@ RFCs open for review.
 
 | RFC | Title | Status |
 | --- | --- | --- |
+| 080 | [A Containment Sweep That Repeats, And Quitting That Runs It](./proposed/080-a-containment-sweep-that-repeats-and-quitting-that-runs-it.md) | **Proposed 2026-12-05**, by the reviewer after `0.43.0` (reviews 731, 732). The containment sweep makes one `SIGKILL` pass, so a process forked during it can survive; one empty reading confirms a session empty; and quitting by `Cmd+Q` or a signal runs no sweep at all. Proposes a sweep that repeats until two readings in a row find nobody, within the existing deadlines, and one exit sweep for every quit route that can run code. The session stays the boundary. Three decisions for the owner. |
 
 ## Accepted
 
