@@ -109,6 +109,16 @@ word for it.
 
 ## Slice B: `Drop` on the same sweep (RFC D5)
 
+- **First, the final close arm's test** (added in review 733 round 2, the dev team's ablation 8).
+  The arm after an unconfirmed sweep (`request_terminate`'s last `confirm_session_empty` call) can
+  be cut to one reading and no test fails. Close it with the test the dev team described:
+  - in the pass-1 hook, a member forks a child;
+  - the hook sleeps past the deadline, so the sweep ends unconfirmed;
+  - then one forced empty reading, so the final arm meets it first with the child alive.
+
+  Correct code reports `confirmed: false`. **Ablation:** that arm takes one reading, and the test
+  goes red. This arm is also where the summary split below happens, so the test comes first.
+
 - `Drop` keeps its 200 ms `SIGHUP` grace, then runs the sweep with a **1 s deadline**.
   `DROP_SIGKILL_GRACE` becomes that deadline, under a name that says so.
 - Remove `Drop`'s `.flatten()`.
