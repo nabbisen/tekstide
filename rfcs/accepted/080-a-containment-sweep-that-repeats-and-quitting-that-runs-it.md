@@ -447,3 +447,24 @@ Asked to stop there, the dev team stopped.
 **What the public text may then say (slice D):** `Cmd+Q` runs the sweep, because Apple documents
 that `Cmd+Q`'s `terminate:` posts the notification, and Tekstide's test shows the observer sweeps on
 it. If a later macOS or `winit` changes either condition, the claim has to be rechecked.
+
+## Corrected 2026-12-06 (review 736): on macOS, a killed member can stay listed until its master closes
+
+D6 says of the open masters: *"The sweep's `SIGKILL` passes do not depend on the master, so the
+result still holds."* That is true of the kill. Slice C found, on the macOS runner, a precision it
+needs:
+
+- **With the master still open, a member that was `SIGKILL`ed can stay in the process table in the
+  exiting state** (`P_WEXIT`, `ps` state `E`) until the master closes. It cannot run again.
+- **The sweep counts that state as gone,** by the project's existing definition
+  (`is_gone_or_going`, reviews 625-629). So "confirmed empty" still holds, as the RFC means it: no
+  member can run.
+- **Every exit route ends the process straight after the sweep,** which closes the masters. Slice
+  D's user-facing claim therefore needs no qualification: the job is killed either way, and nothing
+  of it is left once Tekstide has ended.
+- **A caller of the public sweep-all function that keeps running** may still see such a member in
+  `ps` until the pane's master closes. The function's doc says so (required in review 736).
+
+Evidence: `ci` `47570023487` shows the job as `?<E` right after the sweep, which reported it
+confirmed. `ci` `47570969197`, with the observer not registered, shows the same job as `S<`, still
+running.
