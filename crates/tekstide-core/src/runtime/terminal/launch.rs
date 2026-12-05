@@ -81,15 +81,13 @@ impl TerminalRuntime {
 
         self.sessions.insert(
             terminal.id.clone(),
-            RunningTerminal {
-                project_id: spec.project_id,
-                process_group_id: child.id() as libc::pid_t,
+            RunningTerminal::new(
+                spec.project_id,
                 child,
-                master: Some(pty.into_master()),
+                pty.into_master(),
                 transcript_writer,
                 transcript_capture_mode,
-                recalled_session_members: Vec::new(),
-            },
+            ),
         );
 
         let mut events = vec![
@@ -159,15 +157,13 @@ impl TerminalRuntime {
 
         self.sessions.insert(
             terminal.id.clone(),
-            RunningTerminal {
-                project_id: spec.project_id,
-                process_group_id: child.id() as libc::pid_t,
+            RunningTerminal::new(
+                spec.project_id,
                 child,
-                master: Some(pty.into_master()),
+                pty.into_master(),
                 transcript_writer,
                 transcript_capture_mode,
-                recalled_session_members: Vec::new(),
-            },
+            ),
         );
 
         let mut events = vec![
@@ -485,6 +481,29 @@ pub(super) struct RunningTerminal {
 }
 
 impl RunningTerminal {
+    /// The one constructor, so that every terminal registers its session with the exit sweep
+    /// (RFC-080 D6) by construction, not by each launch site remembering to. `Drop` deregisters.
+    /// `child`'s pid is the session id: `spawn_pty_child` calls `setsid()` before `exec`.
+    fn new(
+        project_id: ProjectId,
+        child: Child,
+        master: fs::File,
+        transcript_writer: Option<BoundedTranscriptWriter>,
+        transcript_capture_mode: Option<TranscriptCaptureMode>,
+    ) -> Self {
+        let process_group_id = child.id() as libc::pid_t;
+        super::exit::register_live_session(process_group_id);
+        Self {
+            project_id,
+            process_group_id,
+            child,
+            master: Some(master),
+            transcript_writer,
+            transcript_capture_mode,
+            recalled_session_members: Vec::new(),
+        }
+    }
+
     /// Panics if called after `Drop::drop` has already taken `master` --
     /// every real call site (`write_input`, `read_available_bounded_for`,
     /// `spawn_output_reader`, `resize`) runs through `self.session_mut`/
@@ -700,6 +719,11 @@ impl Drop for RunningTerminal {
         // `Err`, both discarded) if it was already reaped by an earlier
         // `try_wait`/`wait` call before this value ever reached `Drop`.
         let _ = self.child.try_wait();
+
+        // RFC-080 D6: this session is finished, so the exit sweep must no longer include it. Before
+        // the test-only guard below, not after: a guard that panics must not leave a dead session's
+        // id registered, where a later exit sweep would signal against a pid that may be reused.
+        super::exit::deregister_live_session(self.process_group_id);
 
         // RFC-043 PR-043-A, D4: this is deliberately here, not wired into
         // any specific test -- "one week ago the audit-store slice wired

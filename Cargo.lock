@@ -3073,9 +3073,12 @@ name = "tekstide"
 version = "0.43.0"
 dependencies = [
  "alacritty_terminal",
+ "block2 0.5.1",
  "fluent-bundle",
  "iced",
  "iced_futures",
+ "objc2-app-kit 0.2.2",
+ "objc2-foundation 0.2.2",
  "sys-locale",
  "tekstide-core",
  "toml",

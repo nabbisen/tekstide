@@ -7,6 +7,8 @@
 // letting the dead-code lint keep working is more useful than a blanket
 // suppression, including for whatever in these modules is genuinely
 // unused later.
+#[cfg(target_os = "macos")]
+mod exit_observer;
 pub mod i18n;
 pub mod input;
 pub mod keyboard_help;
@@ -25,6 +27,7 @@ fn main() -> iced::Result {
     // Must be the very first statement -- see `measurement`'s module doc
     // on why this is the only honest definition of "process start."
     measurement::mark_process_start();
+    install_exit_containment();
     handle_informational_flags();
     iced::application(boot, shell::update, timed_view)
         .title(shell::State::window_title)
@@ -37,6 +40,23 @@ fn main() -> iced::Result {
         // window, which is D1's own required property, by construction.
         .scale_factor(shell::State::interface_scale)
         .run()
+}
+
+/// RFC-080 D6: the routes by which the end of the process sweeps the terminal sessions that
+/// are still live -- `atexit`, the termination signals, and on macOS `Cmd+Q`. Opt-in by design:
+/// `tekstide-core` is a published library and installs nothing by itself. It comes right after
+/// `measurement::mark_process_start()`, which must stay first. A failure is said on `stderr` and
+/// never stops the app: the window close still sweeps each pane.
+fn install_exit_containment() {
+    use std::io::Write;
+    if let Err(error) = tekstide_core::runtime::terminal::install_exit_containment() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "tekstide: the exit sweep for terminal sessions could not be fully installed: {error}"
+        );
+    }
+    #[cfg(target_os = "macos")]
+    exit_observer::observe_will_terminate();
 }
 
 /// Wraps `shell::view` with view-build-cost timing (RFC-015 PR-015-F,

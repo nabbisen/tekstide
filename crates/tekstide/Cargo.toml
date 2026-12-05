@@ -29,6 +29,26 @@ sys-locale                  = { workspace = true }
 alacritty_terminal          = { workspace = true }
 vte                         = { workspace = true }
 
+# RFC-080, review 735: macOS's `Cmd+Q` is covered by an observer of Apple's
+# `NSApplicationWillTerminateNotification` (`src/exit_observer.rs`), which needs these bindings.
+# The rules the reviewer set: macOS-only; the `objc2` family at versions already in `Cargo.lock`;
+# no new package in the lockfile.
+#
+# The 0.5/0.2 family, not 0.6/0.3, because it is the one `winit` 0.30.13 itself uses for the
+# `NSApplication` this process runs: the notification's sender and its observer are then built from
+# the same bindings. Both families are in the lockfile already.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2             = { version = "0.5.1", default-features = false }
+objc2-app-kit      = { version = "0.2.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+objc2-foundation   = { version = "0.2.2", default-features = false, features = ["std", "block2", "NSNotification", "NSOperation", "NSString", "NSObject", "NSThread"] }
+
+[[test]]
+# `NSApplication.shared` needs the real main thread, which libtest's worker threads are not.
+# Empty on every platform but macOS.
+name    = "will_terminate_observer"
+path    = "tests/will_terminate_observer.rs"
+harness = false
+
 [dev-dependencies]
 iced_futures                = { version = "0.14" }
 # Parses `deny.toml` in `tests/dependency_policy.rs`.

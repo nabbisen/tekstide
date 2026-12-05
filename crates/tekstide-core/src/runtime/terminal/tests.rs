@@ -3227,3 +3227,5 @@ fn a_drop_runs_the_sweep_that_repeats() {
     );
     assert!(!alive, "child {child} must be dead after the drop");
 }
+
+mod exit_routes;

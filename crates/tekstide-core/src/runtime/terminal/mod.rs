@@ -1,3 +1,4 @@
+mod exit;
 mod launch;
 mod pty;
 mod reader;
@@ -7,6 +8,10 @@ mod termination;
 pub(crate) mod tests;
 mod types;
 
+pub use exit::{
+    ExitContainmentInstallError, ExitSweepReport, install_exit_containment,
+    sweep_all_live_sessions, sweep_all_live_sessions_for_exit,
+};
 pub use launch::{
     TerminalLaunchError, TerminalLaunchProject, TerminalRuntime, TerminalRuntimeError,
 };
