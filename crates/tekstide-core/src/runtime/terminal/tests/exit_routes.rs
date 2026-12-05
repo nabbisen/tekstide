@@ -241,6 +241,20 @@ fn exit_route_child_entry_point() {
                 std::thread::sleep(Duration::from_secs(1));
             }
         }
+        // Says when the first signal has been handled: the handler puts the handled signals back to
+        // their default action, so that a second signal ends the process at once. `SIGINT` is
+        // reported too, because it is not the signal that was sent.
+        "second-signal" => {
+            println!("READY");
+            let mut reported = false;
+            loop {
+                if !reported && disposition(libc::SIGTERM) == "default" {
+                    println!("RESET INT={}", disposition(libc::SIGINT));
+                    reported = true;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
         other => panic!("unknown route {other}"),
     }
 }
@@ -276,16 +290,28 @@ impl ExitChild {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if sighup_ignored {
-            // SAFETY: the closure only calls `signal`, which is async-signal-safe.
-            unsafe {
-                std::os::unix::process::CommandExt::pre_exec(&mut command, || {
-                    if libc::signal(libc::SIGHUP, libc::SIG_IGN) == libc::SIG_ERR {
+        // The dispositions the subprocess starts with are set here, not inherited: a suite run from
+        // a background job of a shell inherits `SIGINT` as ignored, and a signal that starts out
+        // ignored is, correctly, left alone by the code under test.
+        let hup = if sighup_ignored {
+            libc::SIG_IGN
+        } else {
+            libc::SIG_DFL
+        };
+        // SAFETY: the closure only calls `signal`, which is async-signal-safe.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut command, move || {
+                for (signal, handler) in [
+                    (libc::SIGHUP, hup),
+                    (libc::SIGINT, libc::SIG_DFL),
+                    (libc::SIGTERM, libc::SIG_DFL),
+                ] {
+                    if libc::signal(signal, handler) == libc::SIG_ERR {
                         return Err(std::io::Error::last_os_error());
                     }
-                    Ok(())
-                });
-            }
+                }
+                Ok(())
+            });
         }
         let mut child = command.spawn().expect("the subprocess should start");
         let (sender, lines) = channel();
@@ -425,6 +451,37 @@ fn sigterm_runs_the_exit_sweep_and_then_ends_the_process_by_sigterm() {
     assert!(
         is_dead_within(job, Duration::from_secs(2)),
         "job {job} must be dead once the process has ended; stderr: {}",
+        child.stderr_so_far()
+    );
+}
+
+/// D6: "A second signal during the sweep ends it at once." After the first signal the handler has
+/// put the handled signals back to their default action, so a second one, of any kind, takes it.
+/// The cost, which the docs name: a job that ignores `HUP` may then be left running.
+#[test]
+fn a_second_signal_during_the_sweep_ends_the_process_at_once() {
+    let root = CleanupOnDrop(test_root("exit-route-second-signal"));
+    let mut child = ExitChild::spawn("second-signal", &root, false);
+    let job = child.job();
+    let _cleanup = KillIfAlive(job);
+    child.line_with_prefix("READY", Duration::from_secs(20));
+    let pid = child.child.id() as libc::pid_t;
+
+    // SAFETY: the pid of this test's own subprocess, which is alive: nothing has waited for it.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    let other = child.line_with_prefix("RESET INT=", Duration::from_secs(10));
+    // The signal the second time is a different one, so that only the handler's own reset of the
+    // others can have put it back.
+    // SAFETY: as above.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+    let status = child.wait(Duration::from_secs(20));
+
+    assert_eq!(other.trim(), "default", "SIGINT after the first signal");
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(libc::SIGINT),
+        "the second signal must end the process itself, not wait for the sweep: {status:?}; \
+         stderr: {}",
         child.stderr_so_far()
     );
 }
