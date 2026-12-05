@@ -322,11 +322,10 @@ impl TerminalRuntime {
             confirmed,
         });
         let outcome = TerminationOutcome::OrphanedUnknown {
-            summary: BoundedRuntimeSummary::new(if confirmed {
-                "session confirmed empty only after the grace period had already expired"
-            } else {
-                "session still has live process(es) after SIGKILL and the grace period"
-            }),
+            summary: BoundedRuntimeSummary::new(orphaned_unknown_summary(
+                confirmed,
+                sweep.confirmed,
+            )),
         };
         events.push(TerminalRuntimeEvent::Terminated {
             handle: handle.clone(),
@@ -594,6 +593,24 @@ impl TerminalRuntime {
     }
 }
 
+/// What `request_terminate`'s final arm says. It is reached when the sweep did
+/// not confirm before its deadline, and also when it did but the wait for the
+/// leader's exit status then ran out. Those are two different events, so a
+/// session found empty at the end is described by which one happened.
+pub(super) fn orphaned_unknown_summary(
+    session_confirmed: bool,
+    sweep_confirmed: bool,
+) -> &'static str {
+    match (session_confirmed, sweep_confirmed) {
+        (false, _) => "session still has live process(es) after SIGKILL and the grace period",
+        (true, false) => "session confirmed empty only after the grace period had already expired",
+        (true, true) => {
+            "the sweep confirmed the session empty, but the wait for the leader's exit status \
+             then ran out"
+        }
+    }
+}
+
 /// RFC-080 D2: whether two readings of a session may be reported as
 /// "confirmed empty". A reading is `None` when the enumeration failed.
 /// Every `confirmed: true` is decided here.
@@ -638,7 +655,15 @@ fn second_reading_confirms(
 
 /// Two readings of the session, and D2's answer about them. A first reading
 /// that failed or found a member answers `false` without a second one.
-fn confirm_session_empty(session_id: libc::pid_t, recalled: &mut Vec<libc::pid_t>) -> bool {
+///
+/// `false` is also the answer for a reading that failed: a `/proc` read that
+/// could not run is not a session with nobody in it
+/// (`what-containment-must-not-become.md` §4). An earlier version of this
+/// predicate let a failed read fall through to an empty list.
+pub(super) fn confirm_session_empty(
+    session_id: libc::pid_t,
+    recalled: &mut Vec<libc::pid_t>,
+) -> bool {
     match read_session(session_id, recalled).as_deref() {
         first @ Some([]) => second_reading_confirms(session_id, first, recalled),
         _ => false,

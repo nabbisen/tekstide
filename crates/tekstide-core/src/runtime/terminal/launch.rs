@@ -513,20 +513,21 @@ impl RunningTerminal {
     }
 }
 
-/// `RunningTerminal::drop`'s own bounded grace periods -- short and
-/// fixed, unlike `request_terminate`'s caller-supplied ones, because
-/// this runs synchronously during an unrelated panic's unwind and must
-/// not turn into an open-ended hang. `SIGKILL` reaping was measured at
-/// close to instantaneous on an idle machine
-/// (`pty-master-fd-inheritance-qa-evidence.md`'s own measurement), so
-/// both windows are generous relative to that, not tuned to be minimal.
+/// `RunningTerminal::drop`'s own two bounds -- fixed, unlike
+/// `request_terminate`'s caller-supplied ones, because this runs
+/// synchronously during an unrelated panic's unwind and must not turn into
+/// an open-ended hang. Together they bound one `Drop` at about 1.2 s
+/// (RFC-080 D5); a session that empties on `SIGHUP` uses neither in full.
+///
+/// How long the shell and its jobs have to leave on `SIGHUP`.
 const DROP_HANGUP_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
-const DROP_SIGKILL_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
+/// The deadline of the `SIGKILL` sweep after it.
+const DROP_SWEEP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The same poll shape `termination::wait_for_session_outcome` uses,
 /// without that function's additional child-outcome bookkeeping --
-/// `Drop` has no `TerminationOutcome` to report, only "is it safe to
-/// stop escalating yet."
+/// `Drop` has no `TerminationOutcome` to report, only "is it safe not to
+/// sweep." That takes the same two readings (RFC-080 D2).
 fn wait_briefly_for_session_empty(
     session_id: libc::pid_t,
     timeout: std::time::Duration,
@@ -534,7 +535,7 @@ fn wait_briefly_for_session_empty(
 ) -> bool {
     let started = std::time::Instant::now();
     loop {
-        if session_confirmed_empty(session_id, recalled) {
+        if super::termination::confirm_session_empty(session_id, recalled) {
             return true;
         }
         if started.elapsed() > timeout {
@@ -585,14 +586,12 @@ fn wait_briefly_for_session_empty(
 /// with no group of its own to worry about.
 ///
 /// **A last-resort safety net, not the normal path** -- RFC-039 PR-039-C
-/// made `request_terminate` (graceful `SIGTERM`, timeout, `SIGKILL`
-/// fallback, its own timeout) the normal way a user-initiated close
-/// ends a terminal. Replicating that same graceful-then-forceful
-/// escalation here, with its own timeouts, would mean a destructor that
-/// blocks for seconds -- unacceptable for a safety net that must run
-/// synchronously during an unrelated panic's unwind. This goes straight
-/// to `SIGKILL`: by the time nothing else asked this terminal to stop,
-/// escalation is not owed, only cleanup.
+/// made `request_terminate`, with its caller's own grace periods, the normal
+/// way a user-initiated close ends a terminal. This runs synchronously,
+/// possibly during an unrelated panic's unwind, so its bounds are fixed and
+/// short (RFC-080 D5): `SIGHUP`, a short grace, then the same sweep
+/// `request_terminate` uses, under a one-second deadline. It reports nothing
+/// and records nothing.
 ///
 /// **Idempotent by construction, not merely intended to be**: on the
 /// normal path `request_terminate` already killed the group and this
@@ -618,8 +617,8 @@ impl Drop for RunningTerminal {
         //
         // Bounded, not open-ended, unlike `request_terminate`'s own
         // caller-supplied grace periods: this runs synchronously during
-        // an unrelated panic's unwind, so short, fixed grace periods
-        // (`DROP_HANGUP_GRACE`/`DROP_SIGKILL_GRACE`) stand in for the
+        // an unrelated panic's unwind, so short, fixed bounds
+        // (`DROP_HANGUP_GRACE`/`DROP_SWEEP_DEADLINE`) stand in for the
         // "give it real time" this is not the place to offer -- RFC-039
         // PR-039-C's own `request_terminate` is still the normal,
         // user-facing way a close gets real grace periods; this is the
@@ -683,16 +682,12 @@ impl Drop for RunningTerminal {
             DROP_HANGUP_GRACE,
             &mut self.recalled_session_members,
         ) {
-            super::termination::signal_candidates(
+            // RFC-080 D5: the same sweep as `request_terminate`'s, with the same
+            // two-readings rule and the same retry of a failed reading. `Drop`
+            // records nothing, so the report is not used.
+            let _ = super::termination::sweep_session(
                 session_id,
-                processes_in_session(session_id, &mut self.recalled_session_members)
-                    .into_iter()
-                    .flatten(),
-                libc::SIGKILL,
-            );
-            let _ = wait_briefly_for_session_empty(
-                session_id,
-                DROP_SIGKILL_GRACE,
+                std::time::Instant::now() + DROP_SWEEP_DEADLINE,
                 &mut self.recalled_session_members,
             );
         }
@@ -771,8 +766,8 @@ fn assert_session_is_empty(session_id: libc::pid_t, recalled: &mut Vec<libc::pid
     }
     // Review 632's own required correction: `assert!`'s condition and
     // its format arguments are two independent calls, evaluated one
-    // after the other -- a plain `assert!(session_confirmed_empty(id),
-    // "...{:?}...", processes_in_session(id))` re-queries live process
+    // after the other -- a plain `assert!(is_empty(id), "...{:?}...",
+    // processes_in_session(id))` re-queries live process
     // state for the message *after* the condition already observed and
     // failed on a different reading of it, which can genuinely differ a
     // few milliseconds later (a leader finishing `proc_exit` in the
@@ -816,7 +811,7 @@ fn assert_session_is_empty(session_id: libc::pid_t, recalled: &mut Vec<libc::pid
          but a real re-enumeration afterward still found: {survivors:?}. Possible causes, not \
          narrowed to one: a backgrounded job escaped containment \
          (rfcs/accepted/043-terminal-process-containment.md, the defect this guard exists to \
-         catch); or a `/proc` read failed (session_confirmed_empty reports false for that too, \
+         catch); or a `/proc` read failed (a failed read is not an empty one, here as everywhere, \
          on purpose); or a real, live survivor this enumeration has not yet excluded for some \
          other reason. State what was observed here, not which of these it is -- that \
          determination belongs in whoever reads this failure, with the actual pids and their own \
@@ -824,30 +819,6 @@ fn assert_session_is_empty(session_id: libc::pid_t, recalled: &mut Vec<libc::pid
          p_flag was logged above (review 657) -- P_WEXIT set there is this subject's own \
          pre-registered failure mode, not yet seen."
     );
-}
-
-/// **One reading.** Since RFC-080 D2 one reading no longer makes
-/// `request_terminate` report `confirmed: true`; that is
-/// `termination::decide_session_confirmed`'s answer about two. `Drop` still
-/// stops escalating on this one reading.
-///
-/// D3's own honesty rule, in one place rather than re-derived at every
-/// call site: `true` only when a real enumeration positively observed
-/// nobody left in `session_id`. `None` from [`processes_in_session`]
-/// (the enumeration itself could not be trusted -- a `/proc` read that
-/// failed) is `false`, the same as a non-empty survivor list --
-/// `what-containment-must-not-become.md` §4's own text names this exact
-/// case ("a `/proc` read that failed... `false`. Not 'almost certainly
-/// empty.'"). An earlier version of this function let a failed `/proc`
-/// read fall through `Vec::new()` to an empty list, which is precisely
-/// the unearned "almost certainly empty" confidence that document
-/// forbids -- caught while writing this slice's own required "grace
-/// period expiring produces false" test, not by inspection.
-pub(super) fn session_confirmed_empty(
-    session_id: libc::pid_t,
-    recalled: &mut Vec<libc::pid_t>,
-) -> bool {
-    processes_in_session(session_id, recalled).is_some_and(|survivors| survivors.is_empty())
 }
 
 /// Every live pid whose `/proc/<pid>/stat` session field equals
@@ -861,10 +832,10 @@ pub(super) fn session_confirmed_empty(
 /// deliberately distinct from `Some(vec![])` ("enumerated successfully,
 /// found nobody"). Conflating the two, by defaulting to an empty `Vec`
 /// on a failed read, is exactly the false confidence
-/// [`session_confirmed_empty`]'s own doc comment describes; callers that
-/// want the honest boolean should use that function, not this one's
-/// `Vec` directly, unless they specifically need the pid list itself
-/// (`termination.rs`'s own re-verify-before-signalling step does).
+/// `termination::confirm_session_empty`'s own doc comment describes;
+/// callers that want the honest boolean should use that function, not this
+/// one's `Vec` directly, unless they specifically need the pid list itself
+/// (the sweep in `termination.rs` does).
 ///
 /// RFC-043 PR-043-B: not test-only any more -- `termination.rs`'s own
 /// containment sequence now calls this in production, to know what is

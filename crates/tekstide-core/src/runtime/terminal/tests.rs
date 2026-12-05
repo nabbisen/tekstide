@@ -1794,21 +1794,21 @@ fn signal_candidates_never_signals_a_pid_outside_the_target_session() {
 /// A second attempt routed a forced enumeration failure through a real
 /// `request_terminate` call against a real session -- but
 /// `RunningTerminal::drop`'s own PR-043-A guard reads the exact same
-/// `session_confirmed_empty` this test wants to force `false`, and that
+/// `confirm_session_empty` this test wants to force `false`, and that
 /// `Drop` fires *inside* `request_terminate` itself
 /// (`self.sessions.remove` drops the removed value immediately), before
 /// this test's own assertion on the returned events ever runs. The
 /// override does not stay narrow enough to affect only the return value
 /// and not the guard; it panics before returning.
 ///
-/// This instead tests [`session_confirmed_empty`] directly, with no real
+/// This instead tests `confirm_session_empty` directly, with no real
 /// session or `request_terminate` call at all:
 /// [`force_session_enumeration_failure_for_test`] forces
 /// `processes_in_session` to return `None` deterministically -- the
 /// *other* honest-`false` case `what-containment-must-not-become.md` §4
 /// names explicitly ("a `/proc` read that failed"). Found dishonest
 /// while writing this very test: an earlier version of
-/// `session_confirmed_empty` defaulted a failed read to an empty `Vec`,
+/// the predicate defaulted a failed read to an empty `Vec`,
 /// which is precisely the unearned "almost certainly empty" confidence
 /// that document forbids.
 ///
@@ -1818,11 +1818,11 @@ fn signal_candidates_never_signals_a_pid_outside_the_target_session() {
 /// Linux, a thread-local flag on macOS, since there is no path to point
 /// a `libproc` call at instead) on whichever platform it runs on.
 #[test]
-fn session_confirmed_empty_reports_false_when_its_own_enumeration_fails() {
+fn confirm_session_empty_reports_false_when_its_own_enumeration_fails() {
     let _enumeration_failure_guard = super::launch::force_session_enumeration_failure_for_test();
 
     assert!(
-        !super::launch::session_confirmed_empty(1, &mut Vec::new()),
+        !super::termination::confirm_session_empty(1, &mut Vec::new()),
         "a session whose own enumeration could not run at all must report false -- not infer \
          success just because nothing could be observed"
     );
@@ -3034,5 +3034,74 @@ fn a_close_that_ran_out_of_time_does_not_confirm_on_one_empty_reading() {
         }),
         "child {} was alive, so one empty reading must not confirm: {events:?}",
         child.get()
+    );
+}
+
+/// Review 733: the final arm is reached two ways, and says which.
+#[test]
+fn the_final_arm_summary_says_which_of_its_two_events_happened() {
+    use super::termination::orphaned_unknown_summary;
+
+    let late = orphaned_unknown_summary(true, false);
+    let status_only = orphaned_unknown_summary(true, true);
+    assert_eq!(
+        late,
+        "session confirmed empty only after the grace period had already expired"
+    );
+    assert_eq!(
+        status_only,
+        "the sweep confirmed the session empty, but the wait for the leader's exit status then \
+         ran out"
+    );
+    for sweep_confirmed in [false, true] {
+        assert_eq!(
+            orphaned_unknown_summary(false, sweep_confirmed),
+            "session still has live process(es) after SIGKILL and the grace period"
+        );
+    }
+}
+
+/// The first of those two events, through `request_terminate`: the pass outlasts the deadline, so
+/// the sweep never confirms, and the session is empty when the final arm reads it.
+#[test]
+fn a_session_emptied_only_after_the_deadline_is_reported_as_that() {
+    let (_root, mut runtime, handle) = terminal_with_a_member_that_forks_on_cue("emptied-late");
+    let hook = super::termination::set_sweep_test_hook(|_, members| {
+        for &pid in members {
+            // SAFETY: members of this test's own session, listed a moment ago.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let events = runtime
+        .request_terminate(
+            &handle,
+            TerminationRequest {
+                source: TerminationRequestSource::TestHarness,
+                reason: BoundedRuntimeSummary::new("emptied after the deadline"),
+            },
+            Duration::from_millis(100),
+            Duration::from_millis(100),
+        )
+        .expect("termination request should complete");
+    drop(hook);
+
+    assert!(
+        events.contains(&TerminalRuntimeEvent::SessionConfirmedEmpty {
+            handle: handle.clone(),
+            confirmed: true,
+        }),
+        "{events:?}"
+    );
+    assert_eq!(
+        events.last(),
+        Some(&TerminalRuntimeEvent::Terminated {
+            handle,
+            outcome: TerminationOutcome::OrphanedUnknown {
+                summary: BoundedRuntimeSummary::new(
+                    "session confirmed empty only after the grace period had already expired"
+                ),
+            },
+        })
     );
 }
