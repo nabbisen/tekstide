@@ -3105,3 +3105,182 @@ fn a_session_emptied_only_after_the_deadline_is_reported_as_that() {
         })
     );
 }
+
+// --- RFC-080 slice B: review 732's rate test, re-run with each close's outcome -----------------
+// TEMPORARY, a measurement and not a gate. Reverted in a later commit. It uses nothing newer than
+// `b3fd9dc8`, so the same text measures both.
+
+fn rfc080_wait_for_file(path: &Path) {
+    let started = Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && text.ends_with('\n')
+        {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{path:?} never appeared"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn rfc080_launch(
+    name: &str,
+) -> (
+    CleanupOnDrop,
+    TerminalRuntime,
+    TerminalRuntimeHandle,
+    libc::pid_t,
+) {
+    // Review 732's forking member: it ignores `SIGHUP` and forks up to 220 `sleep 20` children,
+    // 10 ms apart. It is closed as soon as it starts.
+    const FORKER: &str = "trap '' HUP\n\
+         echo ready > \"$1/ready\"\n\
+         i=0\n\
+         while [ $i -lt 220 ]; do sleep 20 & i=$((i+1)); sleep 0.01; done\n\
+         wait\n";
+    let root = CleanupOnDrop(test_root(name));
+    let script = root.join("member.sh");
+    std::fs::write(&script, FORKER).expect("script should be written");
+    let project = project_session(ProjectId::for_test(1), &root);
+    let spec = TerminalLaunchSpec::plain_shell(project.id().clone(), "Shell", &*root, "/bin/sh");
+    let mut runtime = TerminalRuntime::new();
+    let (terminal, _) = runtime
+        .launch_project_shell(&project, spec)
+        .expect("plain shell launch should succeed");
+    let handle = TerminalRuntimeHandle::new(terminal.id.clone(), project.id().clone());
+    let session_id = runtime
+        .sessions
+        .get(&terminal.id)
+        .expect("just-launched session must be present")
+        .process_group_id;
+    let command = format!("sh '{}' '{}' &\n", script.display(), root.display());
+    runtime
+        .write_input(&handle, command.as_bytes())
+        .expect("the member should start");
+    rfc080_wait_for_file(&root.join("ready"));
+    (root, runtime, handle, session_id)
+}
+
+fn rfc080_kill_whole_session(session_id: libc::pid_t) {
+    let mut recalled = Vec::new();
+    for _ in 0..500 {
+        if let Some(members) = super::launch::processes_in_session(session_id, &mut recalled) {
+            if members.is_empty() {
+                return;
+            }
+            super::termination::signal_candidates(session_id, members, libc::SIGKILL);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("session {session_id} would not empty");
+}
+
+/// This machine's 85 C line, kept between trials and never inside one: at 85 C, wait until under
+/// 70 C. A no-op where there is no `k10temp`, as on both runners.
+fn rfc080_cool_down(say: &dyn Fn(String)) {
+    fn tctl() -> Option<u64> {
+        std::fs::read_dir("/sys/class/hwmon")
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| {
+                std::fs::read_to_string(path.join("name")).is_ok_and(|n| n.trim() == "k10temp")
+            })
+            .and_then(|path| std::fs::read_to_string(path.join("temp1_input")).ok())
+            .and_then(|text| text.trim().parse().ok())
+    }
+    if tctl().is_some_and(|milli| milli >= 85_000) {
+        let started = Instant::now();
+        while tctl().is_some_and(|milli| milli >= 70_000) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        say(format!("cooled for {:?} between trials", started.elapsed()));
+    }
+}
+
+#[test]
+fn rfc_080_slice_b_rate_measurement() {
+    use std::collections::BTreeMap;
+    use std::io::Write;
+    const TRIALS: usize = 100;
+    let say = |line: String| {
+        let _ = std::io::stderr().write_all(format!("[rfc-080-rate] {line}\n").as_bytes());
+    };
+    for path in ["drop", "request_terminate"] {
+        let (mut fired, mut left, mut false_true, mut confirmed_false) = (0, 0, 0, 0);
+        let mut outcomes: BTreeMap<String, usize> = BTreeMap::new();
+        let mut slowest = Duration::ZERO;
+        for trial in 0..TRIALS {
+            rfc080_cool_down(&say);
+            let (_root, mut runtime, handle, session_id) =
+                rfc080_launch(&format!("rfc080-{path}-{trial}"));
+            let started = Instant::now();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if path == "drop" {
+                    runtime.sessions.clear();
+                    None
+                } else {
+                    let events = runtime
+                        .request_terminate(
+                            &handle,
+                            TerminationRequest {
+                                source: TerminationRequestSource::ProjectClose,
+                                reason: BoundedRuntimeSummary::new("rfc-080 measurement"),
+                            },
+                            Duration::from_secs(2),
+                            Duration::from_secs(1),
+                        )
+                        .expect("terminate should return");
+                    let confirmed = events.iter().find_map(|event| match event {
+                        TerminalRuntimeEvent::SessionConfirmedEmpty { confirmed, .. } => {
+                            Some(*confirmed)
+                        }
+                        _ => None,
+                    });
+                    let outcome = events.iter().find_map(|event| match event {
+                        TerminalRuntimeEvent::Terminated { outcome, .. } => {
+                            Some(format!("{outcome:?}"))
+                        }
+                        _ => None,
+                    });
+                    Some((confirmed, outcome))
+                }
+            }));
+            let took = started.elapsed();
+            slowest = slowest.max(took);
+            std::thread::sleep(Duration::from_millis(300));
+            let mut recalled = Vec::new();
+            let survivors = super::launch::processes_in_session(session_id, &mut recalled)
+                .map(|members| members.len());
+            let guard_fired = result.is_err();
+            let (confirmed, outcome) = result.ok().flatten().unwrap_or((None, None));
+            rfc080_kill_whole_session(session_id);
+            let present = survivors.is_some_and(|count| count > 0);
+            fired += usize::from(guard_fired);
+            left += usize::from(present);
+            false_true += usize::from(confirmed == Some(true) && present);
+            confirmed_false += usize::from(confirmed == Some(false));
+            if path == "request_terminate" {
+                let key = outcome
+                    .clone()
+                    .unwrap_or_else(|| "none: lost to a guard panic".to_owned());
+                *outcomes.entry(key).or_default() += 1;
+            }
+            say(format!(
+                "path={path} trial={trial} guard_fired={guard_fired} confirmed={confirmed:?} \
+                 members_300ms_later={survivors:?} took={took:?}"
+            ));
+        }
+        say(format!(
+            "SUMMARY path={path} trials={TRIALS} guard_fired={fired} left_members={left} \
+             confirmed_false={confirmed_false} confirmed_true_with_members={false_true} \
+             slowest={slowest:?}"
+        ));
+        for (outcome, count) in outcomes {
+            say(format!("OUTCOME path={path} count={count} {outcome}"));
+        }
+    }
+}
