@@ -671,7 +671,7 @@ impl Drop for RunningTerminal {
         // real terminal's group on this platform; a `RunningTerminal`
         // should never be constructed with either, but a destructor is
         // exactly the place to not trust that invariant blindly.
-        if session_id > 1 {
+        if super::termination::session_id_may_be_signalled(session_id) {
             unsafe {
                 libc::kill(session_id, libc::SIGHUP);
             }

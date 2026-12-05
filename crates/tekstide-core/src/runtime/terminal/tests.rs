@@ -3105,3 +3105,125 @@ fn a_session_emptied_only_after_the_deadline_is_reported_as_that() {
         })
     );
 }
+
+/// Review 734: which ids a sweep may target. Pure on purpose: the refusal itself is not exercised
+/// with a real id of 1, which would signal real processes if the refusal were ever removed.
+#[test]
+fn only_a_session_id_above_one_may_be_signalled() {
+    use super::termination::session_id_may_be_signalled;
+
+    for id in [libc::pid_t::MIN, -1, 0, 1] {
+        assert!(!session_id_may_be_signalled(id), "{id} must be refused");
+    }
+    for id in [2, 4242, libc::pid_t::MAX] {
+        assert!(session_id_may_be_signalled(id), "{id} must be allowed");
+    }
+}
+
+/// Review 734: `Drop`'s grace ends only on two empty readings. The first reading of the drop is
+/// forced to say "nobody" while a `SIGHUP`-immune job is alive; the job must still die, through
+/// `Drop`'s own sweep. The guard that `Drop` carries in tests panics if it does not.
+#[test]
+fn a_drop_whose_first_reading_is_wrongly_empty_still_kills_the_job() {
+    let (root, mut runtime, _handle, _session_id, job) =
+        shell_with_a_hup_immune_job("drop-forced-empty");
+    let forced = super::launch::empty_next_enumerations(1);
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        runtime.sessions.clear();
+    }));
+    let left = forced.left();
+    drop(forced);
+    let alive = crate::runtime::terminal::process_is_alive(job as u32);
+    if alive {
+        // SAFETY: a positive pid this test has just seen alive: its own job.
+        unsafe { libc::kill(job, libc::SIGKILL) };
+    }
+    drop(root);
+
+    assert_eq!(left, 0, "the forced reading must have been taken");
+    assert!(
+        dropped.is_ok(),
+        "`Drop`'s guard fired: one empty reading ended its grace and nothing swept"
+    );
+    assert!(!alive, "job {job} must be dead after the drop");
+}
+
+/// A terminal with one `SIGHUP`-immune job in its session.
+fn shell_with_a_hup_immune_job(
+    name: &str,
+) -> (
+    CleanupOnDrop,
+    TerminalRuntime,
+    TerminalRuntimeHandle,
+    libc::pid_t,
+    libc::pid_t,
+) {
+    let root = CleanupOnDrop(test_root(name));
+    let project = project_session(ProjectId::for_test(1), &root);
+    let spec = TerminalLaunchSpec::plain_shell(project.id().clone(), "Shell", &*root, "/bin/sh");
+    let mut runtime = TerminalRuntime::new();
+    let (terminal, _) = runtime
+        .launch_project_shell(&project, spec)
+        .expect("plain shell launch should succeed");
+    let handle = TerminalRuntimeHandle::new(terminal.id.clone(), project.id().clone());
+    let session_id = runtime
+        .sessions
+        .get(&terminal.id)
+        .expect("just-launched session must be present")
+        .process_group_id;
+    let job = spawn_hup_immune_job(&mut runtime, &handle, &root, "job");
+    (root, runtime, handle, session_id, job)
+}
+
+/// Review 734: `Drop` calls the shared sweep, not a pass of its own. A member forks on cue from
+/// the sweep's hook, so only the sweep can show it: the hook must run, a later pass must list the
+/// child, and the child must be dead.
+#[test]
+fn a_drop_runs_the_sweep_that_repeats() {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    let (root, mut runtime, _handle) = terminal_with_a_member_that_forks_on_cue("drop-sweep");
+    let child: Rc<Cell<libc::pid_t>> = Rc::default();
+    type PassLog = Vec<(usize, Vec<libc::pid_t>)>;
+    let passes: Rc<RefCell<PassLog>> = Rc::default();
+    let hook = super::termination::set_sweep_test_hook({
+        let (child, passes, root) = (Rc::clone(&child), Rc::clone(&passes), root.0.clone());
+        move |pass, members| {
+            passes.borrow_mut().push((pass, members.to_vec()));
+            if pass == 1 {
+                std::fs::write(root.join("go"), "go\n").expect("cue the fork");
+                child.set(
+                    wait_for_line_in(&root.join("child"))
+                        .parse()
+                        .expect("the child's pid"),
+                );
+            }
+        }
+    });
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        runtime.sessions.clear();
+    }));
+    drop(hook);
+
+    let child = child.get();
+    let alive = child > 1 && crate::runtime::terminal::process_is_alive(child as u32);
+    if alive {
+        // SAFETY: a positive pid this test has just seen alive: its own child.
+        unsafe { libc::kill(child, libc::SIGKILL) };
+    }
+    let passes = passes.borrow();
+    assert!(
+        child > 1,
+        "the sweep's hook never ran, so `Drop` did not sweep: {passes:?}"
+    );
+    assert!(dropped.is_ok(), "`Drop`'s guard fired: {passes:?}");
+    assert!(passes.len() >= 2, "one pass cannot be enough: {passes:?}");
+    assert!(
+        passes[1..]
+            .iter()
+            .any(|(_, members)| members.contains(&child)),
+        "a later pass must list child {child}: {passes:?}"
+    );
+    assert!(!alive, "child {child} must be dead after the drop");
+}

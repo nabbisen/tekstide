@@ -567,7 +567,7 @@ impl TerminalRuntime {
         signal: TerminationSignal,
     ) -> Result<bool, TerminalRuntimeError> {
         let session_id = self.session(handle)?.process_group_id;
-        if session_id <= 1 {
+        if !session_id_may_be_signalled(session_id) {
             return Err(TerminalRuntimeError::Io {
                 summary: BoundedRuntimeSummary::new(format!(
                     "refusing to signal unsafe session id: {session_id}"
@@ -609,6 +609,17 @@ pub(super) fn orphaned_unknown_summary(
              then ran out"
         }
     }
+}
+
+/// Whether `session_id` may be the target of a sweep or of a signal to a session's leader.
+///
+/// Not 0, which `kill` reads as the caller's own process group, and not 1, which is `init`'s
+/// session on a real machine. A sweep of session 1 would `SIGKILL` every process in it that
+/// [`signal_candidates`]' re-check confirms is in session 1, which are exactly the processes this
+/// code was never responsible for (`what-containment-must-not-become.md` §1). No terminal has such
+/// an id; this is for the day a caller computes one wrongly.
+pub(super) fn session_id_may_be_signalled(session_id: libc::pid_t) -> bool {
+    session_id > 1
 }
 
 /// RFC-080 D2: whether two readings of a session may be reported as
@@ -714,6 +725,15 @@ fn sweep_session_capped(
     recalled: &mut Vec<libc::pid_t>,
     max_signals: usize,
 ) -> SweepReport {
+    // Every caller gets this refusal, whatever it computed the id from. A sweep that sent
+    // nothing confirmed nothing.
+    if !session_id_may_be_signalled(session_id) {
+        return SweepReport {
+            confirmed: false,
+            signals_sent: 0,
+            passes: 0,
+        };
+    }
     let mut signals_sent = 0;
     let mut passes = 0;
     let confirmed = loop {
