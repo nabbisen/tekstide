@@ -39,8 +39,11 @@ mod macos {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
     use objc2_app_kit::{NSApplication, NSApplicationWillTerminateNotification};
-    use objc2_foundation::{MainThreadMarker, NSNotificationCenter};
+    use objc2_foundation::{MainThreadMarker, NSNotification, NSNotificationCenter};
     use tekstide_core::domain::ProjectId;
     use tekstide_core::runtime::terminal::{
         TerminalLaunchProject, TerminalLaunchSpec, TerminalRuntime, TerminalRuntimeHandle,
@@ -62,13 +65,36 @@ mod macos {
         }
     }
 
-    fn job_is_alive(pid: u32) -> bool {
-        Command::new("/bin/kill")
-            .args(["-0", &pid.to_string()])
+    /// What `ps` says of `pid`: the state letters, or `None` if there is no such process.
+    fn ps_state(pid: u32) -> Option<String> {
+        let output = Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
             .stderr(Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(true)
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Alive means running or stopped. A process that was killed and is waiting to be reaped (a
+    /// zombie, state `Z`) is dead for this test: `kill -0` would still say it exists.
+    fn job_is_alive(pid: u32) -> bool {
+        ps_state(pid).is_some_and(|state| !state.starts_with('Z'))
+    }
+
+    /// One line for the log: what `ps` shows of the job, whatever the verdict.
+    fn describe(pid: u32) -> String {
+        let full = Command::new("/bin/ps")
+            .args(["-o", "pid=,ppid=,stat=,command=", "-p", &pid.to_string()])
+            .stderr(Stdio::null())
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap_or_else(|e| format!("ps failed: {e}"));
+        if full.is_empty() {
+            "no such process".to_owned()
+        } else {
+            full
+        }
     }
 
     fn fail(message: &str) -> ! {
@@ -98,6 +124,7 @@ mod macos {
             let stdout = child.stdout.take().ok_or("no stdout")?;
             let (mut job, mut alive_after_post) = (None, None);
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                println!("child: {line}");
                 if let Some(pid) = line.strip_prefix("JOB ") {
                     job = pid.trim().parse::<u32>().ok();
                 } else if let Some(value) = line.strip_prefix("ALIVE_AFTER_POST ") {
@@ -137,6 +164,26 @@ mod macos {
 
         // The line the ablation removes.
         super::exit_observer::observe_will_terminate();
+
+        // Diagnostics only: a second observer that counts deliveries, so that a red run says
+        // whether the notification reached observers at all.
+        let delivered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = RcBlock::new({
+            let delivered = std::sync::Arc::clone(&delivered);
+            move |_notification: NonNull<NSNotification>| {
+                delivered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        // SAFETY: as in `exit_observer`: AppKit's own static name, no object, no queue, and a
+        // `'static` block that only touches an atomic. The observer is kept to the end of `child`.
+        let _counting_observer = unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(NSApplicationWillTerminateNotification),
+                None,
+                None,
+                &counter,
+            )
+        };
 
         let project = Project {
             id: ProjectId::new_uuid(),
@@ -196,6 +243,20 @@ mod macos {
             std::thread::sleep(Duration::from_millis(10));
         };
         println!("ALIVE_AFTER_POST {alive}");
+        println!(
+            "DIAG delivered={} job_after_post=[{}]",
+            delivered.load(std::sync::atomic::Ordering::SeqCst),
+            describe(job)
+        );
+        if alive {
+            // Does the sweep itself work from here? Tells "the observer did not run" from "the
+            // sweep ran and did not end the job".
+            let report = tekstide_core::runtime::terminal::sweep_all_live_sessions_for_exit();
+            println!(
+                "DIAG direct_sweep={report:?} job_after_direct=[{}]",
+                describe(job)
+            );
+        }
         // `runtime` drops here and ends whatever is left, so a red run leaves no job behind.
     }
 }
