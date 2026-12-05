@@ -135,6 +135,12 @@ fn the_exit_sweep_gives_every_session_one_pass_even_when_the_deadline_has_passed
 /// D6 step 1: the leader is asked with `SIGHUP` first. A shell that exits on it is not killed.
 #[test]
 fn the_exit_sweep_asks_with_sighup_before_it_kills() {
+    // A suite run under `nohup` has `SIGHUP` ignored, and the shell it starts inherits that, so a
+    // shell that "ends on SIGHUP" cannot be observed: nothing is wrong, and nothing can be shown.
+    if disposition(libc::SIGHUP) == "ignored" {
+        eprintln!("skipped: this process inherited SIGHUP as ignored, and so does its shell");
+        return;
+    }
     let root = CleanupOnDrop(test_root("exit-sighup-first"));
     let project = project_session(ProjectId::for_test(1), &root);
     let spec = TerminalLaunchSpec::plain_shell(project.id().clone(), "Shell", &*root, "/bin/sh");
