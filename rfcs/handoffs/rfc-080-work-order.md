@@ -203,3 +203,10 @@ yours.
   *Decided on acceptance*, item 3).
 - **The modal-body clipping and the keyboard-reach audit** stay in the `0.43.0` work order's "Not in
   this order" list, for the owner to schedule.
+
+## Done, 2026-12-07
+
+**All four slices are accepted:** A (review 733), B (734), C (736) and D (737, with my text in
+`9a33edbc` and `bb9716e6`). RFC-080 is implemented on `main` at `4b17e8ff`, and listed under
+*Unreleased* in `CHANGELOG.md`. Which release ships it is the owner's to scope. At that release the
+RFC moves to `done/`, as the release checklist requires.
