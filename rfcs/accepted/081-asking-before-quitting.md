@@ -1,11 +1,10 @@
 # RFC-081: Asking Before Quitting
 
-Status: **Proposed 2026-12-07 by the reviewer**, as RFC-080 *Decided on acceptance* item 3 asked:
-written once RFC-080's slices A-C were accepted, against the sweep that actually ships. Number taken
-from the tree's own maximum plus one. **Revised the same day** after the owner asked that each
-decision be checked against the owner's design philosophy; see *Checked against the owner's
-philosophy*. Five decisions are the owner's, in *Acceptance-time decisions* at the end. Nothing
-here is implemented.
+Status: **Accepted 2026-12-07 by the owner, with all five acceptance-time decisions as
+recommended.** See *Decided on acceptance* at the end. Proposed the same day by the reviewer, as
+RFC-080 *Decided on acceptance* item 3 asked, and revised the same day against the owner's design
+philosophy (see *Checked against the owner's philosophy*). Number taken from the tree's own maximum
+plus one. Nothing here is implemented yet; slice A may start.
 
 ## Summary
 
@@ -347,3 +346,22 @@ the click is the version a user cannot misread.
      shared predicate. Nothing in an idle shell is lost, and a question on every quit is one nobody
      reads.
    - Alternative: ask whenever a terminal is open, as the project close does today.
+
+## Decided on acceptance (2026-12-07, by the owner)
+
+The owner asked that every decision be checked against the owner's design philosophy, then
+accepted the revised RFC: "Accepted." So all five decisions are as recommended:
+
+1. **Unsaved files alone ask.** The dialog says *not saved to disk*, and whether their text is kept
+   for recovery or lost.
+2. **A quit is never refused.** Pending approvals and review-ready changes are named, and **Quit**
+   is still offered.
+3. **What could not be kept or confirmed is said in the window before it closes:** with **Cancel**
+   while nothing has ended, and one **Quit** once the sweep has run.
+4. **`Cmd+Q` asks now,** through D7, gated on its spike, with the fallback to `terminate:` and the
+   CI guard.
+5. **A terminal with only its idle shell does not ask,** for the quit and, in slice E, for the
+   project close, through one shared predicate.
+
+D1-D9 stand as written. The slices go in the order A, B, C, D, E; D (the text) is the reviewer's.
+Each slice is its own commit and its own review request.

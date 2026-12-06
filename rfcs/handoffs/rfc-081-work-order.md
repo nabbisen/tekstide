@@ -1,0 +1,139 @@
+---
+title: "RFC-081 work order: observe (A), the window close (B), Cmd+Q (C), the text (D), the project close (E)"
+status: "**Issued 2026-12-07 by the reviewer** to the dev team. It orders work that is already authorised: RFC-081 was accepted by the owner on 2026-12-07, with all five acceptance-time decisions as recommended. Slice A may start. Which release ships it is the owner's to scope; this order does not decide that."
+target_milestone: "M14"
+created: "2026-12-07"
+---
+
+# RFC-081 work order
+
+**The specification is the RFC:**
+[`rfcs/accepted/081-asking-before-quitting.md`](../accepted/081-asking-before-quitting.md),
+including *Checked against the owner's philosophy* and *Decided on acceptance*. This order adds
+only what the RFC leaves to the implementer.
+
+**Read before starting:**
+
+- [*What closing a project must not lose*](./039-interaction-model-and-visible-affordances/what-closing-a-project-must-not-lose.md),
+  all of it. Its §1, §2, §3 and §4a bind the quit as they bind the project close.
+- [*What containment must not become*](./043-terminal-process-containment/what-containment-must-not-become.md),
+  §1 and §3.
+- RFC-066 (`rfcs/done/066-a-refused-close-must-not-have-already-terminated.md`), D1, D4 and D5.
+
+**Five slices, in order: A, B, C, D, E.** D is mine. Each other slice is its own commit, or commits,
+and its own review request; the next starts after the previous one is accepted. Local runs go
+through `heat-guard.sh`; ablations go through `ablate.sh` in narrow mode; keep every log under
+`.git-exclude/tmp/`. CI is the full matrix.
+
+## Slice A: observe before building (review request 738)
+
+**Nothing is built in this slice.** RFC-081's facts about what a quit loses are read in the code,
+not seen. RFC-066 D5's rule applies: a defect nobody has seen happen might not be the one we think.
+
+On a real build of `main`, in a nested compositor, with a throwaway project and a throwaway
+`XDG_STATE_HOME` (the GUI rules), close the window with each of these present, then start Tekstide
+again, reopen the project, and report what came back:
+
+1. **A dirty buffer typed into within the last 2 s,** recovery on. Is the last typing in the
+   offered record?
+2. **A dirty buffer, recovery off** (`persist_unsaved_buffers = false`). Confirm nothing is offered.
+3. **A pending approval.**
+4. **A review-ready change.** What is on disk, and what review state is shown after reopening?
+
+For 3 and 4, if one cannot be produced on a real build, say so, and show it through the headless
+state with a test instead. Do not guess.
+
+**Also report the idle-shell reading** that D1's predicate will rest on, on Linux: what the session
+enumeration returns for a terminal with only its idle shell, a running command (`sleep 300`), a
+backgrounded job, and a stopped job (`Ctrl+Z`). **Show whether the leader can be told from the other
+members in every case.** If it cannot in one of them, stop and report.
+
+**The request must contain:** for each item, what was done and what came back, with the evidence
+(captures or log lines). **If anything differs from the RFC's *What is true today*, it goes first in
+the request.**
+
+**After slice A is accepted,** my response gives the dialog's strings (D2 and D5), written against
+what you observed. Slice B uses exactly those.
+
+## Slice B: the window close
+
+**The code:**
+
+- **The predicate, in `tekstide-core`:** one function, read by the quit now and the project close in
+  slice E. It takes `assess_close`'s reasons and the idle-shell reading, and decides whether to ask
+  (RFC D1). **Every failure to read a session counts as "running something".** It is pure where it
+  can be, so its decision table is a unit test.
+- **The intercept:** `exit_on_close_request(false)` and `window::close_requests()`, as RFC *What is
+  true today* names, in `iced` 0.14.0 as pinned.
+- **The dialog** (D2), with the modal rules of the project close: focus on **Cancel**, `Enter`
+  activates the focused button, `Escape` cancels.
+- **D4's order,** after **Quit** or when nothing asks: the recovery write, then
+  `sweep_all_live_sessions_for_exit()` once, then `iced::exit()`. **The sweep runs off the UI
+  thread**, and the window shows *Quitting…* and takes no other input meanwhile.
+- **D5's two cases,** with their different controls. **The recovery write stops before any
+  terminal ends.**
+- **D6's edges.**
+
+**Tests (RFC D8), each with its ablation red and then restored through `ablate.sh`:**
+
+| Test | Ablation that must turn it red |
+| --- | --- |
+| The predicate's decision table, every reason and provider state | `PendingApproval` or a dirty file does not ask |
+| The idle-shell reading, against real sessions | the leader counted as a member |
+| A dirty buffer edited after the last tick is in its record after Quit | skip the recovery write |
+| A failed recovery write leaves every terminal alive, and Cancel keeps them | sweep before the write |
+| Ten panes with `HUP`-ignoring jobs quit in about 1.3 s | exit without the single sweep |
+| An unconfirmable session (RFC-080's forced-reading seam) keeps the window open with D5's line | exit regardless |
+| A second close request during the dialog, and one during *Quitting…*, change nothing | let the second request exit |
+
+**Plus the headless dialog lines** (the five-path bound, a bidi path, recovery on and off), **and
+one real window close on Linux in a nested compositor**, captured.
+
+**The predicate's real-session test runs on the macOS runner too.** The idle-shell reading is new on
+macOS, and nothing local can show it.
+
+**Not in slice B:** `Cmd+Q` (C), the project close (E), any page text or CHANGELOG (D).
+
+**Local runs, through the guard:** `fmt`; `clippy -p tekstide-core -p tekstide --all-targets
+--all-features`; the new tests; `tekstide`'s `close` tests. Then CI on both platforms.
+
+## Slice C: `Cmd+Q` (RFC D7)
+
+**First the spike, as a review request of its own, with nothing built.** It must give:
+
+- **Apple's documentation, quoted from the source and not from a summary,** for every call it
+  would use: `NSMenuItem`'s `action` and `target`, and `-[NSWindow performClose:]`. Review 735's
+  rule: if a decision rests on a quote, open the source yourself.
+- **`winit` 0.30.13's source:** where the default menu is built, that it is built once, and what the
+  Quit item's action is.
+- **The fallback:** each window state in which the retargeted item cannot reach the question, and
+  how `Cmd+Q` then reaches `terminate:` instead. **`Cmd+Q` must never do nothing.**
+- **That the Dock's *Quit* and logout still reach RFC-080's observer.**
+
+**Stop and report** if any of these cannot be shown. Then, after my response, build D7 with its CI
+test: the Quit item's action produces a close request, and the fallback produces `terminate:`.
+
+**The dependency rule of review 735 applies unchanged:** macOS-only, `objc2`-family versions already
+in `Cargo.lock`, no new package in the lockfile. A new feature flag on an existing package is
+allowed.
+
+## Slice D: the text
+
+Mine, after B and C are accepted: the page (*Working with projects*, *Quitting Tekstide*), which
+routes ask and which do not, and the `CHANGELOG`. The dialog strings are given earlier, in my
+response to slice A.
+
+## Slice E: the project close adopts the predicate
+
+The project close then asks for an idle shell no more than the quit does. **Before changing
+anything, report what the audit records today for a project close with only idle terminals,** and
+what it would record once that close no longer asks. The terminals still have to end, through
+`request_terminate`, and RFC-039 §4 and RFC-079 govern the record. **Do not decide the record
+alone;** propose, and I rule.
+
+## After this order
+
+- **`applicationShouldTerminate:`,** the finally clean end state for every macOS route, is future
+  work, rechecked at each `winit` upgrade (RFC D7).
+- **The modal-body clipping and the keyboard-reach audit** stay with the owner to schedule. The
+  quit dialog is a new modal, so slice B checks it at 150% interface scale and reports what it sees.
