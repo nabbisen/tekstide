@@ -25,7 +25,7 @@ RFCs open for review.
 
 | RFC | Title | Status |
 | --- | --- | --- |
-| 081 | [Asking Before Quitting](./proposed/081-asking-before-quitting.md) | **Proposed 2026-12-07 by the reviewer.** Four acceptance-time decisions are the owner's. |
+| 081 | [Asking Before Quitting](./proposed/081-asking-before-quitting.md) | **Proposed 2026-12-07 by the reviewer,** revised the same day against the owner's design philosophy. Five acceptance-time decisions are the owner's. |
 
 ## Accepted
 
