@@ -34,9 +34,11 @@ dialog says so before you click. A process you deliberately detached with `nohup
 boundary this respects. That is the opt-out: use it if you want something to outlive the project
 you are closing.
 
-A process that starts at the very moment you close can, rarely, survive the close: Tekstide does
-not yet repeat its sweep until nothing is left. When it cannot confirm that the terminal's session
-is empty, it tells you, but it may not detect a process that appeared during the sweep.
+Closing repeats its sweep until two readings of the terminal's session, taken a moment apart, both
+find nothing, or until a time limit passes. If it cannot confirm that the session is empty, the
+status bar says so. One kind of process can still go unseen: one that keeps starting a new process
+and exiting, faster than Tekstide can list the session. Like a detached process, it is leaving on
+purpose, and the close does not claim to have caught it.
 
 **An unsaved file, a pending approval or a review-ready change refuses the close outright — and
 says so, with no confirm button to press.** The dialog reads *"This project can't be closed yet,"*
@@ -44,6 +46,19 @@ names what is blocking it (*"Blocked by: 1 unsaved file"*), and offers a single 
 is nothing to confirm here: a running terminal alone does not block a close (closing is what ends
 it), but anything else does, and this dialog never offers a button that would do nothing when
 pressed. Nothing live is touched, and nothing closes, until every one of those reasons is gone.
+
+## Quitting Tekstide
+
+**Quitting ends every project's terminals the way closing a project does.** Closing the window,
+`Cmd+Q` on macOS, and the signals `SIGTERM`, `SIGINT` (`Ctrl+C` in the terminal that started
+Tekstide) and `SIGHUP` all run the same sweep, for every terminal at once. Each open terminal adds a
+little to the time quitting takes, and one whose job refuses to end can add about a second.
+
+Quitting does not ask first, and records nothing in the audit history. If a terminal's session
+cannot be confirmed empty, the only trace is one line on Tekstide's error output.
+
+A forced kill (`kill -9`), a crash or a power loss can end Tekstide without the sweep. The terminals
+then get only the hang-up, and a job that ignores it keeps running.
 
 ## Reviewing what an AI agent changed
 

@@ -172,6 +172,31 @@ Mine to write, after A-C are accepted, against the measured results. Do not draf
 dialog's race clause goes only if slice B's rate test shows no survivor in 100 trials, for each
 path on each platform.
 
+**Written 2026-12-06, after review 736 accepted slice C.** The condition is met: slice B's rate
+test (review 734 §7) found no survivor and no unconfirmed close in 100 trials, for each path, on
+this machine and on both runners. Committed by me:
+
+- *Working with projects*: the close paragraph, and a new section, *Quitting Tekstide*;
+- the `CHANGELOG.md` section *Unreleased*, three entries;
+- `crates/tekstide-core/README.md:16`.
+
+**For the dev team, one commit, then review request 737.** These two are product files, so they
+are yours:
+
+1. `crates/tekstide/locales/en.ftl`, `project-close-dialog-running-process-detail`, becomes exactly:
+
+   ```
+   project-close-dialog-running-process-detail = Backgrounded jobs end too, but not jobs detached with nohup, disown or setsid.
+   ```
+
+2. `crates/tekstide/src/shell.rs:1286-1290`, the doc comment that quotes that line, quotes the new
+   one.
+
+**Then, as the release checklist requires,** grep `en.ftl` and the `tekstide` sources for `rarely`
+and `started as you close`, and say in the request what each hit is. **Gates:** `fmt`, then the
+`tekstide` tests that read the catalog, through the guard; then CI. Nothing else in slice D is
+yours.
+
 ## After this order
 
 - **The confirmation before quitting** is its own RFC, which I write after A-C are accepted (RFC-080,

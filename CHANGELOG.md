@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased
+
+### Fixed — closing a terminal repeats its sweep until nothing is left (RFC-080)
+
+Closing a project, or a terminal whose pane goes away, now repeats its `SIGKILL` pass until two
+readings of the terminal's session, at least 10 ms apart and with no signal between them, both find
+nothing, or until a time limit passes. Before, it signalled once, and a process started while it
+ran could survive.
+
+- **This supersedes `0.43.0`'s correction.** The close dialog no longer says that a process started
+  as you close may, rarely, survive. *Working with projects* says what the close now does.
+- **Measured** with a job that keeps starting new processes as the close begins, 100 trials per
+  path, on a Linux machine and on the Linux and macOS CI runners. A window close left a process
+  running in 25 to 40 of 100 trials before, and in none now. A project close could not confirm the
+  session empty in 19 to 47 of 100 before, and in none now.
+- **What it still does not claim:** a process that keeps starting a child and exiting, faster than
+  the session can be listed, can go unseen, as a detached one does.
+- **The cost:** the second reading adds about 12 to 19 ms per terminal to an ordinary quit (ten idle
+  terminals: 43 to 161 ms on a development machine, 268 to 460 ms on the macOS runner). A terminal
+  whose job refuses to end can add up to about 1.2 s.
+
+### Fixed — quitting now ends what the terminals started (RFC-080)
+
+Before, only closing the window ran any cleanup, and it signalled once. `Cmd+Q` on macOS and the
+signals `SIGTERM`, `SIGINT` and `SIGHUP` ran none: a job that ignored the hang-up kept running after
+Tekstide had quit, every time.
+
+Now closing the window, `Cmd+Q` and those three signals all run the same sweep, for every terminal
+at once.
+
+- **Quitting does not ask first, and records nothing in the audit history.** A session that cannot
+  be confirmed empty is named in one line on the error output.
+- **A signal that was ignored when Tekstide started stays ignored.** Under `nohup`, `SIGHUP` does not
+  quit Tekstide, so it runs no sweep either.
+- **A forced kill (`kill -9`), a crash or a power loss** can still end Tekstide without the sweep.
+- **`Cmd+Q` is covered by listening for macOS's own *will terminate* notification.** CI posts that
+  notification and checks that the sweep runs. A real `Cmd+Q` on a Mac has not been tested.
+
+### For `tekstide-core` users: ending the process is opt-in
+
+`tekstide-core` adds `install_exit_containment()`, `sweep_all_live_sessions()`,
+`sweep_all_live_sessions_for_exit()`, `ExitSweepReport` and `ExitContainmentInstallError`. The
+library installs no process-wide hook by itself: an application calls `install_exit_containment()`
+once, early in `main`. The macOS `Cmd+Q` observer is in the `tekstide` application, not the library.
+
 ## 0.43.0 - Nothing To Confirm Is Not A Failure
 
 Status: **released 2026-12-05.**
