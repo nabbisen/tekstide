@@ -51,11 +51,12 @@ pressed. Nothing live is touched, and nothing closes, until every one of those r
 
 **Quitting ends every project's terminals the way closing a project does.** Closing the window,
 `Cmd+Q` on macOS, and the signals `SIGTERM`, `SIGINT` (`Ctrl+C` in the terminal that started
-Tekstide) and `SIGHUP` all run the same sweep, for every terminal at once. Each open terminal adds a
-little to the time quitting takes, and one whose job refuses to end can add about a second.
+Tekstide) and `SIGHUP` all run the same sweep over every terminal. Each open terminal adds a little
+to the time quitting takes, and one whose job refuses to end can add about a second.
 
 Quitting does not ask first, and records nothing in the audit history. If a terminal's session
-cannot be confirmed empty, the only trace is one line on Tekstide's error output.
+cannot be confirmed empty, `Cmd+Q` and the signals leave one line on Tekstide's error output; closing
+the window leaves no trace at all.
 
 A forced kill (`kill -9`), a crash or a power loss can end Tekstide without the sweep. The terminals
 then get only the hang-up, and a job that ignores it keeps running.

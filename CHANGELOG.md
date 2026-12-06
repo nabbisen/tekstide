@@ -27,11 +27,12 @@ Before, only closing the window ran any cleanup, and it signalled once. `Cmd+Q` 
 signals `SIGTERM`, `SIGINT` and `SIGHUP` ran none: a job that ignored the hang-up kept running after
 Tekstide had quit, every time.
 
-Now closing the window, `Cmd+Q` and those three signals all run the same sweep, for every terminal
-at once.
+Now closing the window, `Cmd+Q` and those three signals all run the same sweep over every
+terminal.
 
 - **Quitting does not ask first, and records nothing in the audit history.** A session that cannot
-  be confirmed empty is named in one line on the error output.
+  be confirmed empty is named in one line on the error output after `Cmd+Q` or a signal. After a
+  window close it leaves no trace at all.
 - **A signal that was ignored when Tekstide started stays ignored.** Under `nohup`, `SIGHUP` does not
   quit Tekstide, so it runs no sweep either.
 - **A forced kill (`kill -9`), a crash or a power loss** can still end Tekstide without the sweep.
