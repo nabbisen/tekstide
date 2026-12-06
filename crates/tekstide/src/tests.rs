@@ -396,3 +396,61 @@ fn the_embedded_notice_still_carries_the_mit_inclusion_clause() {
          copyright line without the permission notice it is required to accompany"
     );
 }
+
+/// RFC-080 D6, review 736: the application calls `install_exit_containment()` first thing in
+/// `main`, after `measurement::mark_process_start()`, which must stay first. A source scan, like
+/// the other seam scans in `shell/tests.rs`, and as limited: it cannot show the call *runs* (the
+/// real `main` starts the GUI, and installing the routes is process-wide, so no test may call it).
+/// What it does is keep the one line most likely to be lost in a later refactor from being lost
+/// silently, or moved before `mark_process_start()`.
+#[test]
+fn main_installs_the_exit_routes_right_after_the_process_start_mark() {
+    let source = include_str!("main.rs");
+    let start = source
+        .find("fn main() -> iced::Result {")
+        .expect("main exists");
+    let body = &source[start
+        ..source[start..]
+            .find("\n}\n")
+            .map_or(source.len(), |end| start + end)];
+    let mark = body
+        .find("measurement::mark_process_start();")
+        .expect("main marks the process start");
+    let install = body
+        .find("install_exit_containment();")
+        .expect("main must call install_exit_containment()");
+    let flags = body
+        .find("handle_informational_flags();")
+        .expect("main handles the informational flags");
+    assert!(
+        mark < install && install < flags,
+        "install_exit_containment() belongs right after mark_process_start() (which must stay \
+         first) and before anything that can exit the process"
+    );
+}
+
+/// The other half of the same wiring: what `main`'s `install_exit_containment` installs. The
+/// termination signals and `atexit` come from `tekstide-core`; on macOS `Cmd+Q` needs the observer
+/// of Apple's `willTerminateNotification` (review 735), and nothing else registers it. The scan is
+/// for the line, under its `cfg`, in that function's body.
+#[test]
+fn the_installer_registers_the_core_routes_and_on_macos_the_will_terminate_observer() {
+    let source = include_str!("main.rs");
+    let start = source
+        .find("\nfn install_exit_containment() {")
+        .expect("main.rs has the installer");
+    let body = &source[start
+        ..source[start..]
+            .find("\n}\n")
+            .map_or(source.len(), |end| start + end)];
+    assert!(
+        body.contains("tekstide_core::runtime::terminal::install_exit_containment()"),
+        "the installer must call tekstide-core's install_exit_containment()"
+    );
+    assert!(
+        body.contains(
+            "#[cfg(target_os = \"macos\")]\n    exit_observer::observe_will_terminate();"
+        ),
+        "on macOS the installer must register the willTerminateNotification observer, under its cfg"
+    );
+}

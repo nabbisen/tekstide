@@ -128,6 +128,12 @@ struct SweptSession {
 /// signal goes to one process that was verified to be a member of that session immediately before.
 /// With no live session it returns at once.
 ///
+/// **On macOS, a member that was killed can stay in the process table, exiting, until its
+/// terminal's master closes** (`P_WEXIT`, `ps` state `E`), and the sweep counts it as gone, as the
+/// project does everywhere (`is_gone_or_going`): it cannot run again. A caller that keeps running
+/// after this returns may see such a member in `ps` until the pane is dropped. Every exit route
+/// ends the process straight after the sweep, which closes the masters.
+///
 /// It never panics on a session that cannot be read: such a session is reported as unconfirmed.
 pub fn sweep_all_live_sessions(deadline: Instant) -> ExitSweepReport {
     let Some(ids) = snapshot_live_sessions(REGISTRY_LOCK_BOUND) else {
@@ -251,9 +257,11 @@ impl std::error::Error for ExitContainmentInstallError {}
 /// ignoring `SIGHUP`, and that signal then does not run the sweep.
 ///
 /// **Opt-in, once.** The application calls it first thing in `main`. A library never installs a
-/// process-wide hook of its own. Calling it again does nothing and returns `Ok`. If the signal
-/// route cannot be set up (the pipe), the `atexit` route may still have been installed, and the
-/// error says what failed.
+/// process-wide hook of its own. **A second call returns `Ok` and does nothing: it does not retry**,
+/// not even after a first call that failed, so a caller that retries after an error is told `Ok`
+/// and nothing more was installed. (Retrying would register `atexit` a second time, and the hook
+/// would run twice.) If the signal route could not be set up (the pipe), the `atexit` route may
+/// still have been installed, and the error says what failed.
 ///
 /// What it cannot cover: `SIGKILL`, `abort`, `_exit` and power loss run no code at all.
 pub fn install_exit_containment() -> Result<(), ExitContainmentInstallError> {
@@ -404,6 +412,12 @@ fn install_signal_route() -> Result<(), ExitContainmentInstallError> {
         let installed = unsafe {
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            // Redundant by design, and kept because D6 names it. `on_signal` already puts every
+            // handled signal back to its default action, this one included, so removing this flag
+            // changes no test: `a_second_signal_during_the_sweep_ends_the_process_at_once` covers
+            // the requirement (ablating the handler's reset turns it red, ablating this does not).
+            // What the flag adds is the kernel's own reset, made at delivery, before any code of
+            // ours has run.
             action.sa_flags = libc::SA_RESETHAND;
             libc::sigemptyset(&mut action.sa_mask);
             libc::sigaction(*signal, &action, std::ptr::null_mut()) == 0
