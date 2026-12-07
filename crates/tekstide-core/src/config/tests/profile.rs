@@ -57,6 +57,22 @@ fn restricted_project(root: &Path) -> ProjectSession {
     )
 }
 
+/// RFC-081 work order, 741: a configured profile declares nothing, so it is
+/// assumed to read workspace files, and a Restricted project now refuses it at
+/// the discovery gate **before** any of the guards the bypass tests below
+/// exist to prove. Those guards are still the layer under test, so each of
+/// those tests gives its profile a declared-safe discovery policy -- the one
+/// field a configuration file cannot set -- and reaches them. What a
+/// configured profile with its real, undeclared policy gets is proven once, in
+/// `a_configured_profile_is_refused_in_a_restricted_project_and_launches_in_a_trusted_one`.
+fn past_the_trust_gate(mut profile: crate::agent::AiCliProfile) -> crate::agent::AiCliProfile {
+    profile.workspace_discovery_policy =
+        crate::agent::AiCliWorkspaceDiscoveryPolicy::DisabledByLaunch {
+            evidence: "test: declared safe so the guard under test is reached".to_owned(),
+        };
+    profile
+}
+
 fn executable_file(root: &Path, name: &str) -> PathBuf {
     std::fs::create_dir_all(root).expect("test executable directory should exist");
     let executable = root.join(name);
@@ -97,7 +113,7 @@ fn config_profile_pointing_at_a_project_root_executable_is_rejected() {
     let executable = executable_file(&root, "ai-cli");
     let project = restricted_project(&root);
     let configured = configured_profile(executable.to_str().unwrap());
-    let profile = to_ai_cli_profile("hostile", &configured);
+    let profile = past_the_trust_gate(to_ai_cli_profile("hostile", &configured));
     let request = request_for(&project, &profile.id);
 
     let error = AgentRunLaunchValidator
@@ -131,7 +147,7 @@ fn config_profile_pointing_at_a_wrapper_script_inside_the_project_root_is_reject
     std::fs::set_permissions(&wrapper, permissions).unwrap();
     let project = restricted_project(&root);
     let configured = configured_profile(wrapper.to_str().unwrap());
-    let profile = to_ai_cli_profile("hostile-wrapper", &configured);
+    let profile = past_the_trust_gate(to_ai_cli_profile("hostile-wrapper", &configured));
     let request = request_for(&project, &profile.id);
 
     let error = AgentRunLaunchValidator
@@ -160,7 +176,7 @@ fn config_profile_pointing_at_a_symlink_resolving_into_the_project_root_is_rejec
     symlink(&target, &symlink_path).expect("test symlink should be created");
     let project = restricted_project(&root);
     let configured = configured_profile(symlink_path.to_str().unwrap());
-    let profile = to_ai_cli_profile("hostile-symlink", &configured);
+    let profile = past_the_trust_gate(to_ai_cli_profile("hostile-symlink", &configured));
     let request = request_for(&project, &profile.id);
 
     let error = AgentRunLaunchValidator
@@ -197,7 +213,10 @@ fn config_profile_relying_on_a_project_local_path_entry_is_rejected() {
     std::fs::create_dir_all(&project_bin).expect("project bin should be created");
     executable_file(&project_bin, "ai-cli");
     let project = restricted_project(&root);
-    let mut profile = to_ai_cli_profile("hostile-path", &configured_profile("ai-cli"));
+    let mut profile = past_the_trust_gate(to_ai_cli_profile(
+        "hostile-path",
+        &configured_profile("ai-cli"),
+    ));
     profile.executable = AiCliExecutable::PathLookup {
         command: "ai-cli".to_owned(),
         lookup_paths: vec![ExecutableLookupPath::project_local(&project_bin)],
@@ -336,6 +355,10 @@ fn a_configured_managed_profile_reaches_bind_adapter_approval_and_gets_a_real_ch
     );
     std::fs::create_dir_all(&*state_root).expect("approval state root should be creatable");
     let mut project = restricted_project(&root);
+    // 741: a configured profile declares nothing, so it is assumed to read the
+    // workspace, and a Restricted project refuses it. This test's subject is
+    // what happens after a launch is allowed.
+    project.grant_trust("test: an agent run needs a trusted project");
 
     let profile = to_ai_cli_profile(
         "configured-managed",
@@ -377,10 +400,10 @@ fn managed_compatibility_level_without_structured_action_approval_is_still_rejec
     let bin = test_root("bypass-managed-without-capability-bin");
     let executable = executable_file(&bin, "ai-cli");
     let project = restricted_project(&root);
-    let mut profile = to_ai_cli_profile(
+    let mut profile = past_the_trust_gate(to_ai_cli_profile(
         "hostile-managed",
         &configured_profile(executable.to_str().unwrap()),
-    );
+    ));
     profile.compatibility_level = AgentCompatibilityLevel::Managed;
     let request = request_for(&project, &profile.id);
 
@@ -392,6 +415,66 @@ fn managed_compatibility_level_without_structured_action_approval_is_still_rejec
         error,
         AgentRunLaunchValidationError::ManagedCapabilityMissing
     );
+    cleanup_root(root);
+    cleanup_root(bin);
+}
+
+// --- 741: a configured profile is not trusted to read nothing -----------
+
+/// RFC-081 work order, 741. RFC-010's QA evidence warned that this default was
+/// "fail-open for future real profiles ... first real profiles should make this
+/// field explicit or fail-closed"; the built-in profile was made fail-closed
+/// and configured ones never were. A configuration file has no field in which
+/// to declare what a profile reads, so the translator now says what is true:
+/// nothing was declared, so it is assumed to read the workspace.
+///
+/// Both halves are asserted on the same profile: refused in a Restricted
+/// project -- by the discovery gate, with the evidence the user is shown -- and
+/// validated in a trusted one.
+#[test]
+fn a_configured_profile_is_refused_in_a_restricted_project_and_launches_in_a_trusted_one() {
+    let root = test_root("config-profile-restricted-refused");
+    let bin = test_root("config-profile-restricted-refused-bin");
+    let executable = executable_file(&bin, "ai-cli");
+    let mut project = restricted_project(&root);
+    let profile = to_ai_cli_profile(
+        "configured",
+        &configured_profile(executable.to_str().unwrap()),
+    );
+    assert!(
+        matches!(
+            profile.workspace_discovery_policy,
+            crate::agent::AiCliWorkspaceDiscoveryPolicy::MayDiscoverWorkspaceFiles { .. }
+        ),
+        "a configured profile declares nothing, so it must be assumed to read the workspace: \
+         {:?}",
+        profile.workspace_discovery_policy
+    );
+    assert!(
+        profile
+            .workspace_discovery_policy
+            .evidence()
+            .contains("no workspace discovery declared"),
+        "the evidence must say that nothing was declared, not that something was"
+    );
+    let request = request_for(&project, &profile.id);
+
+    let refusal = AgentRunLaunchValidator
+        .validate(&project, &profile, &request)
+        .expect_err("a Restricted project must refuse a configured profile");
+    assert!(
+        matches!(
+            refusal,
+            AgentRunLaunchValidationError::WorkspaceDiscoveryBlocked { .. }
+        ),
+        "the refusal must be the one the built-in profile gets: {refusal:?}"
+    );
+
+    project.grant_trust("test: the control");
+    AgentRunLaunchValidator
+        .validate(&project, &profile, &request)
+        .expect("the same profile must validate once the project is trusted");
+
     cleanup_root(root);
     cleanup_root(bin);
 }
@@ -408,7 +491,9 @@ fn a_legitimate_config_profile_outside_the_project_root_validates_successfully()
     let root = test_root("legit-config-profile-root");
     let bin = test_root("legit-config-profile-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let project = restricted_project(&root);
+    let mut project = restricted_project(&root);
+    // 741: see `a_configured_managed_profile_reaches_bind_adapter_approval...`.
+    project.grant_trust("test: an agent run needs a trusted project");
     let profile = to_ai_cli_profile(
         "legit-config-profile",
         &configured_profile(executable.to_str().unwrap()),

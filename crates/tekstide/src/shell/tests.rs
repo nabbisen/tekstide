@@ -69,6 +69,24 @@ fn state_with_a_configured_profile_named(
     label: &str,
     display_name: &str,
 ) -> (State, PathBuf, PathBuf) {
+    let (mut state, executable, config_home) =
+        state_with_an_untrusted_configured_profile(label, display_name);
+    // 741: no agent run starts in a project that is not trusted, and every
+    // test built on this fixture is about what happens *after* the launch is
+    // allowed -- the first-use confirmation, what confirming records, what the
+    // launch applies. The refusal itself has its own test, which starts from
+    // [`state_with_an_untrusted_configured_profile`].
+    trust_the_active_project(&mut state);
+    (state, executable, config_home)
+}
+
+/// The fixture above **before** the project is trusted: the state a person is
+/// in when they open a project they have not decided about and press the
+/// launch key with a configured default profile.
+fn state_with_an_untrusted_configured_profile(
+    label: &str,
+    display_name: &str,
+) -> (State, PathBuf, PathBuf) {
     let bin_dir = fresh_project_dir(&format!("configured-profile-{label}-bin"));
     let executable = bin_dir.join("configured-cli");
     std::fs::write(&executable, "#!/bin/sh\n").unwrap();
@@ -4171,6 +4189,170 @@ fn pressing_the_capture_toggle_through_a_real_key_sequence_declines_capture() {
     );
 }
 
+/// RFC-081 work order, 741: **no agent run starts in a project that is not
+/// trusted**, so a test whose subject is what happens *after* a launch starts
+/// from a project the user has granted trust to, through the same grant the
+/// real surface applies (`apply_workspace_trust_grant`'s own body, without the
+/// dialog that precedes it). A test whose subject is the refusal does not call
+/// this.
+fn trust_the_active_project(state: &mut State) {
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project_id()
+        .cloned()
+        .expect("fixture: a project to trust");
+    let mut audit_store =
+        super::open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
+            .expect("fixture: an audit store to record the grant in");
+    let mut audit =
+        tekstide_core::audit::AuditCoordinator::new(&mut audit_store, &mut state.audit_health);
+    let project = state
+        .app_shell
+        .state_mut()
+        .project_mut(&project_id)
+        .expect("fixture: the active project");
+    audit
+        .grant_project_trust(project)
+        .expect("fixture: the grant must be recorded");
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .project(&project_id)
+            .unwrap()
+            .trust_state()
+            .label(),
+        "Trusted",
+        "fixture: the grant must have taken effect"
+    );
+}
+
+/// RFC-081 work order, 741, through the real launch route -- `Ctrl+Alt+A`'s own
+/// function, not `attempt_agent_run_launch_with_profile` -- because the finding
+/// was a *configured* profile launching in a Restricted project, and a
+/// configured profile only reaches the launch through the confirmation gate
+/// that route owns.
+///
+/// **Restricted:** the profile is refused with the one message the built-in
+/// profile gets, a `restricted_mode_blocked` record is written, no pane
+/// starts, and **no confirmation is opened** -- a dialog saying "this will run
+/// <path>" for a launch that is about to be refused would be false, and
+/// confirming it would record a `config_policy_increase` for nothing.
+///
+/// **Control, the same profile after a real grant:** the confirmation opens,
+/// confirming it launches, and the run is running. So the refusal above is the
+/// trust state and nothing about the profile.
+#[test]
+fn a_configured_profile_in_a_restricted_project_is_refused_through_the_real_route_and_launches_once_trusted()
+ {
+    let _audit_state_dir =
+        test_audit_state_dir(&temp_audit_state_dir("741-configured-profile-restricted"));
+    let (mut state, _executable, _config_home) =
+        state_with_an_untrusted_configured_profile("741-restricted", "Configured CLI");
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project_id()
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .project(&project_id)
+            .unwrap()
+            .trust_state()
+            .label(),
+        "Restricted",
+        "precondition: the project has not been trusted"
+    );
+
+    super::launch_agent_run_in_active_project(&mut state);
+
+    assert!(
+        state.modal.is_none(),
+        "a launch that will be refused must not ask the user to confirm it"
+    );
+    assert!(
+        state.configuration.confirmed_config_profiles.is_empty(),
+        "nothing was confirmed"
+    );
+    assert_eq!(
+        state.terminal_panes.len(),
+        0,
+        "a refused launch must not start a pane"
+    );
+    let refusal = state
+        .agent_run_launch_notice
+        .clone()
+        .expect("the refusal must be shown to the user");
+    // Which gate refuses -- the discovery one (a configured profile is now
+    // assumed to read the workspace) or the final trust one -- is the core's
+    // business and has its own tests; what the *user* meets is the same.
+    assert!(
+        matches!(
+            refusal,
+            AgentRunLaunchRefusal::Validation(
+                tekstide_core::agent::AgentRunLaunchValidationError::WorkspaceDiscoveryBlocked { .. }
+                    | tekstide_core::agent::AgentRunLaunchValidationError::ProjectNotTrusted { .. }
+            )
+        ),
+        "a configured profile in a Restricted project must be refused for trust: {refusal:?}"
+    );
+    assert_eq!(
+        super::agent_run_launch_refusal_symbol(&refusal),
+        "workspace-blocked",
+        "the user must be told to grant trust, in the words the built-in profile gets"
+    );
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .agent_runs()
+            .len(),
+        0
+    );
+    let audit_store =
+        open_real_audit_store(&state.app_shell).expect("the real audit store must open");
+    let blocked = audit_store
+        .query(&tekstide_core::audit::AuditQuery {
+            project_id: Some(project_id.clone()),
+            family: Some(tekstide_core::audit::AuditEventFamily::RestrictedModeBlocked),
+            ..tekstide_core::audit::AuditQuery::latest(50)
+        })
+        .expect("querying the real audit store must succeed")
+        .records
+        .len();
+    assert_eq!(
+        blocked, 1,
+        "the refusal must write exactly one restricted_mode_blocked record"
+    );
+    drop(audit_store);
+
+    // The control: the same profile, after a real grant.
+    trust_the_active_project(&mut state);
+    state.agent_run_launch_notice = None;
+    super::launch_agent_run_in_active_project(&mut state);
+    let Some(ModalContent::ConfiguredProfileFirstUse(modal)) = state.modal.take() else {
+        panic!("a trusted project must be asked to confirm a configured profile's first use");
+    };
+    super::confirm_and_launch_configured_profile(&mut state, &modal);
+    assert_eq!(
+        state.terminal_panes.len(),
+        1,
+        "the same profile must launch once the project is trusted"
+    );
+    let project = state.app_shell.state().active_project().unwrap();
+    assert_eq!(project.agent_runs().len(), 1);
+    assert_eq!(
+        project.agent_runs()[0].status,
+        tekstide_core::domain::AgentRunStatus::Running
+    );
+}
+
 fn state_with_a_real_project(label: &str) -> (State, tekstide_core::project::ProjectId) {
     let mut app_shell = ApplicationShell::new();
     let project_dir = fresh_project_dir(label);
@@ -5293,10 +5475,10 @@ fn agent_run_launch_refusal_text_renders_the_not_found_reason_honestly() {
 /// `tekstide-core`'s own agent tests use), not the real, live Claude
 /// Code CLI: the real product needs interactive auth and makes real
 /// network calls, which is unsafe and unbounded for an automated test.
-/// The profile's `NoKnownWorkspaceDiscovery` policy (the `AiCliProfile::new`
-/// default) is what makes this reachable in the default `Restricted`
-/// test project without needing trust-granting, which this crate cannot
-/// do at all yet (see the dispatch test above).
+/// 741: the project is trusted first (`trust_the_active_project`), because no
+/// agent run starts in a project that is not -- whatever the profile declares.
+/// What a refusal for trust looks like is proven separately, through the real
+/// launch route.
 #[test]
 fn attempt_agent_run_launch_with_profile_spawns_registers_and_selects_a_real_run() {
     let mut app_shell = ApplicationShell::new();
@@ -5305,6 +5487,7 @@ fn attempt_agent_run_launch_with_profile_spawns_registers_and_selects_a_real_run
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let bin_dir = fresh_project_dir("agent-run-launch-real-bin");
     let executable = bin_dir.join("fake-ai-cli");
@@ -5375,6 +5558,7 @@ fn attempt_agent_run_launch_with_profile_writes_authorized_then_started_to_a_rea
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let bin_dir = fresh_project_dir("agent-run-launch-writes-real-records-bin");
     let executable = bin_dir.join("fake-ai-cli");
@@ -5457,6 +5641,7 @@ fn a_real_agent_run_that_exits_records_its_termination_through_production() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let bin_dir = fresh_project_dir("agent-run-termination-records-bin");
     let executable = bin_dir.join("fake-ai-cli");
@@ -5546,7 +5731,6 @@ fn attempt_agent_run_launch_with_profile_still_launches_and_registers_with_an_un
     std::fs::write(audit_dir.join("audit.sqlite3"), [0xffu8; 4096]).unwrap();
     let elsewhere = temp_audit_state_dir("agent-run-launch-unopenable-store-target");
     std::os::unix::fs::symlink(&elsewhere, audit_dir.join("recovery")).unwrap();
-    let _audit_state_dir = test_audit_state_dir(&state_dir);
 
     let mut app_shell = ApplicationShell::new();
     let project_dir = fresh_project_dir("agent-run-launch-unopenable-store-project");
@@ -5554,6 +5738,16 @@ fn attempt_agent_run_launch_with_profile_still_launches_and_registers_with_an_un
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    // 741: a launch needs a trusted project, and the grant is recorded first, so
+    // it is made against a store that opens -- *before* the unopenable one below
+    // is put in place for the launch, which is what this test is about.
+    {
+        let _grant_audit_state_dir = test_audit_state_dir(&temp_audit_state_dir(
+            "agent-run-launch-unopenable-store-grant",
+        ));
+        trust_the_active_project(&mut state);
+    }
+    let _audit_state_dir = test_audit_state_dir(&state_dir);
 
     let bin_dir = fresh_project_dir("agent-run-launch-unopenable-store-bin");
     let executable = bin_dir.join("fake-ai-cli");
@@ -5630,6 +5824,7 @@ fn attempt_agent_run_launch_with_profile_launches_a_plain_profile_unaudited_inst
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let bin_dir = fresh_project_dir("agent-run-launch-plain-unaudited-bin");
     let executable = bin_dir.join("fake-ai-cli");
@@ -5704,6 +5899,7 @@ fn attempt_agent_run_launch_with_profile_launches_a_profile_with_an_invalid_id_u
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let bin_dir = fresh_project_dir("agent-run-launch-bad-profile-id-unaudited-bin");
     let executable = bin_dir.join("fake-ai-cli");
@@ -5888,6 +6084,7 @@ fn a_configured_agent_run_limit_refuses_the_second_launch_in_a_project_opened_af
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with_configuration(app_shell, configuration);
+    trust_the_active_project(&mut state);
 
     let bin_dir = fresh_project_dir("config-run-limit-bin");
     let executable = bin_dir.join("fake-ai-cli");
@@ -5979,6 +6176,8 @@ fn a_configured_transcript_retention_reaches_a_real_launch_plans_privacy_policy(
     let mut app_shell = ApplicationShell::new();
     let project_dir = fresh_project_dir("config-retention-project");
     app_shell.add_project_from_path(&project_dir).unwrap();
+    let mut state = state_with_configuration(app_shell, configuration);
+    trust_the_active_project(&mut state);
 
     let bin_dir = fresh_project_dir("config-retention-bin");
     let executable = bin_dir.join("fake-ai-cli");
@@ -5998,10 +6197,10 @@ fn a_configured_transcript_retention_reaches_a_real_launch_plans_privacy_policy(
     );
 
     let state_root = fresh_project_dir("config-retention-state-root");
-    let project = app_shell.state().active_project().unwrap();
+    let project = state.app_shell.state().active_project().unwrap();
     let plan = configured_agent_run_launch_plan(
         project,
-        &configuration,
+        &state.configuration,
         &profile,
         Some(state_root),
         true,
@@ -6728,6 +6927,7 @@ fn a_managed_launch_with_capture_disabled_still_binds_its_approval_channel() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
 
     let mut profile = tekstide_core::agent::AiCliProfile::new(
@@ -6811,6 +7011,7 @@ fn a_managed_launch_whose_state_root_is_too_deep_for_the_approval_socket_names_t
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let mut deep_state_root = std::env::temp_dir();
     for _ in 0..6 {
@@ -6959,6 +7160,7 @@ fn a_real_low_risk_proposal_is_received_mirrored_and_stays_queued_without_promot
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let agent_run_id = launch_real_managed_agent_run(&mut state);
     assert_eq!(
@@ -7012,6 +7214,7 @@ fn a_destructive_risk_level_promotes_with_focus_defaulting_to_reject() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -7087,6 +7290,7 @@ fn a_genuinely_destructive_real_proposal_is_classified_and_promoted_end_to_end()
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run_with_executable(
         &mut state,
@@ -7150,6 +7354,7 @@ fn deciding_the_promoted_dialog_sends_a_real_decision_and_updates_the_stored_req
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -7224,6 +7429,7 @@ fn command_approval_family_produces_real_durable_audit_records_through_the_pipel
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let agent_run_id = launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -7349,6 +7555,7 @@ fn the_decided_approval_is_visible_through_the_real_audit_view() {
         test_audit_state_dir(&temp_audit_state_dir("approval-visible-in-audit-view"));
     let (mut state, project_id) = state_with_a_real_project("approval-visible-in-audit-view");
     state.catalog = Catalog::resolve(LocalePreference::default());
+    trust_the_active_project(&mut state);
 
     let agent_run_id = launch_real_managed_agent_run(&mut state);
     let received = poll_approval_channels_until(&mut state, |state| {
@@ -7489,6 +7696,7 @@ fn a_real_agent_run_exit_creates_a_real_change_set_from_a_real_file_change() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let agent_run_id = launch_real_managed_agent_run(&mut state);
     assert!(
@@ -7644,6 +7852,7 @@ fn truncated_and_clean_detections_are_distinguishable_though_both_produce_no_cha
         .add_project_from_path(fresh_project_dir("change-detection-truncation-honesty"))
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let run_a = launch_real_managed_agent_run(&mut state);
     let run_b = launch_real_managed_agent_run(&mut state);
@@ -7742,6 +7951,7 @@ fn a_real_agent_run_launch_writes_a_real_transcript_with_real_content() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
 
     let profile = tekstide_core::agent::AiCliProfile::new(
@@ -7814,6 +8024,7 @@ fn a_real_agent_run_launch_gets_its_record_from_the_shells_tick() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
     let profile = tekstide_core::agent::AiCliProfile::new(
         "transcript-marker-script",
@@ -7880,6 +8091,7 @@ fn state_with_a_launched_run_on_the_report(
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
     let profile = tekstide_core::agent::AiCliProfile::new(
         "transcript-marker-script",
@@ -8352,6 +8564,7 @@ fn declining_capture_through_a_real_key_press_produces_no_transcript_file() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
 
     press_transcript_capture_toggle(&mut state);
@@ -8448,6 +8661,7 @@ fn purging_transcripts_through_a_real_key_sequence_removes_the_real_file() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
 
     let profile = tekstide_core::agent::AiCliProfile::new(
@@ -8546,6 +8760,7 @@ fn purging_transcripts_through_a_real_key_sequence_records_a_real_audit_record()
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
     let project_id = state
         .app_shell
@@ -8666,6 +8881,7 @@ fn cancelling_the_purge_dialog_leaves_the_real_transcript_file_untouched() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
 
     let profile = tekstide_core::agent::AiCliProfile::new(
@@ -8757,6 +8973,7 @@ fn retained_transcript_visibility_reflects_a_real_transcripts_real_byte_count() 
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
 
     let profile = tekstide_core::agent::AiCliProfile::new(
@@ -8893,6 +9110,7 @@ fn a_real_key_press_opens_the_report_surface_and_reaches_a_real_transcript() {
         .add_project_from_path(fresh_project_dir("agent-run-report-reachability"))
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
 
     let profile = tekstide_core::agent::AiCliProfile::new(
@@ -9196,6 +9414,7 @@ fn manually_opening_a_low_risk_live_entry_bypasses_the_promotion_predicate() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -9289,6 +9508,7 @@ fn manually_opening_an_entry_does_not_replace_an_already_open_modal() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -9364,6 +9584,7 @@ fn arrow_keys_move_the_approval_history_highlight() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     // Two real, retained requests -- one launch alone would leave
     // nothing for Down to move *to*.
@@ -9438,6 +9659,7 @@ fn enter_on_the_highlighted_live_entry_opens_the_real_dialog() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -9485,6 +9707,7 @@ fn enter_on_a_decided_highlighted_entry_does_nothing() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -9571,6 +9794,7 @@ fn approval_proposal_ids_bridge_entry_is_pruned_when_history_eviction_removes_it
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let project_id = state
         .app_shell
         .state()
@@ -9672,6 +9896,7 @@ fn a_destructive_proposal_for_a_background_project_does_not_promote() {
         .add_project_from_path(&active_project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -9756,6 +9981,7 @@ fn re_evaluation_promotes_a_queued_destructive_proposal_once_a_different_modal_c
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     // A different modal is already open -- promotion must not happen
     // while it is.
@@ -9824,6 +10050,7 @@ fn modal_input_is_ignored_within_the_post_promotion_window() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -16097,6 +16324,7 @@ fn clicking_approve_once_sends_a_real_decision_regardless_of_current_focus() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -16152,6 +16380,7 @@ fn clicking_reject_sends_a_real_decision_regardless_of_current_focus() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
     poll_approval_channels_until(&mut state, |state| {
@@ -16246,6 +16475,7 @@ fn clicking_purge_removes_the_real_file_regardless_of_current_focus() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let state_root = fresh_state_root_dir();
 
     let profile = tekstide_core::agent::AiCliProfile::new(
@@ -16874,6 +17104,7 @@ fn launching_an_agent_run_removes_a_transcript_past_its_retention_age() {
         .expect("a freshly created directory is a valid project root");
     let project_id = app_shell.state().active_project().unwrap().id().clone();
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
     let expired = earlier_transcript_for(&project_id, b"output from a run two months ago");
     age_transcript_file(&expired, 60);
     // The load alone, which is what the project-open path does before its own
@@ -19704,6 +19935,7 @@ fn change_review_surface_renders_a_real_change_set_from_a_real_agent_run() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let agent_run_id = launch_real_managed_agent_run(&mut state);
     std::fs::write(
@@ -19834,6 +20066,7 @@ fn change_review_surface_shows_a_real_git_hook_a_real_agent_run_installed() {
     std::fs::create_dir_all(project_dir.join(".git/hooks"))
         .expect("creating the real .git/hooks/ directory must succeed");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let agent_run_id = launch_real_managed_agent_run(&mut state);
     std::fs::write(
@@ -19950,6 +20183,7 @@ fn change_review_surface_shows_real_content_from_a_real_agent_run() {
         .add_project_from_path(&project_dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
 
     let agent_run_id = launch_real_managed_agent_run(&mut state);
     std::fs::write(

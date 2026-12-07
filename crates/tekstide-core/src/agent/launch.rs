@@ -654,6 +654,14 @@ pub enum AgentRunLaunchValidationError {
     WorkspaceDiscoveryBlocked {
         summary: AgentLaunchSummary,
     },
+    /// RFC-081 work order, 741: the project is not `Trusted`, and **no agent
+    /// run starts in a project that is not**, whatever the profile's source or
+    /// declarations. `summary` is the profile's own discovery evidence, kept so
+    /// the refusal can say what it was shown. Shown with the same message, and
+    /// recorded the same way, as `WorkspaceDiscoveryBlocked`.
+    ProjectNotTrusted {
+        summary: AgentLaunchSummary,
+    },
     MissingWorkspaceDiscoveryEvidence,
     ManagedCapabilityMissing,
     RequiredTranscriptStateRootMissing,
@@ -771,6 +779,15 @@ impl AgentRunLaunchValidator {
         let (executable_path, executable_provenance) =
             resolve_executable(profile, &root, restricted)?;
 
+        // RFC-081 work order, 741: the last gate, and the only one that asks
+        // nothing of the profile. Every refusal above is a *specific* reason
+        // (what the workspace would supply, what the profile declares, where
+        // the executable resolves) and keeps its own name; this is the one no
+        // declaration can route around, so nothing below it returns `Ok` for a
+        // project that is not `Trusted`. It is the last check, not the first,
+        // so that every earlier specific refusal still reports itself.
+        validate_project_is_trusted(restricted, profile)?;
+
         Ok(AgentRunLaunchValidation {
             project_id: request.project_id.clone(),
             profile_id: profile.id.clone(),
@@ -861,6 +878,27 @@ fn validate_workspace_discovery_policy(
     }
 
     Ok(())
+}
+
+/// RFC-081 work order, 741: **a project that is not `Trusted` refuses every
+/// agent run.** The discovery check above refuses a profile that *declares* it
+/// may read the workspace; this refuses the rest, because a profile that
+/// declares nothing is not a profile that reads nothing -- a configured
+/// `command = "/usr/bin/claude"` is a real AI CLI that reads the cloned
+/// repository's own configuration, which is exactly what Restricted Mode keeps
+/// away. The more specific refusals above keep their place and are checked
+/// first; this one is what no declaration can route around.
+fn validate_project_is_trusted(
+    restricted: bool,
+    profile: &AiCliProfile,
+) -> Result<(), AgentRunLaunchValidationError> {
+    if restricted {
+        Err(AgentRunLaunchValidationError::ProjectNotTrusted {
+            summary: AgentLaunchSummary::new(profile.workspace_discovery_policy.evidence()),
+        })
+    } else {
+        Ok(())
+    }
 }
 
 fn validate_compatibility(profile: &AiCliProfile) -> Result<(), AgentRunLaunchValidationError> {

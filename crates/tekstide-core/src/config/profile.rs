@@ -88,8 +88,15 @@ pub fn to_ai_cli_profile(id: &str, configured: &ConfiguredAiCliProfile) -> AiCli
         compatibility_level,
     );
     profile.environment_policy = AiCliEnvironmentPolicy::Minimal;
-    profile.workspace_discovery_policy = AiCliWorkspaceDiscoveryPolicy::NoKnownWorkspaceDiscovery {
-        evidence: "configuration-defined profile: no workspace discovery declared".to_owned(),
+    // RFC-081 work order, 741: the configuration file has no field in which to
+    // declare what a profile reads, so nothing was declared -- and a profile
+    // that declares nothing is assumed to read the workspace, not assumed not
+    // to. This used to say `NoKnownWorkspaceDiscovery`, which described a
+    // declaration that could not exist, and which RFC-010's QA evidence had
+    // already warned was fail-open ("first real profiles should make this
+    // field explicit or fail-closed").
+    profile.workspace_discovery_policy = AiCliWorkspaceDiscoveryPolicy::MayDiscoverWorkspaceFiles {
+        summary: "configuration-defined profile: no workspace discovery declared, so it is assumed to read workspace files".to_owned(),
     };
     profile.adapter_capabilities.structured_action_approval = structured_action_approval;
     profile

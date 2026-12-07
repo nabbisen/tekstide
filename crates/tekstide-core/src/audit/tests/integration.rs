@@ -115,7 +115,7 @@ fn managed_launch_persists_authorized_started_and_terminated_runtime_truth() {
     let dirs = TestAuditDirs::new("integration-managed-launch");
     let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
     let mut health = AuditHealth::default();
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
 
@@ -132,7 +132,7 @@ fn managed_launch_persists_authorized_started_and_terminated_runtime_truth() {
         .unwrap();
     assert_eq!(outcome, TerminationOutcome::Exited { exit_status: 0 });
 
-    let mut other_project = project_for(&dirs, 2);
+    let mut other_project = trusted_project_for(&dirs, 2);
     let wrong_project_error = AuditCoordinator::new(&mut store, &mut health)
         .apply_managed_agent_terminal_outcome(&mut other_project, &launched.value, &outcome)
         .unwrap_err();
@@ -191,7 +191,7 @@ fn supervised_launch_does_not_bind_an_approval_endpoint() {
     let dirs = TestAuditDirs::new("integration-managed-approval-endpoint");
     let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
     let mut health = AuditHealth::default();
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
 
@@ -229,7 +229,7 @@ fn managed_launch_carries_a_real_bound_approval_endpoint() {
     let dirs = TestAuditDirs::new("integration-managed-approval-endpoint-some");
     let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
     let mut health = AuditHealth::default();
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let approval_state_root = std::env::temp_dir().join(format!("tk{}", std::process::id()));
     fs::create_dir_all(&approval_state_root).unwrap();
 
@@ -874,7 +874,7 @@ fn managed_launch_failure_is_recorded_after_authorization_without_process_attach
     fs::set_permissions(&executable, permissions).unwrap();
     let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
     let mut health = AuditHealth::default();
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, &executable);
     fs::remove_file(&executable).unwrap();
     let mut runtime = TerminalRuntime::new();
@@ -911,7 +911,7 @@ fn managed_launch_still_creates_a_process_when_authorization_cannot_persist() {
     let dirs = TestAuditDirs::new("integration-managed-audit-failure");
     let mut health = AuditHealth::default();
     let mut writer = RecordingWriter::fail_on(1);
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
 
@@ -960,7 +960,7 @@ fn no_started_write_is_attempted_when_its_own_authorized_did_not_persist() {
     let dirs = TestAuditDirs::new("integration-managed-no-started-without-authorized");
     let mut health = AuditHealth::default();
     let mut writer = RecordingWriter::fail_on(1);
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
 
@@ -1001,7 +1001,7 @@ fn plain_agent_launch_is_not_relabelled_as_durably_authorized() {
     let dirs = TestAuditDirs::new("integration-plain-launch");
     let mut health = AuditHealth::default();
     let mut writer = RecordingWriter::fail_on(usize::MAX);
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for_level(
         &project,
         Path::new("/bin/sh"),
@@ -1027,7 +1027,7 @@ fn termination_truth_survives_observational_audit_failure() {
     let dirs = TestAuditDirs::new("integration-termination-audit-failure");
     let mut health = AuditHealth::default();
     let mut writer = RecordingWriter::fail_on(3);
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
     let (launched, result) = {
@@ -1076,7 +1076,7 @@ fn a_run_that_exits_records_terminated_with_no_payload_from_the_outcome() {
     let dirs = TestAuditDirs::new("integration-agent-termination-exited");
     let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
     let mut health = AuditHealth::default();
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
 
@@ -1157,7 +1157,7 @@ fn a_run_killed_by_a_signal_records_process_terminated_without_the_signal() {
     let dirs = TestAuditDirs::new("integration-agent-termination-killed");
     let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
     let mut health = AuditHealth::default();
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
     let mut coordinator = AuditCoordinator::new(&mut store, &mut health);
@@ -1210,7 +1210,7 @@ fn a_post_start_runtime_failure_records_runtime_failure_without_its_summary() {
     let dirs = TestAuditDirs::new("integration-agent-termination-failed");
     let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
     let mut health = AuditHealth::default();
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
     let mut coordinator = AuditCoordinator::new(&mut store, &mut health);
@@ -1264,7 +1264,7 @@ fn a_committed_to_exit_outcome_records_process_terminated_without_its_summary() 
     let dirs = TestAuditDirs::new("integration-agent-termination-committed-to-exit");
     let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
     let mut health = AuditHealth::default();
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
     let mut coordinator = AuditCoordinator::new(&mut store, &mut health);
@@ -1313,7 +1313,7 @@ fn the_store_refuses_a_termination_for_a_run_that_never_started() {
     let dirs = TestAuditDirs::new("integration-agent-termination-unstarted");
     let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
     let mut health = AuditHealth::default();
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
     let mut coordinator = AuditCoordinator::new(&mut store, &mut health);
@@ -1354,7 +1354,7 @@ fn orphaned_runtime_truth_is_not_mislabeled_as_durable_termination() {
     let dirs = TestAuditDirs::new("integration-orphaned-runtime");
     let mut health = AuditHealth::default();
     let mut writer = RecordingWriter::fail_on(usize::MAX);
-    let mut project = project_for(&dirs, 1);
+    let mut project = trusted_project_for(&dirs, 1);
     let plan = launch_plan_for(&project, Path::new("/bin/sh"));
     let mut runtime = TerminalRuntime::new();
     let mut coordinator = AuditCoordinator::with_writer(&mut writer, &mut health);
@@ -2273,6 +2273,14 @@ fn safe_close_decision_persists_a_cancelled_record_with_no_operation_id() {
         record.operation_id.is_none(),
         "a cancelled close has no termination operation to name"
     );
+}
+
+/// RFC-081 work order, 741: a launch needs a trusted project, so a test about
+/// what a launch records starts from one.
+fn trusted_project_for(dirs: &TestAuditDirs, sequence: u64) -> ProjectSession {
+    let mut project = project_for(dirs, sequence);
+    project.grant_trust("test: an agent run needs a trusted project");
+    project
 }
 
 fn project_for(dirs: &TestAuditDirs, sequence: u64) -> ProjectSession {

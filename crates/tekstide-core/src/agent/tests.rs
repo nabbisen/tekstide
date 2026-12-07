@@ -32,11 +32,11 @@ use super::{
 };
 
 #[test]
-fn built_in_profile_validates_in_restricted_mode_with_reviewed_system_executable() {
-    let root = test_root("agent-valid-restricted");
+fn built_in_profile_validates_in_a_trusted_project_with_reviewed_system_executable() {
+    let root = test_root("agent-valid-trusted");
     let bin = test_root("agent-valid-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let project = restricted_project(ProjectId::for_test(1), &root);
+    let project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(&executable);
     let request = AgentRunLaunchRequest::new(
         project.id().clone(),
@@ -68,6 +68,47 @@ fn built_in_profile_validates_in_restricted_mode_with_reviewed_system_executable
         validation.workspace_discovery_summary().as_str(),
         "CLI started with reviewed flag that disables project config discovery"
     );
+
+    cleanup_root(root);
+    cleanup_root(bin);
+}
+
+/// RFC-081 work order, 741: **a project that is not trusted refuses every agent
+/// run**, including one whose profile declares, with evidence, that it reads
+/// nothing in the workspace. Before 741 this profile validated in a Restricted
+/// project -- that was the rule, and it is the rule that let a configured
+/// profile (which declares nothing) through as well.
+///
+/// The control is the same profile, root and request after the grant: it
+/// validates, so the refusal is the trust state and nothing else.
+#[test]
+fn a_restricted_project_refuses_a_profile_that_declares_it_reads_no_workspace_files() {
+    let root = test_root("agent-restricted-refuses-declared-safe");
+    let bin = test_root("agent-restricted-refuses-declared-safe-bin");
+    let executable = executable_file(&bin, "ai-cli");
+    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let profile = built_in_profile(&executable);
+    assert!(
+        profile.workspace_discovery_policy.permits_restricted_mode(),
+        "precondition: this profile declares it reads no workspace files"
+    );
+    let request = request_for(&project, &profile);
+
+    let refusal = AgentRunLaunchValidator
+        .validate(&project, &profile, &request)
+        .expect_err("a Restricted project must refuse every agent run");
+    assert!(
+        matches!(
+            refusal,
+            AgentRunLaunchValidationError::ProjectNotTrusted { .. }
+        ),
+        "the refusal must be the trust one: {refusal:?}"
+    );
+
+    project.grant_trust("test: the control");
+    AgentRunLaunchValidator
+        .validate(&project, &profile, &request)
+        .expect("the same profile must validate once the project is trusted");
 
     cleanup_root(root);
     cleanup_root(bin);
@@ -251,7 +292,7 @@ fn lookup_skips_a_non_executable_first_match_and_resolves_the_runnable_second() 
     let working = test_root("agent-lookup-skip-working");
     non_executable_file(&stale, "ai-cli");
     let runnable = executable_file(&working, "ai-cli");
-    let project = restricted_project(ProjectId::for_test(1), &root);
+    let project = trusted_project(ProjectId::for_test(1), &root);
     let profile = path_lookup_profile("ai-cli", &[&stale, &working]);
     let request = request_for(&project, &profile);
 
@@ -418,7 +459,7 @@ fn managed_profile_requires_structured_action_capability() {
     let root = test_root("agent-managed-capability");
     let bin = test_root("agent-managed-capability-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let project = restricted_project(ProjectId::for_test(1), &root);
+    let project = trusted_project(ProjectId::for_test(1), &root);
     let mut profile = built_in_profile(&executable);
     profile.compatibility_level = AgentCompatibilityLevel::Managed;
     let request = request_for(&project, &profile);
@@ -521,7 +562,7 @@ fn launch_plan_builds_ready_agent_run_and_matching_terminal_spec() {
     let root = test_root("agent-plan-root");
     let bin = test_root("agent-plan-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let project = restricted_project(ProjectId::for_test(1), &root);
+    let project = trusted_project(ProjectId::for_test(1), &root);
     let mut profile = built_in_profile(&executable);
     profile.environment_policy = AiCliEnvironmentPolicy::Named("agent-minimal".to_owned());
     let request = request_for(&project, &profile);
@@ -564,7 +605,7 @@ fn launch_plan_preserves_distinct_explicit_environment_allowlists() {
     let root = test_root("agent-plan-allowlist-root");
     let bin = test_root("agent-plan-allowlist-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let project = restricted_project(ProjectId::for_test(1), &root);
+    let project = trusted_project(ProjectId::for_test(1), &root);
     let mut path_only_profile = built_in_profile(&executable);
     path_only_profile.environment_policy =
         AiCliEnvironmentPolicy::ExplicitAllowlist(vec!["PATH".to_owned()]);
@@ -597,7 +638,7 @@ fn project_session_attaches_launch_plan_to_matching_terminal() {
     let root = test_root("agent-attach-root");
     let bin = test_root("agent-attach-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let mut profile = built_in_profile(&executable);
     profile.environment_policy = AiCliEnvironmentPolicy::Named("agent-minimal".to_owned());
     let plan = launch_plan_for(&project, &profile);
@@ -632,7 +673,7 @@ fn project_session_records_explicit_environment_allowlist_metadata() {
     let root = test_root("agent-attach-allowlist-root");
     let bin = test_root("agent-attach-allowlist-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let mut profile = built_in_profile(&executable);
     profile.environment_policy =
         AiCliEnvironmentPolicy::ExplicitAllowlist(vec!["PATH".to_owned(), "HOME".to_owned()]);
@@ -657,7 +698,7 @@ fn project_session_launches_agent_run_through_terminal_runtime_and_completes() {
     // Review 626: armed, under investigation for review 625's finding.
     let _pty_probe_guard = arm_pty_responsiveness_probe_for_test();
     let root = test_root("agent-runtime-launch-root");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let plan = launch_plan_for(&project, &profile);
     let mut runtime = TerminalRuntime::new();
@@ -746,7 +787,7 @@ fn project_session_launches_agent_run_through_terminal_runtime_and_completes() {
 fn a_launch_whose_transcript_file_is_locked_starts_without_capture() {
     let root = test_root("agent-transcript-locked-root");
     let state_root = test_root("agent-transcript-locked-state");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let validation = AgentRunLaunchValidator
         .validate(
@@ -822,7 +863,7 @@ fn a_launch_whose_transcript_file_is_locked_starts_without_capture() {
 fn a_required_local_bounded_launch_is_refused_when_its_transcript_file_is_locked() {
     let root = test_root("agent-transcript-required-locked-root");
     let state_root = test_root("agent-transcript-required-locked-state");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let validation = AgentRunLaunchValidator
         .validate(
@@ -888,7 +929,7 @@ fn a_required_local_bounded_launch_is_refused_when_its_transcript_file_is_locked
 fn a_launch_whose_budget_is_exhausted_starts_without_capture() {
     let root = test_root("agent-budget-exhausted-root");
     let state_root = test_root("agent-budget-exhausted-state");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let validation = AgentRunLaunchValidator
         .validate(
@@ -1009,6 +1050,7 @@ fn a_transcript_from_an_earlier_run_is_counted_and_purged_after_a_real_restart()
     };
     let transcript_path = {
         let project = first.project_mut(&project_id).unwrap();
+        project.grant_trust("test: an agent run needs a trusted project");
         let profile = built_in_profile(Path::new("/bin/sh"));
         let validation = AgentRunLaunchValidator
             .validate(
@@ -1126,7 +1168,7 @@ fn wait_until_transcript_lock_is_released(path: &std::path::Path, budget: Durati
 fn local_bounded_agent_run_transcript_capture_attaches_metadata_and_writes_output() {
     let root = test_root("agent-transcript-capture-root");
     let state_root = test_root("agent-transcript-capture-state");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let validation = AgentRunLaunchValidator
         .validate(
@@ -1196,7 +1238,7 @@ fn local_bounded_agent_run_transcript_capture_attaches_metadata_and_writes_outpu
 fn transcript_capture_retains_pty_bytes_dropped_from_ui_buffer() {
     let root = test_root("agent-transcript-dropped-ui-root");
     let state_root = test_root("agent-transcript-dropped-ui-state");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let validation = AgentRunLaunchValidator
         .validate(
@@ -1272,7 +1314,7 @@ fn transcript_opt_out_launches_without_transcript_metadata() {
     let _pty_probe_guard = arm_pty_responsiveness_probe_for_test();
     let root = test_root("agent-transcript-opt-out-root");
     let state_root = test_root("agent-transcript-opt-out-state");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let validation = AgentRunLaunchValidator
         .validate(
@@ -1327,7 +1369,7 @@ fn required_transcript_capture_rejects_project_local_state_root_before_runtime_l
     let root = test_root("agent-transcript-required-project-root");
     let state_root = root.join(".tekstide-state");
     std::fs::create_dir_all(&state_root).unwrap();
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let validation = AgentRunLaunchValidator
         .validate(
@@ -1362,7 +1404,7 @@ fn local_bounded_transcript_capture_disables_when_path_preflight_fails() {
     let root = test_root("agent-transcript-local-disabled-root");
     let state_root = root.join(".tekstide-state");
     std::fs::create_dir_all(&state_root).unwrap();
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let validation = AgentRunLaunchValidator
         .validate(
@@ -1419,7 +1461,7 @@ fn project_session_launches_validated_managed_agent_run_through_terminal_runtime
     // comment for the same finding, made first there.
     let state_root = std::env::temp_dir().join(format!("ta-mg-{}", std::process::id()));
     std::fs::create_dir_all(&state_root).expect("approval state root should be creatable");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let mut profile = built_in_profile(Path::new("/bin/sh"));
     profile.compatibility_level = AgentCompatibilityLevel::Managed;
     profile.adapter_capabilities = AiCliAdapterCapabilities {
@@ -1502,7 +1544,7 @@ fn a_real_adapter_completes_a_real_approval_round_trip_through_the_production_sp
     let state_root = std::env::temp_dir().join(format!("ta-rt-{}", std::process::id()));
     std::fs::create_dir_all(&state_root)
         .expect("approval/transcript state root should be creatable");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
 
     let mut profile = built_in_profile(&reference_adapter_binary_path());
     profile.compatibility_level = AgentCompatibilityLevel::Managed;
@@ -1653,7 +1695,7 @@ fn a_managed_launch_can_bind_its_approval_channel_without_transcript_capture() {
     let root = test_root("agent-adapter-no-transcript-root");
     let approval_state_root = std::env::temp_dir().join(format!("ta-noxs-{}", std::process::id()));
     std::fs::create_dir_all(&approval_state_root).expect("approval state root should be creatable");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
 
     let mut profile = built_in_profile(&reference_adapter_binary_path());
     profile.compatibility_level = AgentCompatibilityLevel::Managed;
@@ -1760,7 +1802,7 @@ fn a_managed_launch_can_bind_its_approval_channel_without_transcript_capture() {
 #[test]
 fn a_managed_launch_still_fails_closed_with_no_state_root_configured_at_all() {
     let root = test_root("agent-adapter-no-state-root-at-all");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let mut profile = built_in_profile(&reference_adapter_binary_path());
     profile.compatibility_level = AgentCompatibilityLevel::Managed;
     profile.adapter_capabilities = AiCliAdapterCapabilities {
@@ -1796,7 +1838,7 @@ fn a_managed_launch_still_fails_closed_with_no_state_root_configured_at_all() {
 #[test]
 fn authorized_supervised_plan_spec_cannot_be_mutated_to_managed_runtime_launch() {
     let root = test_root("agent-runtime-authority-mutation-root");
-    let project = restricted_project(ProjectId::for_test(1), &root);
+    let project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let plan = launch_plan_for(&project, &profile);
     let mut terminal_spec =
@@ -1819,7 +1861,7 @@ fn active_clean_text_document_permits_agent_runtime_launch() {
     let _pty_probe_guard = arm_pty_responsiveness_probe_for_test();
     let root = test_root("agent-active-clean-root");
     std::fs::write(root.join("note.txt"), "original\n").expect("active file should be written");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     project
         .open_text_document("note.txt")
         .expect("active clean document should open");
@@ -1865,7 +1907,7 @@ fn active_clean_text_document_permits_agent_runtime_launch() {
 fn active_dirty_text_document_blocks_agent_runtime_launch_before_process_start() {
     let root = test_root("agent-active-dirty-root");
     std::fs::write(root.join("note.txt"), "original\n").expect("active file should be written");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     project
         .open_text_document("note.txt")
         .expect("active document should open");
@@ -1896,7 +1938,7 @@ fn active_dirty_text_document_blocks_agent_runtime_launch_before_process_start()
 fn active_external_changed_text_document_blocks_agent_runtime_launch_before_process_start() {
     let root = test_root("agent-active-external-root");
     std::fs::write(root.join("note.txt"), "original\n").expect("active file should be written");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     project
         .open_text_document("note.txt")
         .expect("active document should open");
@@ -1928,7 +1970,7 @@ fn active_external_changed_text_document_blocks_agent_runtime_launch_before_proc
 fn active_conflict_text_document_blocks_agent_runtime_launch_before_process_start() {
     let root = test_root("agent-active-conflict-root");
     std::fs::write(root.join("note.txt"), "original\n").expect("active file should be written");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     project
         .open_text_document("note.txt")
         .expect("active document should open");
@@ -1964,7 +2006,7 @@ fn active_save_error_text_document_blocks_agent_runtime_launch_before_process_st
     let root = test_root("agent-active-save-error-root");
     std::fs::write(root.join("target.txt"), "original\n").expect("target file should be written");
     symlink(root.join("target.txt"), root.join("link.txt")).expect("in-root symlink should exist");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     project
         .open_text_document("link.txt")
         .expect("in-root symlink document should open");
@@ -2003,7 +2045,7 @@ fn safe_save_blocks_external_change_while_agent_run_is_active() {
     let _pty_probe_guard = arm_pty_responsiveness_probe_for_test();
     let root = test_root("agent-active-safe-save-root");
     std::fs::write(root.join("note.txt"), "original\n").expect("active file should be written");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     project
         .open_text_document("note.txt")
         .expect("active clean document should open");
@@ -2062,7 +2104,7 @@ fn safe_save_blocks_external_change_while_agent_run_is_active() {
 #[test]
 fn runtime_launch_rejects_non_minimal_environment_policy_without_project_mutation() {
     let root = test_root("agent-runtime-env-reject-root");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let mut profile = built_in_profile(Path::new("/bin/sh"));
     profile.environment_policy = AiCliEnvironmentPolicy::ExplicitAllowlist(vec!["PATH".to_owned()]);
     let plan = launch_plan_for(&project, &profile);
@@ -2098,7 +2140,7 @@ fn runtime_launch_rejects_non_minimal_environment_policy_for_the_adapter_path_to
     let state_root = std::env::temp_dir().join(format!("ta-envrej-{}", std::process::id()));
     std::fs::create_dir_all(&state_root)
         .expect("approval/transcript state root should be creatable");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let mut profile = built_in_profile(&reference_adapter_binary_path());
     profile.compatibility_level = AgentCompatibilityLevel::Managed;
     profile.adapter_capabilities = AiCliAdapterCapabilities {
@@ -2136,7 +2178,7 @@ fn project_session_maps_nonzero_agent_run_exit_to_failed() {
     // Review 626: armed, under investigation for review 625's finding.
     let _pty_probe_guard = arm_pty_responsiveness_probe_for_test();
     let root = test_root("agent-runtime-nonzero-root");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(Path::new("/bin/sh"));
     let plan = launch_plan_for(&project, &profile);
     let mut runtime = TerminalRuntime::new();
@@ -2307,7 +2349,7 @@ fn project_session_rejects_mismatched_terminal_without_partial_attachment() {
     let root = test_root("agent-attach-mismatch-root");
     let bin = test_root("agent-attach-mismatch-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(&executable);
     let plan = launch_plan_for(&project, &profile);
     let mut terminal = terminal_from_plan(&plan);
@@ -2333,7 +2375,7 @@ fn project_session_rejects_duplicate_launch_plan_without_extra_attachment() {
     let root = test_root("agent-attach-duplicate-root");
     let bin = test_root("agent-attach-duplicate-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(&executable);
     let plan = launch_plan_for(&project, &profile);
     let terminal = terminal_from_plan(&plan);
@@ -2370,7 +2412,7 @@ fn agent_run_limit_is_enforced_with_a_typed_refusal() {
     let root = test_root("agent-run-limit-root");
     let bin = test_root("agent-run-limit-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     project.set_resource_limits(crate::project::ProjectResourceLimits {
         visible_terminal_limit: None,
         terminal_session_limit: None,
@@ -2417,7 +2459,7 @@ fn attach_agent_launch_plan_selects_the_just_launched_run() {
     let root = test_root("agent-run-select-root");
     let bin = test_root("agent-run-select-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(&executable);
 
     assert_eq!(project.selected_agent_run(), None);
@@ -2709,7 +2751,7 @@ fn project_with_running_agent_for_outcome(
     let root = test_root(&format!("{name}-root"));
     let bin = test_root(&format!("{name}-bin"));
     let executable = executable_file(&bin, "ai-cli");
-    let mut project = restricted_project(ProjectId::for_test(1), &root);
+    let mut project = trusted_project(ProjectId::for_test(1), &root);
     let profile = built_in_profile(&executable);
     let mut plan = launch_plan_for(&project, &profile);
     plan.transition_agent_run_to(AgentRunStatus::Preparing)
@@ -2730,6 +2772,16 @@ fn project_with_running_agent_for_outcome(
 
 fn request_for(project: &ProjectSession, profile: &AiCliProfile) -> AgentRunLaunchRequest {
     AgentRunLaunchRequest::new(project.id().clone(), &profile.id, "prompt")
+}
+
+/// RFC-081 work order, 741: **no agent run starts in a project that is not
+/// trusted.** A test whose subject is what happens once a launch is allowed
+/// starts from a project that has been granted trust; a test whose subject is
+/// a refusal keeps [`restricted_project`].
+fn trusted_project(project_id: ProjectId, root: &Path) -> ProjectSession {
+    let mut project = restricted_project(project_id, root);
+    project.grant_trust("test: an agent run needs a trusted project");
+    project
 }
 
 fn restricted_project(project_id: ProjectId, root: &Path) -> ProjectSession {

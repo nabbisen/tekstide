@@ -4061,7 +4061,8 @@ fn agent_run_launch_refusal_symbol(refusal: &AgentRunLaunchRefusal) -> &'static 
         }
         AgentRunLaunchRefusal::ExecutableNotFound { .. } => "not-found-in-directories",
         AgentRunLaunchRefusal::Validation(
-            AgentRunLaunchValidationError::WorkspaceDiscoveryBlocked { .. },
+            AgentRunLaunchValidationError::WorkspaceDiscoveryBlocked { .. }
+            | AgentRunLaunchValidationError::ProjectNotTrusted { .. },
         ) => "workspace-blocked",
         // RFC-060 PR-060-D: `bind()` already distinguishes this reason
         // (response 113 Required 1) specifically so it would not have to
@@ -4158,6 +4159,7 @@ fn record_restricted_mode_blocked_if_applicable(
         refusal,
         AgentRunLaunchRefusal::Validation(
             tekstide_core::agent::AgentRunLaunchValidationError::WorkspaceDiscoveryBlocked { .. }
+                | tekstide_core::agent::AgentRunLaunchValidationError::ProjectNotTrusted { .. }
         )
     ) {
         return;
@@ -4437,10 +4439,22 @@ fn attempt_agent_run_launch(state: &mut State) -> Result<(), AgentRunLaunchRefus
         );
     };
 
-    if state
-        .configuration
-        .confirmed_config_profiles
-        .contains(&profile.id)
+    // 741: a project that is not trusted refuses every run, so it must not be
+    // asked to confirm one. The confirmation says "this will run <path>", and
+    // confirming it also records a `config_policy_increase`; both would be
+    // false for a launch the validator is about to refuse. Going straight to
+    // the launch gives the user the refusal, and its reason, at once.
+    let restricted = state
+        .app_shell
+        .state()
+        .active_project()
+        .is_some_and(|project| tekstide_core::security::is_restricted_mode(project.trust_state()));
+
+    if restricted
+        || state
+            .configuration
+            .confirmed_config_profiles
+            .contains(&profile.id)
     {
         return attempt_prepared_agent_run_launch(
             state,
