@@ -1430,7 +1430,7 @@ project-close-dialog-blocked-live-work-prefix = Blocked by:
 # controls are still live, not only after as a changed status line --
 # see `project_close_dialog_names_running_processes`'s own doc for when
 # this line shows at all.
-project-close-dialog-running-process-detail = Backgrounded jobs end too, but not jobs detached with nohup, disown or setsid.
+project-close-dialog-running-process-detail = Backgrounded jobs end too, including jobs run with nohup or disown.
 project-close-dialog-close = Close
 project-close-dialog-cancel = Cancel
 project-close-dialog-hint = Tab/Shift+Tab moves focus; Enter activates; Escape always cancels.

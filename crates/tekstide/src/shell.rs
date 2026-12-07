@@ -1284,8 +1284,8 @@ pub struct State {
     /// live terminal session it tried to empty was actually empty
     /// afterward -- the one user-facing surface for the promise
     /// `project-close-dialog-running-process-detail` makes before the
-    /// click (*"Backgrounded jobs end too, but not jobs detached with
-    /// nohup, disown or setsid."*), which the close then kept
+    /// click (*"Backgrounded jobs end too, including jobs run with
+    /// nohup or disown."*), which the close then kept
     /// silent on regardless of whether it could verify it. **App-level,
     /// not project-scoped**: by the time this is known, the project tab
     /// is already gone, so there is no project surface
