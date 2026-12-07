@@ -44,6 +44,13 @@ The RFC decided against cgroups for exactly this. If you become convinced sessio
 insufficient, **that is an argument to reopen D1 and D2 together, in writing, before building** —
 not a reason to quietly implement the stronger thing.
 
+**Corrected 2026-12-07 (review 739):** `nohup` and `disown` do **not** leave the session; only
+`setsid` does. Tests on Linux and macOS show a `nohup` job ended by a close (`799960a6`). So the
+opt-out this section calls load-bearing is narrower than it says, and on macOS, which ships no
+`setsid` command, much harder to reach. **By this section's own rule, whether D1 is still justified
+with that opt-out is a question to put in writing, not to settle quietly.** It is raised with the
+owner (RFC-043, *Corrected 2026-12-07*).
+
 ## §3 Say it before the click
 
 RFC-034 D4 established the rule for one-way controls: **an irreversible action says so while the

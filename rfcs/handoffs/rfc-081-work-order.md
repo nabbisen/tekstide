@@ -78,6 +78,13 @@ close ends it. Since `0.15.0`, the dialog, the page and the `CHANGELOG` have sai
 - **Not yours:** the page, the `CHANGELOG`, RFC-043 and the security document. I correct them
   against your test's result.
 
+**739, round 2 (added in my response to 739):** the three doc comments that still carry the
+premise, found by the dev team: `crates/tekstide/src/shell.rs:6282`,
+`crates/tekstide-core/src/runtime/terminal/termination.rs:166` and
+`crates/tekstide-core/src/audit/integration.rs:241`. Each says that only `setsid` leaves the session,
+and that `nohup` and `disown` jobs stay in it and are ended. One commit. Do it in the same turn as
+740, and report it under a round-2 heading in 739's request.
+
 **740: trust after a restart, and a run while Restricted.** Investigate and report; **fix nothing.**
 
 - Slice A's project came back Restricted after each restart, although its audit store holds three

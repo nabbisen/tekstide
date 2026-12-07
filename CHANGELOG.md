@@ -39,6 +39,18 @@ terminal.
 - **`Cmd+Q` is covered by listening for macOS's own *will terminate* notification.** CI posts that
   notification and checks that the sweep runs. A real `Cmd+Q` on a Mac has not been tested.
 
+### Corrected — `nohup` and `disown` do not keep a job running after a close
+
+Since `0.15.0`, the close dialog, *Working with projects* and this changelog said that a job started
+with `nohup` or `disown` survives closing its project. **It does not.** Neither takes the job out of
+the terminal's session, and closing ends everything in that session.
+
+- **If you relied on it,** a job you started that way ended when you closed its project.
+- **Only a process started in a session of its own survives.** On Linux, `setsid` starts one.
+  macOS does not include a `setsid` command.
+- The dialog now says *"Backgrounded jobs end too, including jobs run with nohup or disown."* Tests
+  on Linux and macOS now show that such a job is ended by a close.
+
 ### For `tekstide-core` users: ending the process is opt-in
 
 `tekstide-core` adds `install_exit_containment()`, `sweep_all_live_sessions()`,

@@ -228,3 +228,22 @@ it is not.** Automatic, unwired, and it covers every test that launches a termin
 ones nobody has written yet.
 
 A test that leaks should be red. Today it is green, and that is the reason all of this is here.
+
+## Corrected 2026-12-07 (review 739): `nohup` and `disown` do not leave the session
+
+D2 says that `nohup`, `disown` and `setsid` "all work by leaving the session". **Only `setsid`
+does.** `nohup` makes the job ignore the hang-up and redirects its output; `disown` removes the job
+from the shell's job table. Neither calls `setsid`, so the job stays a member of the terminal's
+session, and D1's kill ends it.
+
+- **Shown, not read:** RFC-081 slice A's probe (review 738), then two permanent tests on Linux and
+  the macOS runner (`799960a6`): a job started with `nohup`, with or without `disown`, is a session
+  member before a real close and dead after it.
+- **What still holds:** the session as the boundary, and the reasons a cgroup was rejected.
+  `setsid` is a real opt-out, tested by
+  `a_job_that_leaves_the_session_via_setsid_survives_a_real_close`.
+- **What changes:** the opt-out is narrower than D2 said. **macOS ships no `setsid` command,** so
+  there its practical opt-out is much harder to reach. The security document's §2 makes D1 depend
+  on a real opt-out, so this is put to the owner in writing, as §2 requires, not settled here.
+- **The public text said the opposite from `0.15.0`.** Corrected in review 739: the dialog
+  (`5a0fb2e1`), *Working with projects*, the core README and the `CHANGELOG`.
