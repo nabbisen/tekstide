@@ -1724,3 +1724,16 @@ instruction not to invent a target. `cargo doc -p tekstide-core --no-deps` and
 a cached one. `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` added to `ci.yml` as its
 own step, and ablated before trusting it: reintroduced one of the original broken links, confirmed
 the step fails naming the exact file and line, reverted, confirmed green again.
+
+## Keeping a process running after its project closes: a real detach model — recorded 2026-12-07 (review 739)
+
+Closing a project ends everything its terminals started (RFC-043 D1). Since the owner's decision of
+2026-12-07, **the documented way to keep something running is to run it outside Tekstide's
+terminals.** `nohup` and `disown` do not leave the session, and `setsid` is a limit, not advice.
+
+**The finally clean end state is a detach model:** the user chooses, in the product, to keep a
+process running; Tekstide keeps owning it, shows it, and reattaches to it when the project is
+reopened. *What closing a project must not lose* §4a names exactly this as the condition for ever
+offering "close but leave it running": something that still owns those processes and can reattach
+to them. **Not scheduled.** It is a large feature (ownership across restarts, reattaching a PTY, the
+audit trail, what an AI agent may do with it), and it gets its own RFC when the owner scopes it.

@@ -247,3 +247,29 @@ session, and D1's kill ends it.
   on a real opt-out, so this is put to the owner in writing, as §2 requires, not settled here.
 - **The public text said the opposite from `0.15.0`.** Corrected in review 739: the dialog
   (`5a0fb2e1`), *Working with projects*, the core README and the `CHANGELOG`.
+
+## Decided 2026-12-07 (by the owner): the way out is outside Tekstide's terminals
+
+Put to the owner in writing, as the security document's §2 requires, after the correction above.
+The owner asked that it be weighed against the owner's design philosophy, not decided in haste, and
+accepted the reviewer's recommendation: "Yes. Accepted."
+
+- **D1 stands:** closing ends everything in the terminal's session. Safe by default, already tested
+  on both platforms, and said before the click.
+- **The opt-out D1 rests on is now "run it outside Tekstide's terminals"**: in the user's own
+  terminal app, or as a service. It is the same on Linux and macOS, needs nothing new, and is
+  something every user already has.
+- **`setsid` is stated as a limit, not offered as advice.** A process that leaves its session is
+  beyond the close's reach, including one an AI agent starts that way. The public text says so.
+- **Rejected, with reasons:**
+  - **Honouring `nohup` and `disown`.** From outside, a `nohup` job cannot be told from any job
+    that ignores the hang-up, including an agent's. Sparing it undoes RFC-080, and telling them
+    apart would need a heuristic.
+  - **Teaching `setsid`.** It puts the burden on the user, differs by platform, and macOS has no
+    such command.
+  - **Widening to a cgroup.** Linux only, so the product would behave differently per platform. D2
+    stands: the session stays the boundary of the mechanism.
+- **The finally clean end state** is a real detach model: Tekstide keeps owning a process the user
+  chose to keep, and reattaches to it when the project is reopened. *What closing a project must not
+  lose* §4a makes that the condition for ever offering "leave it running". It is recorded in
+  `rfcs/future-work.md`, not built now.

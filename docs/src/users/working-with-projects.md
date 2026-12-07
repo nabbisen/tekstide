@@ -28,11 +28,16 @@ process"*) and shows the project's **canonical** path, so you know precisely wha
 close. Focus defaults to **Cancel**; `Enter` activates whichever button is focused, `Escape`
 always cancels. Closing is never one accidental keystroke away.
 
-**Closing ends what those terminals started**, including a job you backgrounded with `&` and a job
-run with `nohup` or `disown` — the dialog says so before you click. Those two do not take a job out
-of the terminal's session, and the session is what closing ends. **Only a process started in a
-session of its own survives:** on Linux, `setsid` starts one. macOS does not include a `setsid`
-command, and this guide does not yet name a tested way to do it there.
+**Closing ends everything those terminals started**, including a job you backgrounded with `&` and
+a job run with `nohup` or `disown` — the dialog says so before you click. Unlike in an ordinary
+terminal app, `nohup` and `disown` do not keep a job running here.
+
+**To keep something running after you close the project, run it outside Tekstide's terminals:** in
+your own terminal app, or as a service. This is the same on Linux and macOS.
+
+One limit, stated so that it is not taken for a guarantee: a process that leaves its terminal's
+session, as `setsid` does, is beyond the close's reach. That includes a process an AI agent starts
+that way. Closing does not claim to end it.
 
 Closing repeats its sweep until two readings of the terminal's session, taken a moment apart, both
 find nothing, or until a time limit passes. If it cannot confirm that the session is empty, the

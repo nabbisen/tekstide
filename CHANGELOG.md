@@ -46,8 +46,10 @@ with `nohup` or `disown` survives closing its project. **It does not.** Neither 
 the terminal's session, and closing ends everything in that session.
 
 - **If you relied on it,** a job you started that way ended when you closed its project.
-- **Only a process started in a session of its own survives.** On Linux, `setsid` starts one.
-  macOS does not include a `setsid` command.
+- **To keep something running after you close its project, run it outside Tekstide's terminals,**
+  in your own terminal app or as a service. This is the same on Linux and macOS.
+- **A limit, now stated:** a process that leaves its terminal's session, as `setsid` does, is beyond
+  the close's reach. That includes a process an AI agent starts that way.
 - The dialog now says *"Backgrounded jobs end too, including jobs run with nohup or disown."* Tests
   on Linux and macOS now show that such a job is ended by a close.
 

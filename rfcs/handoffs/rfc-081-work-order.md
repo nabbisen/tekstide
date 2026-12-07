@@ -82,7 +82,9 @@ close ends it. Since `0.15.0`, the dialog, the page and the `CHANGELOG` have sai
 premise, found by the dev team: `crates/tekstide/src/shell.rs:6282`,
 `crates/tekstide-core/src/runtime/terminal/termination.rs:166` and
 `crates/tekstide-core/src/audit/integration.rs:241`. Each says that only `setsid` leaves the session,
-and that `nohup` and `disown` jobs stay in it and are ended. One commit. Do it in the same turn as
+and that `nohup` and `disown` jobs stay in it and are ended. **Since the owner's decision of
+2026-12-07 (RFC-043, *Decided 2026-12-07*), `setsid` is a limit, not the opt-out:** none of the three
+may call it "D2's opt-out" any more. The way out is to run the process outside Tekstide's terminals. One commit. Do it in the same turn as
 740, and report it under a round-2 heading in 739's request.
 
 **740: trust after a restart, and a run while Restricted.** Investigate and report; **fix nothing.**

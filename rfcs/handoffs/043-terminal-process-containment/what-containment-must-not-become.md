@@ -48,8 +48,15 @@ not a reason to quietly implement the stronger thing.
 `setsid` does. Tests on Linux and macOS show a `nohup` job ended by a close (`799960a6`). So the
 opt-out this section calls load-bearing is narrower than it says, and on macOS, which ships no
 `setsid` command, much harder to reach. **By this section's own rule, whether D1 is still justified
-with that opt-out is a question to put in writing, not to settle quietly.** It is raised with the
+with that opt-out is a question to put in writing, not to settle quietly.** It was raised with the
 owner (RFC-043, *Corrected 2026-12-07*).
+
+**Decided by the owner, 2026-12-07 (RFC-043, *Decided 2026-12-07*):** D1 stands, and **the opt-out
+this section calls load-bearing is now "run it outside Tekstide's terminals"**, the same on every
+platform. `setsid` stays outside the mechanism's reach, and is stated publicly as a limit (an agent
+can use it too), not offered as advice. **Everything else in this section still binds:** widening
+the mechanism past the session is still a reason to reopen D1 and D2 together, in writing, before
+building.
 
 ## §3 Say it before the click
 
