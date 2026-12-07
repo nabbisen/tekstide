@@ -162,9 +162,11 @@ impl TerminalRuntime {
 
     /// RFC-043 D1/D2: signals the **session**, and nothing else. Every
     /// job-control process group inside it (a user's or an agent's own
-    /// `&`) is in scope; anything that left the session entirely
-    /// (`nohup`, `disown`, `setsid`) is out of scope **by design** --
-    /// D2's own opt-out, not a gap this routine tries to close.
+    /// `&`) is in scope, **including a `nohup` or `disown` job**: neither
+    /// leaves the session. Only a process that left it entirely (`setsid`)
+    /// is out of scope, because the session is this routine's boundary. That
+    /// is a limit of the close, not an opt-out it offers, and not a gap this
+    /// routine tries to close (RFC-043, *Decided 2026-12-07*).
     ///
     /// The sequence RFC-043's own "Decided on acceptance" section
     /// requires, in this order, because the order is the fix (a

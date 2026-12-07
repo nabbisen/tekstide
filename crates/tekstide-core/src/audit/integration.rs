@@ -236,10 +236,11 @@ pub struct AuditActionResult<T> {
 /// the case the old field's name (and every rename before this one)
 /// warned readers not to assume it covered.
 ///
-/// **What remains outside the claim, by design, is now only D2's own
-/// opt-out:** a process that left the session entirely (`nohup`,
-/// `disown`, `setsid`) is invisible to this session's own enumeration on
-/// purpose -- that is the user's deliberate detachment, not a gap this
+/// **What remains outside the claim, by design, is only a process that
+/// left the session entirely** (`setsid`; a `nohup` or `disown` job stays
+/// in the session and is ended): it is invisible to this session's own
+/// enumeration, because the session is the boundary (RFC-043 D2). That is
+/// a limit of the close, not an opt-out it offers, and not a gap this
 /// field's honesty is compromised by. `false` also still covers the
 /// mundane cases the old field did: a project-tracked terminal with no
 /// live pane, or `request_terminate` erroring before emitting any

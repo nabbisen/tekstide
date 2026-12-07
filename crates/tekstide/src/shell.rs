@@ -6279,9 +6279,10 @@ fn containment_notice_warranted(confirmation: TerminalSessionConfirmation) -> bo
 /// directly (`terminated_outcome_and_session_confirmation`) instead of
 /// re-deriving an approximation of it from `outcome`. See
 /// `SafeCloseDecision::Closed`'s own doc for what still sits outside the
-/// claim: only D2's own opt-out now (`nohup`/`disown`/`setsid` leaving
-/// the session entirely), not a surviving in-session backgrounded job
-/// any more.
+/// claim: only a process that left the session entirely (`setsid`; a
+/// `nohup` or `disown` job stays in the session and is ended), not a
+/// surviving in-session backgrounded job any more. That is a limit of
+/// the close, not an opt-out it offers (RFC-043, *Decided 2026-12-07*).
 ///
 /// **Returns [`TerminalSessionConfirmation`], not a bare `bool`**
 /// (containment-watch decision, 2026-11-18): see that type's own doc
