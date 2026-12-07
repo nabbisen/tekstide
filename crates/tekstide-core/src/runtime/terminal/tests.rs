@@ -1410,6 +1410,114 @@ fn a_job_that_leaves_the_session_via_setsid_survives_a_real_close() {
     }
 }
 
+/// RFC-081 review 738/739: `nohup` and `disown` do **not** leave the session. `nohup` only makes a
+/// job ignore the hang-up, and `disown` only removes it from the shell's own job list; the job
+/// keeps the terminal's session, so a real close ends it. Only `setsid` (the test above) leaves.
+/// The product has said the opposite since `0.15.0`, and RFC-043 D2 rests on the same premise, so
+/// this is the permanent evidence either way: the job is read as a **member of the session** by
+/// the real enumeration before the close, and is **gone** after it.
+///
+/// `shell` and `input` are the only things that differ between the two callers. The pid is the one
+/// the shell's own `$!` reports, and `nohup` `exec`s its program, so it stays the job's pid.
+fn a_nohup_job_is_in_the_session_before_a_real_close_and_dead_after(
+    name: &str,
+    shell: &str,
+    input: &[u8],
+) {
+    let root = CleanupOnDrop(test_root(name));
+    let project = project_session(ProjectId::for_test(1), &root);
+    let spec = TerminalLaunchSpec::plain_shell(project.id().clone(), "Shell", &*root, shell);
+    let mut runtime = TerminalRuntime::new();
+
+    let (terminal, _) = runtime
+        .launch_project_shell(&project, spec)
+        .expect("plain shell launch should succeed");
+    let handle = TerminalRuntimeHandle::new(terminal.id.clone(), project.id().clone());
+    let session_id = runtime
+        .sessions
+        .get(&terminal.id)
+        .expect("just-launched session must be present")
+        .process_group_id;
+
+    runtime
+        .write_input(&handle, input)
+        .expect("nohup command should write to PTY");
+    let job_pid = read_until_parsed(&mut runtime, &handle, parse_bgpid).unwrap_or_else(|output| {
+        panic!(
+            "the nohup job's own pid should be parseable from PTY output; captured: {}",
+            String::from_utf8_lossy(&output)
+        )
+    });
+    assert!(
+        crate::runtime::terminal::process_is_alive(job_pid),
+        "test precondition: the nohup job must be alive before the close"
+    );
+    // The point of the test: read through the same enumeration the sweep uses, not through `ps`.
+    let members = super::launch::processes_in_session(session_id, &mut Vec::new())
+        .expect("the session must be readable before the close");
+    assert!(
+        members.contains(&(job_pid as libc::pid_t)),
+        "a job started with nohup (and disown) is still a member of the terminal's session; the \
+         enumeration read {members:?} for session {session_id}, without {job_pid}"
+    );
+
+    let request = TerminationRequest {
+        source: TerminationRequestSource::TestHarness,
+        reason: BoundedRuntimeSummary::new("nohup is not an opt-out"),
+    };
+    let events = runtime
+        .request_terminate(
+            &handle,
+            request,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        )
+        .expect("termination request should complete");
+
+    let alive_after = crate::runtime::terminal::process_is_alive(job_pid);
+    if alive_after {
+        // Do not leave a real `sleep 300` behind when the assertion below fires.
+        unsafe {
+            libc::kill(job_pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+    assert!(
+        events.contains(&TerminalRuntimeEvent::SessionConfirmedEmpty {
+            handle: handle.clone(),
+            confirmed: true,
+        }),
+        "the session must be confirmed empty by a real re-enumeration: {events:?}"
+    );
+    assert!(
+        !alive_after,
+        "the nohup job ({job_pid}) was a session member, so a real close must have ended it"
+    );
+}
+
+#[test]
+fn a_job_started_with_nohup_alone_is_in_the_session_and_dies_with_a_real_close() {
+    a_nohup_job_is_in_the_session_before_a_real_close_and_dead_after(
+        "terminate-nohup-alone",
+        "/bin/sh",
+        b"nohup sleep 300 >/dev/null 2>&1 & echo BGPID=$!\n",
+    );
+}
+
+/// The form the product's own text named: `nohup ... & disown`. `disown` is a `bash` builtin and
+/// the product's `/bin/sh` is `dash` on some systems, so this one asks for `bash` by name.
+#[test]
+fn a_job_started_with_nohup_and_disown_is_in_the_session_and_dies_with_a_real_close() {
+    assert!(
+        std::path::Path::new("/bin/bash").is_file(),
+        "this test needs /bin/bash for the `disown` builtin"
+    );
+    a_nohup_job_is_in_the_session_before_a_real_close_and_dead_after(
+        "terminate-nohup-disown",
+        "/bin/bash",
+        b"nohup sleep 300 >/dev/null 2>&1 & disown; echo BGPID=$!\n",
+    );
+}
+
 /// Shared setup for RFC-028 D5's own standing watch
 /// (`rfcs/handoffs/release-checklist.md`), ablation pieces 1 and 2: a
 /// live backgrounded job, deliberately immune to `SIGHUP` (`trap ''
