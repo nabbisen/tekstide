@@ -55,6 +55,40 @@ the request.**
 **After slice A is accepted,** my response gives the dialog's strings (D2 and D5), written against
 what you observed. Slice B uses exactly those.
 
+## Before slice B: two subjects found in slice A (added in review 738)
+
+**Each is its own commit and its own review request, in this order, before slice B starts.**
+
+**739: `nohup` and `disown` do not leave the session.** Slice A's probe found a `nohup sleep 304 &
+disown` job still in the terminal's session. The sweep ends every member of the session, so the
+close ends it. Since `0.15.0`, the dialog, the page and the `CHANGELOG` have said the opposite.
+
+- **First, the evidence, as a permanent test,** beside
+  `a_job_that_leaves_the_session_via_setsid_survives_a_real_close`: a job started with `nohup …
+  & disown` in a real terminal, then a real close. It asserts the job **is** a session member
+  before the close and **is dead** after it. It runs on Linux and on the macOS runner. If either
+  platform shows otherwise, stop and report: the correction below would then be wrong there.
+- **Then the dialog line,** `project-close-dialog-running-process-detail`, becomes exactly:
+
+  ```
+  project-close-dialog-running-process-detail = Backgrounded jobs end too, including jobs run with nohup or disown.
+  ```
+
+  The doc comment in `shell.rs` that quotes it follows.
+- **Not yours:** the page, the `CHANGELOG`, RFC-043 and the security document. I correct them
+  against your test's result.
+
+**740: trust after a restart, and a run while Restricted.** Investigate and report; **fix nothing.**
+
+- Slice A's project came back Restricted after each restart, although its audit store holds three
+  applied `trust_grant` rows. The grant dialog promises *"this session and every session after"*,
+  and the page says a restored project with a recorded grant is re-checked against the audit
+  store. **Reproduce with a throwaway state, and find where the re-check does not find the grant.**
+- In slice A's last session, the configured AI CLI launched while the status bar read Restricted.
+  The page says a run needs workspace trust. **Find out which was true at that moment: the trust
+  state, or the status bar.** If a run can start in a project that is Restricted, that is a security
+  finding: say so first in the request.
+
 ## Slice B: the window close
 
 **The code:**

@@ -365,3 +365,29 @@ accepted the revised RFC: "Accepted." So all five decisions are as recommended:
 
 D1-D9 stand as written. The slices go in the order A, B, C, D, E; D (the text) is the reviewer's.
 Each slice is its own commit and its own review request.
+
+## Decided in review 738 (2026-12-07, by the reviewer)
+
+Slice A observed every loss this RFC names, on a real build: the last typing missing from the
+recovery record, nothing kept with recovery off, a pending approval gone after reopening, and a
+review-ready change's file kept while its review state was not. **What is true today stands.**
+
+**D1's predicate: a terminal whose shell was replaced by `exec` is running something.** With `exec
+sleep 303`, the session has one member, the leader, and it is the command. "Members other than the
+leader" reads that as idle. So the predicate also asks:
+
+- **is the leader still the program the terminal launched?** It compares the leader's executable
+  (`/proc/<pid>/exe` on Linux, `proc_pidpath` on macOS) with the launched shell's, resolved when
+  the terminal started. It never compares `comm`, a name a process sets for itself.
+- **If it cannot read or resolve either one, the terminal is running something.** As with every
+  other reading, a failure can only add a question.
+
+`exec ssh host` and `exec vim file` are ordinary, and quitting over them without asking is the loss
+this RFC exists to name. Treating `exec` as an opt-out, the way `setsid` is, was rejected: `exec`
+does not leave the session, and nobody uses it to mean "outlive this window".
+
+**D2's detail line is corrected before it is reused.** Slice A's probe also showed that `nohup …
+& disown` leaves the job **in** the session, so the sweep ends it. The line *"…but not jobs detached
+with nohup, disown or setsid"* is therefore false for `nohup` and `disown`. It is corrected as its
+own subject (review 739) before the quit dialog repeats it. The quit dialog says what ends, and
+does not name an opt-out.
