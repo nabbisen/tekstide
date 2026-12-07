@@ -126,6 +126,30 @@ were. The README, the keyboard reference and *Getting started* all promise that 
   and why the new one is right, verified before you change it.
 - **Not yours:** the public text. I correct it against your result.
 
+**741, round 2 (ordered in review 741, 2026-12-08).** Round 1 is accepted, including the
+unordered change: a Restricted project no longer asks to confirm a configured profile. Two items
+remain. Make them one commit, before or after 742, whichever disturbs your work less. Report it as
+a dated round-2 heading in the same review request, `741-…md`.
+
+- **`AiCliProfile::new` fails closed.** Its default becomes `MayDiscoverWorkspaceFiles`, with the
+  summary *"profile does not declare what it reads, so it is assumed to read workspace files"*. A
+  profile that reads nothing must now say so. This is the fail-open default RFC-010's QA evidence
+  warned of; the final gate makes it harmless, and a default that is only harmless because of a later
+  check is not clean. Some tests relied on the default to reach a later layer. Give each one an
+  explicit declaration, as `past_the_trust_gate` does. **Name every such test**, counted by grep, as
+  in round 1. Tell me if any test needs more than that declaration.
+- **Prove the shell's handling of `ProjectNotTrusted`.** Round 1 added it to two matches,
+  `agent_run_launch_refusal_symbol` and `record_restricted_mode_blocked_if_applicable`. No test
+  fails if either is removed: the route test reaches `WorkspaceDiscoveryBlocked` and accepts
+  either variant. Add a `ProjectNotTrusted` case to
+  `a_restricted_mode_blocked_record_appears_only_for_workspace_discovery_refusals`: a profile that
+  declares it reads nothing, in a Restricted project, refused with `ProjectNotTrusted`, the
+  `workspace-blocked` symbol, and one record. Rename the test to say it covers trust refusals, not
+  discovery refusals only. **Ablation:** remove the new arm from each match, one at a time. Each
+  removal must turn the test red.
+- **Not ordered:** the `WorkspaceLocal*` refusals still write no `restricted_mode_blocked` record.
+  No product route reaches them now. Leave it.
+
 **742: trust persists across a restart.** 740 found the cause: the recent-projects cache is written
 once, at startup, and a grant or a revoke never writes it. The audit store can only demote on
 restore.

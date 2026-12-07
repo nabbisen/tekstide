@@ -151,9 +151,9 @@ recorded as still unmet rather than assumed fixed.
 
 With workspace trust granted, `Ctrl+Alt+A` launches an AI CLI run in a project-owned terminal,
 with honest `Plain` / `Supervised` / `Managed` labels and active-file safety checked before the
-process starts. AI CLI profiles are reviewed launch contracts; Restricted Mode blocks
-workspace-local executables, wrappers, project-local `PATH`, and implicit CLI workspace-config
-discovery.
+process starts. AI CLI profiles are reviewed launch contracts. **No run starts in a project that
+is not trusted, whatever its profile**, including one defined in your configuration file: an AI CLI
+reads the folder's own configuration files, and that is what Restricted Mode keeps away.
 
 **The real Claude Code CLI has never been exercised by this project's tests.** Every automated
 proof uses a controlled test executable, because the live product needs interactive

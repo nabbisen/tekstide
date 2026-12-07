@@ -301,6 +301,10 @@ The first launch of a configuration-defined AI CLI asks first, and the confirmat
 **executable path it resolved to** and the file that defined it — not the `display_name`, which
 is text the file itself supplies. Once per session, not once per launch.
 
+**In a project that is not trusted, it does not ask.** No AI CLI run starts there, whatever defined
+it, so `Ctrl+Alt+A` says the project isn't trusted instead of asking you to approve a run that
+would then be refused.
+
 A reload that **weakens** a security-relevant setting asks the same way. One that **tightens**
 applies immediately.
 

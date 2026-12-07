@@ -109,9 +109,10 @@ binding, and the running application lists them all on the Project Board and in 
 
 ## Before an AI CLI run will start
 
-Opening a folder never grants trust. A project starts **Restricted**, which blocks nine
-features — AgentRun launch among them. `Ctrl+Alt+U` opens Workspace Trust, and granting takes
-two deliberate acts: the confirmation dialog's focus defaults to **Cancel**.
+Opening a folder never grants trust. A project starts **Restricted**: nine workspace-driven
+features stay off, and **no AI CLI run starts, whatever its profile**, including one you defined in
+your configuration file. `Ctrl+Alt+U` opens Workspace Trust, and granting takes two deliberate
+acts: the confirmation dialog's focus defaults to **Cancel**.
 
 What the grant covers, and what revoking does not undo, is set out in
 [Security decisions](../contributors/security-decisions.md#workspace-trust) — that page is the

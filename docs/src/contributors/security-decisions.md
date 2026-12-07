@@ -20,6 +20,12 @@ automatic language-server startup; and background project automation. Nobody can
 nine-item list at a dialog, so the sentence above is what the dialog says and what this page
 means by "trust."
 
+**It is also what every AI CLI run needs.** No run starts in a project that is not trusted,
+whatever its profile: the built-in one, or one defined in your configuration file. An AI CLI reads
+the folder's own configuration files, so starting one is the sentence above in its plainest form.
+Through `0.43.0`, a configuration-defined profile was not held to this; the changelog's security
+entry says what that allowed.
+
 Opening a folder never grants trust. That has been the rule since RFC-004 and this does not
 change it.
 

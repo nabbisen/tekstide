@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Security — an AI CLI defined in your configuration could run in a Restricted project (`0.12.0` through `0.43.0`)
+
+- **What was wrong.** A Restricted project refused the built-in Claude Code profile, but not an AI
+  CLI defined in your configuration file. `Ctrl+Alt+A` asked you to confirm its first use, then
+  started it, while the status bar said `Restricted`. The README, the keyboard reference and
+  *Getting started* all said a run needs trust.
+- **What that allowed.** An AI CLI such as Claude Code reads the opened folder's own configuration
+  files. Started this way, it could read them in a folder you had not trusted. Keeping them away
+  from such a folder is what Restricted Mode is for.
+- **What it did not allow.** Nothing ran that you had not defined in your own configuration file and
+  confirmed. A folder could not supply the profile, and a profile whose command was a program
+  inside the folder was still refused.
+- **The fix.** No AI CLI run starts in a project that is not trusted, whatever its profile. A
+  configuration-defined profile is now treated as one that reads the folder's files, because the
+  file has no way to say otherwise. In a Restricted project, `Ctrl+Alt+A` no longer asks you to
+  confirm such a profile first: it says the project isn't trusted.
+- **What to check.** If you started an AI CLI you had defined yourself in a project you have not
+  trusted, treat that project's configuration files as read by that CLI. Grant trust to the
+  projects you mean to run one in.
+
 ### Fixed — closing a terminal repeats its sweep until nothing is left (RFC-080)
 
 Closing a project, or a terminal whose pane goes away, now repeats its `SIGKILL` pass until two
@@ -59,6 +79,16 @@ the terminal's session, and closing ends everything in that session.
 `sweep_all_live_sessions_for_exit()`, `ExitSweepReport` and `ExitContainmentInstallError`. The
 library installs no process-wide hook by itself: an application calls `install_exit_containment()`
 once, early in `main`. The macOS `Cmd+Q` observer is in the `tekstide` application, not the library.
+
+### For `tekstide-core` users: no agent run validates in a project that is not trusted
+
+`AgentRunLaunchValidator::validate` now refuses every profile in a project that is not `Trusted`.
+When no earlier, more specific refusal applies, it returns the new
+`AgentRunLaunchValidationError::ProjectNotTrusted`. `config::to_ai_cli_profile` now returns
+`AiCliWorkspaceDiscoveryPolicy::MayDiscoverWorkspaceFiles`.
+
+**This is a breaking change for anything matching `AgentRunLaunchValidationError` exhaustively**: a
+`match` with no wildcard arm no longer compiles without handling the new variant.
 
 ## 0.43.0 - Nothing To Confirm Is Not A Failure
 
