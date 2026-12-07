@@ -98,6 +98,68 @@ may call it "D2's opt-out" any more. The way out is to run the process outside T
   state, or the status bar.** If a run can start in a project that is Restricted, that is a security
   finding: say so first in the request.
 
+## Before slice B, continued: three items ordered in my response to 740
+
+**In this order, each its own commit or commits and its own review request.** 741 is a security
+fix and goes first.
+
+**741: every agent run needs a trusted project.** 740 showed that a configuration-defined profile
+starts in a Restricted project. `to_ai_cli_profile` gives every configured profile
+`NoKnownWorkspaceDiscovery`, with the evidence *"no workspace discovery declared"*. That is the
+fail-open default RFC-010's QA evidence warned of ("first real profiles should make this field
+explicit or fail-closed"). The built-in profile was made fail-closed; configured profiles never
+were. The README, the keyboard reference and *Getting started* all promise that a run needs a grant.
+
+- **The rule, in `AgentRunLaunchValidator::validate`:** a project that is not `Trusted` refuses
+  **every** agent run, whatever the profile's source or declarations. The refusal is the one the
+  built-in profile gets today: the same message, and a `restricted_mode_blocked` record.
+- **The configured profile tells the truth too:** `MayDiscoverWorkspaceFiles`, with evidence that
+  says nothing was declared, so it is assumed. The launch summary then stops claiming a
+  declaration nobody made.
+- **Trace every route that starts an agent run to the validator,** from the call-graph root: the
+  configured profile, the built-in one, `Managed` and the adapter path. Show the calls. A route
+  that does not pass through it is the finding to report first.
+- **Tests:** a configured profile in a Restricted project is refused through the real shell path,
+  and writes the record; the same profile in a trusted project launches. **Ablation:** remove the
+  trust check, and the refusal test goes red.
+- **Existing tests whose expectations change:** name each, with the old expectation, the new one,
+  and why the new one is right, verified before you change it.
+- **Not yours:** the public text. I correct it against your result.
+
+**742: trust persists across a restart.** 740 found the cause: the recent-projects cache is written
+once, at startup, and a grant or a revoke never writes it. The audit store can only demote on
+restore.
+
+- **Save the recent-projects state when trust changes,** on grant and on revoke, through the same
+  writer the startup uses.
+- **Keep both checks on restore:** the cache says `Trusted`, **and** the audit store's newest
+  applied trust row is a grant. Do not add promotion from the audit store alone. Two independent
+  records must agree before trust comes back, and either one can withhold it.
+- **The startup write:** report whether it can overwrite a newer cache, and fix it if it can.
+- **Tests:** grant, then a restart through the real load path, gives `Trusted`; revoke, then a
+  restart, gives `Restricted`. **Ablation:** skip the save, and the grant test goes red. Then one
+  real run in a nested compositor: grant, close the window, relaunch, and capture `Trusted`.
+
+**743: a modal body scrolls by keyboard** (scheduled by the owner, 2026-12-07). The `0.43.0` work
+order's open item: at 150% in a 760×560 window, the close dialog's body is cut off, and no key
+scrolls it. RFC-081's quit dialog will be the longest modal yet. snora 0.69 confirms the cause: in
+the `iced` 0.14 we both pin, nothing scrolls content that the keyboard moves through.
+
+- **`modal_dialog_box`'s body `scrollable` gets an id,** and while a modal is open, `Up`/`Down`,
+  `PageUp`/`PageDown` and `Home`/`End` scroll it. Use the board's pattern (`shell.rs:2612`, one
+  place no `return` can skip). `Tab`/`Shift+Tab`, `Enter` and `Escape` keep their meanings.
+- **First, check every modal for a key from that list that already has a meaning there.** If one
+  does, stop and report it before changing anything.
+- **Tell the user.** Every modal with a scrollable body shows one more hint line, exactly:
+
+  ```
+  modal-hint-scroll = Up/Down and Page Up/Page Down scroll the text.
+  ```
+
+- **Tests:** a unit test that each key produces the scroll task; **ablation:** drop the key
+  mapping, and it goes red. Then a real capture at 150% in a 760×560 window: the close dialog with
+  a long project path, `End` showing its last line, and `Home` its first.
+
 ## Slice B: the window close
 
 **The code:**
@@ -178,5 +240,6 @@ alone;** propose, and I rule.
 
 - **`applicationShouldTerminate:`,** the finally clean end state for every macOS route, is future
   work, rechecked at each `winit` upgrade (RFC D7).
-- **The modal-body clipping and the keyboard-reach audit** stay with the owner to schedule. The
-  quit dialog is a new modal, so slice B checks it at 150% interface scale and reports what it sees.
+- **The modal-body clipping** is item 743 above, scheduled by the owner on 2026-12-07. **The
+  keyboard-reach audit of every button** stays with the owner to schedule. The quit dialog is a new
+  modal, so slice B still checks it at 150% interface scale and reports what it sees.
