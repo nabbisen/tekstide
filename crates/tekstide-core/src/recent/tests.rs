@@ -596,6 +596,133 @@ fn availability_reports_path_changed() {
     assert_eq!(availability, RecentProjectAvailability::PathChanged);
 }
 
+// --- RFC-081 work order, 742: a trust decision reaches the file ------------
+
+fn trusted(mut project: RecentProject) -> RecentProject {
+    project.trust_state = WorkspaceTrust::Trusted;
+    project
+}
+
+fn another_project() -> RecentProject {
+    RecentProject::new(
+        ProjectId::for_test(2),
+        "another",
+        "/selected/another",
+        "/canonical/another",
+        Timestamp::from_persisted("2026-07-05T00:00:00Z"),
+        WorkspaceTrust::Trusted,
+    )
+}
+
+/// The reason `save_project_entry` exists instead of `save`: this session loaded
+/// its list at its own start, and **another running instance has written since**.
+/// Saving this session's whole list would undo that instance's project and its
+/// grant. The entry is replaced; the other instance's is still there.
+#[test]
+fn save_project_entry_changes_that_entry_and_keeps_what_another_instance_wrote_since() {
+    let (_sandbox, state_dir, mut store) = store_with_backup("entry-keeps-others");
+    assert_eq!(
+        store.load_or_recover().outcome,
+        RecentProjectLoadOutcome::Loaded
+    );
+    store.save(&state_with_one_project()).unwrap();
+    // Another instance, started later, adds a trusted project to the same file.
+    let other_instance = RecentProjectStore::new(AppStatePathProvider::from_state_dir(&state_dir));
+    other_instance
+        .save(&RecentProjectState {
+            state_version: 1,
+            projects: vec![
+                sample_project("/selected/project", "/canonical/project"),
+                another_project(),
+            ],
+        })
+        .unwrap();
+
+    let granted = trusted(sample_project("/selected/project", "/canonical/project"));
+    assert_eq!(
+        store.save_project_entry(granted).expect("a real save"),
+        RecentProjectSave::Written { backup: true }
+    );
+
+    let reloaded = RecentProjectStore::new(AppStatePathProvider::from_state_dir(&state_dir))
+        .load_or_recover()
+        .state;
+    assert_eq!(reloaded.projects.len(), 2, "{reloaded:?}");
+    let by_root = |root: &str| {
+        reloaded
+            .projects
+            .iter()
+            .find(|project| project.canonical_root_path.as_path() == std::path::Path::new(root))
+            .unwrap_or_else(|| panic!("{root} must still be in the file: {reloaded:?}"))
+    };
+    assert_eq!(
+        by_root("/canonical/project").trust_state,
+        WorkspaceTrust::Trusted,
+        "the entry this session changed"
+    );
+    assert_eq!(
+        by_root("/canonical/another"),
+        &another_project(),
+        "the other instance's entry, untouched"
+    );
+}
+
+/// A first grant in a session whose list never reached the disk (no file yet):
+/// the entry becomes the list. This is not damage, and it is the case a user
+/// who has only ever opened a project from the board is in.
+#[test]
+fn save_project_entry_creates_the_file_when_there_is_none_yet() {
+    let (_sandbox, state_dir, mut store) = store_with_backup("entry-creates");
+    assert_eq!(
+        store.load_or_recover().outcome,
+        RecentProjectLoadOutcome::Loaded
+    );
+    assert!(!state_dir.join("recent-projects.json").exists());
+
+    store
+        .save_project_entry(trusted(sample_project(
+            "/selected/project",
+            "/canonical/project",
+        )))
+        .expect("a real save");
+
+    let reloaded = RecentProjectStore::new(AppStatePathProvider::from_state_dir(&state_dir))
+        .load_or_recover()
+        .state;
+    assert_eq!(reloaded.projects.len(), 1);
+    assert_eq!(reloaded.projects[0].trust_state, WorkspaceTrust::Trusted);
+}
+
+/// The file was usable when this session loaded it and is not now. Replacing it
+/// with one entry would destroy what the next start's recovery could use, so
+/// nothing is written -- and the cost is the safe one: the grant is not
+/// remembered, and the project comes back Restricted.
+#[test]
+fn save_project_entry_withholds_rather_than_replacing_a_file_that_became_unreadable() {
+    let (_sandbox, state_dir, mut store) = store_with_backup("entry-withholds");
+    assert_eq!(
+        store.load_or_recover().outcome,
+        RecentProjectLoadOutcome::Loaded
+    );
+    store.save(&state_with_one_project()).unwrap();
+    let live = state_dir.join("recent-projects.json");
+    fs::write(&live, b"damaged since this session started").unwrap();
+
+    let outcome = store
+        .save_project_entry(trusted(sample_project(
+            "/selected/project",
+            "/canonical/project",
+        )))
+        .expect("withholding is not an error");
+
+    assert_eq!(outcome, RecentProjectSave::Withheld);
+    assert_eq!(
+        fs::read(&live).unwrap(),
+        b"damaged since this session started",
+        "the damaged file must be exactly as it was"
+    );
+}
+
 fn sample_project(
     root_path: impl Into<PathBuf>,
     canonical_root_path: impl Into<PathBuf>,

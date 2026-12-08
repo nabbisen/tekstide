@@ -282,6 +282,7 @@ fn boot() -> shell::State {
         interface_scale,
     )
     .with_recent_project_list_repair(recent_projects_repair)
+    .with_recent_project_store(store)
 }
 
 /// Review 520: `boot()`'s own CLI loop is the "last refusal wins" step

@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use super::RecentProjectState;
+use super::{RecentProject, RecentProjectState};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppStatePathProvider {
@@ -341,6 +341,51 @@ impl RecentProjectStore {
         let backup_temp = self.state_file.with_extension("json.bak.tmp");
         let backup = write_state_atomically(&backup_temp, &backup_file, &content).is_ok();
         Ok(RecentProjectSave::Written { backup })
+    }
+
+    /// RFC-081 work order, 742: **changes one project's entry and nothing
+    /// else.** A trust grant or revoke has to reach the file the next start
+    /// restores from, but the session making it holds a list that is only as
+    /// fresh as its own start: another running instance may have granted or
+    /// opened something since. Writing this session's whole list would silently
+    /// undo that, so this reads the file as it is **now**, replaces (or adds)
+    /// the one entry for `changed.canonical_root_path`, and writes the result
+    /// through [`Self::save`] -- the same writer, the same atomic replace, the
+    /// same backup rule.
+    ///
+    /// **Nothing is written** ([`RecentProjectSave::Withheld`]) when the file
+    /// exists and cannot be read or parsed: it was usable when this session
+    /// loaded it, so something has damaged it since, and replacing it with one
+    /// entry would destroy whatever the next start's recovery could have used.
+    /// The consequence is the safe one -- the grant is not remembered and the
+    /// project comes back Restricted. A file that does not exist yet is not
+    /// damage; the entry becomes the whole list.
+    pub fn save_project_entry(
+        &self,
+        changed: RecentProject,
+    ) -> Result<RecentProjectSave, RecentProjectStoreError> {
+        if !self.saving_allowed {
+            return Ok(RecentProjectSave::Withheld);
+        }
+
+        let mut state = match fs::read_to_string(&self.state_file) {
+            Ok(content) => match RecentProjectState::from_json(&content) {
+                Ok(state) => state,
+                Err(_) => return Ok(RecentProjectSave::Withheld),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => RecentProjectState::default(),
+            Err(_) => return Ok(RecentProjectSave::Withheld),
+        };
+
+        match state
+            .projects
+            .iter_mut()
+            .find(|project| project.canonical_root_path == changed.canonical_root_path)
+        {
+            Some(existing) => *existing = changed,
+            None => state.projects.push(changed),
+        }
+        self.save(&state)
     }
 
     fn rename_corrupt_state(&self) -> io::Result<PathBuf> {

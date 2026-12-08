@@ -102,25 +102,21 @@ impl AppState {
             .collect::<Vec<_>>();
 
         for project in &self.projects {
-            upsert_recent_project(
-                &mut projects,
-                RecentProject::with_timestamps(
-                    project.id().clone(),
-                    project.display_name(),
-                    project.root_path().clone(),
-                    project.canonical_root_path().clone(),
-                    Timestamp::from_domain(project.last_opened_at()),
-                    Timestamp::from_domain(project.last_activity_at()),
-                    project.trust_state(),
-                )
-                .with_transcript_capture_declined(project.transcript_capture_declined()),
-            );
+            upsert_recent_project(&mut projects, recent_project_record(project));
         }
 
         RecentProjectState {
             state_version: RECENT_PROJECT_STATE_VERSION,
             projects,
         }
+    }
+
+    /// RFC-081 work order, 742: **one open project's own entry**, exactly as
+    /// [`Self::recent_project_state`] would write it, for a save that must
+    /// change that entry and nothing else (`RecentProjectStore::
+    /// save_project_entry`).
+    pub fn recent_project_record(&self, project_id: &ProjectId) -> Option<RecentProject> {
+        self.project(project_id).map(recent_project_record)
     }
 
     pub fn active_project(&self) -> Option<&ProjectSession> {
@@ -876,6 +872,21 @@ impl AppState {
 pub enum RemoveProjectError {
     ProjectNotFound,
     ProjectIsActive,
+}
+
+/// The one place an open project becomes a `RecentProject`, so the whole-list
+/// save and the one-entry save cannot disagree about what an entry holds.
+fn recent_project_record(project: &ProjectSession) -> RecentProject {
+    RecentProject::with_timestamps(
+        project.id().clone(),
+        project.display_name(),
+        project.root_path().clone(),
+        project.canonical_root_path().clone(),
+        Timestamp::from_domain(project.last_opened_at()),
+        Timestamp::from_domain(project.last_activity_at()),
+        project.trust_state(),
+    )
+    .with_transcript_capture_declined(project.transcript_capture_declined())
 }
 
 fn upsert_recent_project(projects: &mut Vec<RecentProject>, recent_project: RecentProject) {

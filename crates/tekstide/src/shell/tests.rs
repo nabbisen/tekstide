@@ -4429,6 +4429,176 @@ fn declared_to_read_nothing(
     profile
 }
 
+// ---- RFC-081 work order, 742: a trust decision survives a restart ----------
+
+/// What `boot()` does with the recent-projects file, from the same pieces: load
+/// through the store, restore the list into a fresh shell, open the project the
+/// way a command-line argument does (which restores its cached trust), then
+/// build the `State`, whose constructor re-checks every restored `Trusted`
+/// project against the audit store. The store is handed on, as `boot()` hands
+/// it, so a trust change in this session can reach the same file.
+///
+/// The audit store is whichever `test_audit_state_dir` guard the caller holds,
+/// so a grant made in one "session" is visible to the next, as on disk.
+fn restart_through_the_real_load_path(recent_dir: &Path, project_dir: &Path) -> State {
+    let mut store = tekstide_core::project::recent::RecentProjectStore::new(
+        tekstide_core::project::recent::AppStatePathProvider::from_state_dir(recent_dir),
+    );
+    let loaded = store.load_or_recover();
+    let mut app_shell = ApplicationShell::new();
+    app_shell.restore_recent_projects(loaded.state);
+    app_shell
+        .add_project_from_path(project_dir)
+        .expect("a freshly created directory is a valid project root");
+    state_with(app_shell).with_recent_project_store(Some(store))
+}
+
+fn active_trust_label(state: &State) -> &'static str {
+    state
+        .app_shell
+        .state()
+        .active_project()
+        .expect("an open project")
+        .trust_state()
+        .label()
+}
+
+/// What the file says about the project, read the way the next start reads it.
+fn trust_in_the_recent_projects_file(recent_dir: &Path) -> Option<String> {
+    let mut store = tekstide_core::project::recent::RecentProjectStore::new(
+        tekstide_core::project::recent::AppStatePathProvider::from_state_dir(recent_dir),
+    );
+    store
+        .load_or_recover()
+        .state
+        .projects
+        .first()
+        .map(|project| project.trust_state.label().to_owned())
+}
+
+/// 740 found it: the grant dialog says *"for this session and every session
+/// after"*, the owner decided on 2026-08-17 that trust persists, and a project
+/// granted trust came back Restricted at the next start, because the
+/// recent-projects list was written once at boot and a grant never wrote it.
+///
+/// Through the real route (`Ctrl+Alt+U`, `Enter`, `Tab`, `Enter`, the keys a
+/// person presses) and the real load path. The file is read **between** the two
+/// sessions as well, so a red here says whether the save or the restore failed.
+#[test]
+fn a_trust_grant_survives_a_restart_through_the_real_load_path() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742-grant-audit"));
+    let recent_dir = temp_audit_state_dir("742-grant-recent");
+    let project_dir = fresh_project_dir("742-grant-project");
+
+    let mut first = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert_eq!(
+        active_trust_label(&first),
+        "Restricted",
+        "precondition: a project opened for the first time is not trusted"
+    );
+    press_trust_settings_action(&mut first);
+    let _ = super::update(&mut first, Message::ModalFocusNext);
+    let _ = super::update(&mut first, Message::ModalActivate);
+    assert_eq!(
+        active_trust_label(&first),
+        "Trusted",
+        "precondition: the real grant took effect"
+    );
+    drop(first);
+
+    assert_eq!(
+        trust_in_the_recent_projects_file(&recent_dir).as_deref(),
+        Some("Trusted"),
+        "the grant must have reached the file the next start restores from"
+    );
+    let second = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert_eq!(
+        active_trust_label(&second),
+        "Trusted",
+        "a granted project must come back Trusted after a restart"
+    );
+}
+
+/// The other direction, and the one that must never fail open: a revoke is
+/// remembered too. Two independent records agree the project is not trusted --
+/// the file says so (checked directly, since the audit check alone would also
+/// demote and hide a missing save) and so does the newest audit row.
+#[test]
+fn a_trust_revoke_survives_a_restart_through_the_real_load_path() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742-revoke-audit"));
+    let recent_dir = temp_audit_state_dir("742-revoke-recent");
+    let project_dir = fresh_project_dir("742-revoke-project");
+
+    let mut first = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    press_trust_settings_action(&mut first);
+    let _ = super::update(&mut first, Message::ModalFocusNext);
+    let _ = super::update(&mut first, Message::ModalActivate);
+    drop(first);
+    let mut second = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert_eq!(
+        active_trust_label(&second),
+        "Trusted",
+        "precondition: the grant came back, so the revoke below has something to revoke"
+    );
+
+    press_trust_settings_action(&mut second);
+    assert_eq!(
+        active_trust_label(&second),
+        "Revoked",
+        "precondition: the real revoke took effect (a revoked project is its own state, \
+         and is restricted)"
+    );
+    drop(second);
+
+    assert_eq!(
+        trust_in_the_recent_projects_file(&recent_dir).as_deref(),
+        Some("Revoked"),
+        "the revoke must have reached the file, not only the audit store"
+    );
+    let third = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert!(
+        tekstide_core::security::is_restricted_mode(
+            third
+                .app_shell
+                .state()
+                .active_project()
+                .unwrap()
+                .trust_state()
+        ),
+        "a revoked project must stay restricted after a restart, and is {}",
+        active_trust_label(&third)
+    );
+    assert_ne!(active_trust_label(&third), "Trusted");
+}
+
+/// **Two records must agree.** The audit store says the project was granted
+/// (and not revoked), but the file does not say Trusted -- it is gone here --
+/// and the project comes back Restricted. Promotion from the audit store alone
+/// would be the failure the order forbids: one record, which anything that can
+/// write the audit file could forge, deciding by itself.
+#[test]
+fn the_audit_store_alone_never_restores_trust() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742-audit-alone-audit"));
+    let recent_dir = temp_audit_state_dir("742-audit-alone-recent");
+    let project_dir = fresh_project_dir("742-audit-alone-project");
+
+    let mut first = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    press_trust_settings_action(&mut first);
+    let _ = super::update(&mut first, Message::ModalFocusNext);
+    let _ = super::update(&mut first, Message::ModalActivate);
+    assert_eq!(active_trust_label(&first), "Trusted");
+    drop(first);
+    std::fs::remove_file(recent_dir.join("recent-projects.json"))
+        .expect("the grant must have written the file this test now removes");
+
+    let second = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert_eq!(
+        active_trust_label(&second),
+        "Restricted",
+        "the audit store's grant alone must not bring trust back"
+    );
+}
+
 fn state_with_a_real_project(label: &str) -> (State, tekstide_core::project::ProjectId) {
     let mut app_shell = ApplicationShell::new();
     let project_dir = fresh_project_dir(label);

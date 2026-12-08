@@ -1275,6 +1275,12 @@ pub struct State {
     /// `recent-projects.json` could not be read. Never persisted, so a later
     /// start with a readable file has `None` and shows nothing.
     recent_project_list_repair: Option<RecentProjectListRepair>,
+    /// RFC-081 work order, 742: the writer `boot()` saved the recent-projects
+    /// list with, kept so a trust grant or revoke can reach the same file.
+    /// `None` when the state directory could not be resolved (nothing is
+    /// persisted then, exactly as at boot) and in every test that does not
+    /// attach one.
+    recent_project_store: Option<tekstide_core::project::recent::RecentProjectStore>,
     /// RFC-049, response 385: what the last retention cleanup removed, for the
     /// project board to say so. `None` until a cleanup removes something or
     /// fails at something.
@@ -1681,6 +1687,7 @@ impl State {
             configuration,
             transcript_disk_usage,
             recent_project_list_repair: None,
+            recent_project_store: None,
             transcript_cleanup_notice: None,
             containment_notice: None,
             audited_agent_runs: std::collections::HashMap::new(),
@@ -1722,6 +1729,18 @@ impl State {
     /// since, so `transcript_disk_usage.total_bytes` here is exactly "what was on
     /// disk before this start". The notice renders that number for the rest of
     /// the session, never the live one.
+    /// RFC-081 work order, 742: hands the state the store `boot()` already
+    /// loaded and saved through, so `persist_recent_project_after_trust_change`
+    /// writes with the same flags (whether saving is allowed, whether this
+    /// session's list came from a real load) the startup write used.
+    pub(crate) fn with_recent_project_store(
+        mut self,
+        store: Option<tekstide_core::project::recent::RecentProjectStore>,
+    ) -> Self {
+        self.recent_project_store = store;
+        self
+    }
+
     pub(crate) fn with_recent_project_list_repair(
         mut self,
         reset: Option<RecentProjectListRepair>,
@@ -12571,6 +12590,39 @@ fn apply_workspace_trust_grant(state: &mut State, modal: &TrustGrantModal) {
     if let Some(project) = state.app_shell.state_mut().project_mut(&modal.project_id) {
         let _ = audit.grant_project_trust(project);
     }
+    persist_recent_project_after_trust_change(state, &modal.project_id);
+}
+
+/// RFC-081 work order, 742: **a grant or a revoke reaches the file the next
+/// start restores from.** Until now the recent-projects list was written once,
+/// at boot, so a project granted trust during a session was written down as
+/// Restricted at the *next* boot's start and came back Restricted, against the
+/// grant dialog's own promise ("this session and every session after").
+///
+/// It writes **only that project's entry** (`save_project_entry`), read-merged
+/// against the file as it is now, so a second running instance's grants and
+/// projects are not undone by this session's older list. It saves whatever the
+/// project's trust state **is** after the audit call, not what the handler
+/// hoped for: a grant the audit store refused leaves the project Restricted
+/// and writes Restricted, which is what the cache must say.
+///
+/// A save that fails never undoes the change: the session stays as granted or
+/// revoked, and the cost of the failure is the safe one -- the next start
+/// finds Restricted. It is reported on stderr, the same place `boot()` reports
+/// its own recent-projects write.
+fn persist_recent_project_after_trust_change(
+    state: &mut State,
+    project_id: &tekstide_core::project::ProjectId,
+) {
+    let Some(store) = state.recent_project_store.as_ref() else {
+        return;
+    };
+    let Some(record) = state.app_shell.state().recent_project_record(project_id) else {
+        return;
+    };
+    if let Err(error) = store.save_project_entry(record) {
+        eprintln!("tekstide: could not remember this trust decision for the next start: {error}");
+    }
 }
 
 /// RFC-032: `Message::RevokeWorkspaceTrust`'s handler -- the direct,
@@ -12608,6 +12660,7 @@ fn revoke_workspace_trust(state: &mut State) {
     if let Some(project) = state.app_shell.state_mut().project_mut(&project_id) {
         let _ = audit.revoke_project_trust(project);
     }
+    persist_recent_project_after_trust_change(state, &project_id);
 }
 
 /// RFC-033 PR-033-B: `Message::ToggleTranscriptCaptureDeclined`'s
