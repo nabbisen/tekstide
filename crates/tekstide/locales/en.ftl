@@ -1031,6 +1031,13 @@ trust-settings-current-state = Current state: { $state ->
 trust-settings-grant-button = Grant Trust…
 trust-settings-revoke-button = Revoke Trust
 
+# RFC-081 work order, 742 round 2: shown under the control, for the project,
+# when the latest change to it did not reach the recent-projects file. The
+# revoke line is worded as it is because a revoke whose audit record AND file
+# save both failed would be restored as Trusted by the next start.
+trust-settings-grant-not-saved = Trust is granted for this session only. It could not be saved, so the next start will open this project Restricted.
+trust-settings-revoke-not-saved = Trust is revoked, but the change could not be saved. If this project shows Trusted after the next start, revoke it again.
+
 # RFC-033 PR-033-B: "for future runs" is load-bearing, not decoration --
 # what-purge-must-remove.md requires declining future capture to never
 # read as deleting transcripts that already exist. This setting is
@@ -1042,6 +1049,8 @@ trust-settings-capture-current-state = Transcript capture: { $state ->
 }
 trust-settings-capture-decline-button = Decline Future Capture
 trust-settings-capture-allow-button = Allow Future Capture
+trust-settings-capture-decline-not-saved = Capture is declined for this session only. It could not be saved, so the next start will capture this project's runs again.
+trust-settings-capture-allow-not-saved = Capture is allowed for this session only. It could not be saved, so the next start will decline capture for this project again.
 
 # RFC-033 PR-033-C: `transcript_local_data_summary`'s own framing --
 # "a user deciding whether to purge needs to see what is retained."

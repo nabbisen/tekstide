@@ -1281,6 +1281,14 @@ pub struct State {
     /// persisted then, exactly as at boot) and in every test that does not
     /// attach one.
     recent_project_store: Option<tekstide_core::project::recent::RecentProjectStore>,
+    /// RFC-081 work order, 742 round 2: **the latest change to a project's
+    /// trust or capture setting that did not reach the recent-projects file**,
+    /// per project, so Trust Settings can say so. One entry per project: the
+    /// line belongs to the latest unsaved change, and any later successful
+    /// save of that project's entry removes it (the file then holds
+    /// everything the session knows).
+    unsaved_project_changes:
+        std::collections::HashMap<tekstide_core::project::ProjectId, UnsavedProjectChange>,
     /// RFC-049, response 385: what the last retention cleanup removed, for the
     /// project board to say so. `None` until a cleanup removes something or
     /// fails at something.
@@ -1688,6 +1696,7 @@ impl State {
             transcript_disk_usage,
             recent_project_list_repair: None,
             recent_project_store: None,
+            unsaved_project_changes: std::collections::HashMap::new(),
             transcript_cleanup_notice: None,
             containment_notice: None,
             audited_agent_runs: std::collections::HashMap::new(),
@@ -12590,39 +12599,119 @@ fn apply_workspace_trust_grant(state: &mut State, modal: &TrustGrantModal) {
     if let Some(project) = state.app_shell.state_mut().project_mut(&modal.project_id) {
         let _ = audit.grant_project_trust(project);
     }
-    persist_recent_project_after_trust_change(state, &modal.project_id);
+    persist_recent_project_entry(state, &modal.project_id, UnsavedProjectChange::GrantTrust);
 }
 
-/// RFC-081 work order, 742: **a grant or a revoke reaches the file the next
-/// start restores from.** Until now the recent-projects list was written once,
+/// RFC-081 work order, 742 round 2: the four changes to a project's saved
+/// entry that a person makes in Trust Settings, named so that the line telling
+/// them one was **not saved** can say which, and what the next start will do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UnsavedProjectChange {
+    GrantTrust,
+    RevokeTrust,
+    DeclineCapture,
+    AllowCapture,
+}
+
+impl UnsavedProjectChange {
+    /// The catalog key of the line for this change (`en.ftl`).
+    fn catalog_key(self) -> &'static str {
+        match self {
+            Self::GrantTrust => "trust-settings-grant-not-saved",
+            Self::RevokeTrust => "trust-settings-revoke-not-saved",
+            Self::DeclineCapture => "trust-settings-capture-decline-not-saved",
+            Self::AllowCapture => "trust-settings-capture-allow-not-saved",
+        }
+    }
+
+    /// Whether the line belongs under the trust control (`true`) or under the
+    /// capture control (`false`).
+    fn is_about_trust(self) -> bool {
+        matches!(self, Self::GrantTrust | Self::RevokeTrust)
+    }
+
+    /// Whether the change **took effect in the session**. A grant the audit
+    /// store refused leaves the project Restricted, and "Trust is granted for
+    /// this session only" would then be false; the save still writes what the
+    /// project is, but no line is shown for a change that did not happen.
+    fn took_effect(self, project: &tekstide_core::project::ProjectSession) -> bool {
+        match self {
+            Self::GrantTrust => {
+                project.trust_state() == tekstide_core::project::WorkspaceTrust::Trusted
+            }
+            Self::RevokeTrust => {
+                project.trust_state() != tekstide_core::project::WorkspaceTrust::Trusted
+            }
+            Self::DeclineCapture => project.transcript_capture_declined(),
+            Self::AllowCapture => !project.transcript_capture_declined(),
+        }
+    }
+}
+
+/// RFC-081 work order, 742: **a change to a project's saved entry reaches the
+/// file the next start restores from** -- a trust grant or revoke, and (round
+/// 2) the capture setting. Until 742 the recent-projects list was written once,
 /// at boot, so a project granted trust during a session was written down as
 /// Restricted at the *next* boot's start and came back Restricted, against the
-/// grant dialog's own promise ("this session and every session after").
+/// grant dialog's own promise ("this session and every session after"); and
+/// the "Decline Future Capture" choice, a privacy setting, was forgotten at
+/// every restart.
 ///
 /// It writes **only that project's entry** (`save_project_entry`), read-merged
 /// against the file as it is now, so a second running instance's grants and
 /// projects are not undone by this session's older list. It saves whatever the
-/// project's trust state **is** after the audit call, not what the handler
-/// hoped for: a grant the audit store refused leaves the project Restricted
-/// and writes Restricted, which is what the cache must say.
+/// project's state **is** after the change, not what the handler hoped for: a
+/// grant the audit store refused leaves the project Restricted and writes
+/// Restricted, which is what the cache must say.
 ///
-/// A save that fails never undoes the change: the session stays as granted or
-/// revoked, and the cost of the failure is the safe one -- the next start
-/// finds Restricted. It is reported on stderr, the same place `boot()` reports
-/// its own recent-projects write.
-fn persist_recent_project_after_trust_change(
+/// A save that fails never undoes the change: the session stays as granted,
+/// revoked, declined or allowed. **The user is told** (`unsaved_project_changes`,
+/// shown on Trust Settings) whenever the entry was not written -- no store,
+/// `Withheld`, or an error -- and a later successful save of the entry clears
+/// the line. An error is also reported on stderr, the same place `boot()`
+/// reports its own recent-projects write.
+fn persist_recent_project_entry(
     state: &mut State,
     project_id: &tekstide_core::project::ProjectId,
+    change: UnsavedProjectChange,
 ) {
-    let Some(store) = state.recent_project_store.as_ref() else {
-        return;
-    };
     let Some(record) = state.app_shell.state().recent_project_record(project_id) else {
         return;
     };
-    if let Err(error) = store.save_project_entry(record) {
-        eprintln!("tekstide: could not remember this trust decision for the next start: {error}");
+    let written = match state.recent_project_store.as_ref() {
+        None => false,
+        Some(store) => match store.save_project_entry(record) {
+            Ok(tekstide_core::project::recent::RecentProjectSave::Written { .. }) => true,
+            Ok(tekstide_core::project::recent::RecentProjectSave::Withheld) => false,
+            Err(error) => {
+                eprintln!(
+                    "tekstide: could not save this project's settings for the next start: {error}"
+                );
+                false
+            }
+        },
+    };
+    let took_effect = state
+        .app_shell
+        .state()
+        .project(project_id)
+        .is_some_and(|project| change.took_effect(project));
+    if written || !took_effect {
+        state.unsaved_project_changes.remove(project_id);
+    } else {
+        state
+            .unsaved_project_changes
+            .insert(project_id.clone(), change);
     }
+}
+
+/// RFC-081 work order, 742 round 2: the line Trust Settings shows for the
+/// active project's latest unsaved change, if there is one, with the change
+/// (so the view can put it under the right control).
+fn trust_settings_unsaved_change_line(state: &State) -> Option<(UnsavedProjectChange, String)> {
+    let project_id = state.app_shell.state().active_project()?.id();
+    let change = *state.unsaved_project_changes.get(project_id)?;
+    Some((change, state.catalog.get(change.catalog_key())))
 }
 
 /// RFC-032: `Message::RevokeWorkspaceTrust`'s handler -- the direct,
@@ -12660,7 +12749,7 @@ fn revoke_workspace_trust(state: &mut State) {
     if let Some(project) = state.app_shell.state_mut().project_mut(&project_id) {
         let _ = audit.revoke_project_trust(project);
     }
-    persist_recent_project_after_trust_change(state, &project_id);
+    persist_recent_project_entry(state, &project_id, UnsavedProjectChange::RevokeTrust);
 }
 
 /// RFC-033 PR-033-B: `Message::ToggleTranscriptCaptureDeclined`'s
@@ -12694,6 +12783,17 @@ fn toggle_transcript_capture_declined(state: &mut State) {
     };
     let declined = project.transcript_capture_declined();
     project.set_transcript_capture_declined(!declined);
+    // RFC-081 work order, 742 round 2: a privacy setting that was forgotten at
+    // every restart (since 0.12.0). Saved the same way a trust change is.
+    persist_recent_project_entry(
+        state,
+        &project_id,
+        if declined {
+            UnsavedProjectChange::AllowCapture
+        } else {
+            UnsavedProjectChange::DeclineCapture
+        },
+    );
 }
 
 /// RFC-033 PR-033-C: `TranscriptLocalDataSummary`'s first real caller on
@@ -13601,6 +13701,15 @@ fn trust_settings_view(state: &State) -> Element<'_, Message> {
             .into(),
         );
     }
+    // RFC-081 work order, 742 round 2: the latest change that did not reach
+    // the file, under the control it belongs to.
+    let unsaved = trust_settings_unsaved_change_line(state);
+    if let Some((_, line)) = unsaved
+        .as_ref()
+        .filter(|(change, _)| change.is_about_trust())
+    {
+        lines.push(text(line.clone()).size(state.theme.font_size_body()).into());
+    }
 
     // RFC-033 PR-033-B: always rendered, regardless of `is_trusted` --
     // unlike the trust action above, capture is a per-project
@@ -13630,6 +13739,12 @@ fn trust_settings_view(state: &State) -> Element<'_, Message> {
         .on_press(Message::ToggleTranscriptCaptureDeclined)
         .into(),
     );
+    if let Some((_, line)) = unsaved
+        .as_ref()
+        .filter(|(change, _)| !change.is_about_trust())
+    {
+        lines.push(text(line.clone()).size(state.theme.font_size_body()).into());
+    }
 
     // RFC-033 PR-033-C: `transcript_local_data_summary`'s real caller --
     // a user deciding whether to purge needs to see what is retained

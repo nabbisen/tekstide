@@ -4599,6 +4599,255 @@ fn the_audit_store_alone_never_restores_trust() {
     );
 }
 
+fn toggle_capture(state: &mut State) {
+    let _ = super::update(state, Message::ToggleTranscriptCaptureDeclined);
+}
+
+fn capture_is_declined(state: &State) -> bool {
+    state
+        .app_shell
+        .state()
+        .active_project()
+        .expect("an open project")
+        .transcript_capture_declined()
+}
+
+fn grant_through_the_real_route(state: &mut State) {
+    press_trust_settings_action(state);
+    let _ = super::update(state, Message::ModalFocusNext);
+    let _ = super::update(state, Message::ModalActivate);
+}
+
+/// The line Trust Settings shows for the active project's latest unsaved
+/// change, as text (what the view puts on the screen).
+fn unsaved_line(state: &State) -> Option<String> {
+    super::trust_settings_unsaved_change_line(state).map(|(_, line)| line)
+}
+
+/// Damaged after this session loaded it, so every save the session tries is
+/// withheld (`RecentProjectStore::save_project_entry`).
+fn damage_the_recent_projects_file(recent_dir: &Path) {
+    std::fs::write(
+        recent_dir.join("recent-projects.json"),
+        b"damaged since this session started",
+    )
+    .expect("the scratch state directory is writable");
+}
+
+/// Gone, so the next save creates it again: a later *successful* save.
+fn repair_the_recent_projects_file(recent_dir: &Path) {
+    std::fs::remove_file(recent_dir.join("recent-projects.json"))
+        .expect("the damaged file this test wrote is there to remove");
+}
+
+/// "Decline Future Capture" is a privacy setting, and it was forgotten at
+/// every restart since 0.12.0: the toggle changed memory only. Through the
+/// real load path, as the trust tests are.
+#[test]
+fn declining_capture_survives_a_restart_through_the_real_load_path() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742r2-decline-audit"));
+    let recent_dir = temp_audit_state_dir("742r2-decline-recent");
+    let project_dir = fresh_project_dir("742r2-decline-project");
+
+    let mut first = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert!(
+        !capture_is_declined(&first),
+        "precondition: capture starts on"
+    );
+    toggle_capture(&mut first);
+    assert!(
+        capture_is_declined(&first),
+        "precondition: the toggle declined it"
+    );
+    drop(first);
+
+    let second = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert!(
+        capture_is_declined(&second),
+        "a declined capture choice must survive a restart"
+    );
+}
+
+/// The reverse: allowing capture again is remembered too, or the next start
+/// would silently put the project back to declined.
+#[test]
+fn allowing_capture_again_survives_a_restart_through_the_real_load_path() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742r2-allow-audit"));
+    let recent_dir = temp_audit_state_dir("742r2-allow-recent");
+    let project_dir = fresh_project_dir("742r2-allow-project");
+
+    let mut first = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    toggle_capture(&mut first);
+    drop(first);
+    let mut second = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert!(
+        capture_is_declined(&second),
+        "precondition: the decline came back, so there is something to allow again"
+    );
+    toggle_capture(&mut second);
+    assert!(
+        !capture_is_declined(&second),
+        "precondition: the toggle allowed it"
+    );
+    drop(second);
+
+    let third = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert!(
+        !capture_is_declined(&third),
+        "allowing capture again must survive a restart"
+    );
+}
+
+/// Saving one setting must not undo another that is saved in the same entry.
+#[test]
+fn a_capture_choice_and_a_trust_grant_do_not_undo_each_other_across_a_restart() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742r2-both-audit"));
+    let recent_dir = temp_audit_state_dir("742r2-both-recent");
+    let project_dir = fresh_project_dir("742r2-both-project");
+
+    let mut first = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    toggle_capture(&mut first);
+    grant_through_the_real_route(&mut first);
+    drop(first);
+
+    let second = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert_eq!(active_trust_label(&second), "Trusted");
+    assert!(capture_is_declined(&second));
+}
+
+/// The grant dialog promises "every session after". When the file cannot be
+/// written, the user is told on Trust Settings, in the order's exact words, and
+/// a later successful save of the entry takes the line away.
+#[test]
+fn a_grant_that_could_not_be_saved_says_so_and_a_later_save_clears_it() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742r2-grant-line-audit"));
+    let recent_dir = temp_audit_state_dir("742r2-grant-line-recent");
+    let project_dir = fresh_project_dir("742r2-grant-line-project");
+
+    let mut state = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert_eq!(
+        unsaved_line(&state),
+        None,
+        "precondition: nothing to say yet"
+    );
+    damage_the_recent_projects_file(&recent_dir);
+    grant_through_the_real_route(&mut state);
+    assert_eq!(
+        active_trust_label(&state),
+        "Trusted",
+        "precondition: the grant took effect in the session"
+    );
+    assert_eq!(
+        unsaved_line(&state).as_deref(),
+        Some(
+            "Trust is granted for this session only. It could not be saved, so the next start \
+             will open this project Restricted."
+        )
+    );
+
+    repair_the_recent_projects_file(&recent_dir);
+    toggle_capture(&mut state);
+    assert_eq!(
+        unsaved_line(&state),
+        None,
+        "a later successful save of the entry must clear the line"
+    );
+}
+
+/// The one dangerous path: a revoke that is not saved. The line says what to do
+/// if the next start brings trust back.
+#[test]
+fn a_revoke_that_could_not_be_saved_says_so() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742r2-revoke-line-audit"));
+    let recent_dir = temp_audit_state_dir("742r2-revoke-line-recent");
+    let project_dir = fresh_project_dir("742r2-revoke-line-project");
+
+    let mut state = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    grant_through_the_real_route(&mut state);
+    assert_eq!(
+        unsaved_line(&state),
+        None,
+        "precondition: the grant was saved, so there is no line"
+    );
+    damage_the_recent_projects_file(&recent_dir);
+    press_trust_settings_action(&mut state);
+    assert_eq!(
+        active_trust_label(&state),
+        "Revoked",
+        "precondition: the revoke took effect in the session"
+    );
+    assert_eq!(
+        unsaved_line(&state).as_deref(),
+        Some(
+            "Trust is revoked, but the change could not be saved. If this project shows Trusted \
+             after the next start, revoke it again."
+        )
+    );
+
+    repair_the_recent_projects_file(&recent_dir);
+    toggle_capture(&mut state);
+    assert_eq!(unsaved_line(&state), None);
+}
+
+/// Both directions of the capture setting, each with its own words.
+#[test]
+fn a_capture_change_that_could_not_be_saved_says_so() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742r2-capture-line-audit"));
+    let recent_dir = temp_audit_state_dir("742r2-capture-line-recent");
+    let project_dir = fresh_project_dir("742r2-capture-line-project");
+
+    let mut state = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    damage_the_recent_projects_file(&recent_dir);
+    toggle_capture(&mut state);
+    assert_eq!(
+        unsaved_line(&state).as_deref(),
+        Some(
+            "Capture is declined for this session only. It could not be saved, so the next start \
+             will capture this project's runs again."
+        )
+    );
+    toggle_capture(&mut state);
+    assert_eq!(
+        unsaved_line(&state).as_deref(),
+        Some(
+            "Capture is allowed for this session only. It could not be saved, so the next start \
+             will decline capture for this project again."
+        ),
+        "the line belongs to the latest unsaved change"
+    );
+}
+
+/// "No store" is not written either: a state directory that could not be
+/// resolved at boot means nothing is persisted, and the user is told.
+#[test]
+fn with_no_store_a_change_is_not_saved_and_says_so() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742r2-nostore-audit"));
+    let (mut state, _project_id) = state_with_a_real_project("742r2-nostore-project");
+    assert!(state.recent_project_store.is_none());
+
+    toggle_capture(&mut state);
+
+    assert!(unsaved_line(&state).is_some());
+}
+
+/// A grant the audit store refused leaves the project Restricted. Telling the
+/// user "Trust is granted for this session only" would be false, so no line
+/// is shown for a change that did not happen.
+#[test]
+fn no_line_is_shown_for_a_change_that_did_not_take_effect() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742r2-noeffect-audit"));
+    let (mut state, project_id) = state_with_a_real_project("742r2-noeffect-project");
+    assert_eq!(active_trust_label(&state), "Restricted");
+
+    super::persist_recent_project_entry(
+        &mut state,
+        &project_id,
+        super::UnsavedProjectChange::GrantTrust,
+    );
+
+    assert_eq!(unsaved_line(&state), None);
+}
+
 fn state_with_a_real_project(label: &str) -> (State, tekstide_core::project::ProjectId) {
     let mut app_shell = ApplicationShell::new();
     let project_dir = fresh_project_dir(label);
