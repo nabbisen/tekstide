@@ -3900,9 +3900,69 @@ fn a_real_workspace_discovery_refusal_writes_a_real_restricted_mode_blocked_reco
 /// this same producer's own separate proof, above; this test's job is
 /// the narrower discrimination property.
 #[test]
-fn a_restricted_mode_blocked_record_appears_only_for_workspace_discovery_refusals() {
+fn a_restricted_mode_blocked_record_appears_for_trust_refusals_and_only_for_them() {
     let _audit_state_dir =
         test_audit_state_dir(&temp_audit_state_dir("restricted-mode-discrimination"));
+    // 741 round 2: ProjectNotTrusted -> a record appears, with the same symbol
+    // the discovery refusal gets. This is the only test that reaches the shell's
+    // `ProjectNotTrusted` arms: the route test accepts either variant and, with
+    // every real profile now assumed to read the workspace, reaches the
+    // discovery one. The profile here **declares** it reads nothing, which is
+    // the one shape that passes every earlier check and meets the final gate.
+    {
+        let (mut state, project_id) =
+            state_with_a_real_project("restricted-mode-discrimination-not-trusted");
+        let mut profile = tekstide_core::agent::AiCliProfile::new(
+            "discrimination-declared-safe",
+            "Discrimination Fixture (declares it reads nothing)",
+            tekstide_core::agent::AiCliProfileSource::BuiltIn,
+            tekstide_core::agent::AiCliExecutable::Absolute {
+                path: transcript_marker_script_path(),
+                provenance: tekstide_core::agent::AiCliExecutableProvenance::SystemPathReviewed,
+            },
+            tekstide_core::domain::AgentCompatibilityLevel::Supervised,
+        );
+        profile.workspace_discovery_policy =
+            tekstide_core::agent::AiCliWorkspaceDiscoveryPolicy::DisabledByLaunch {
+                evidence: "test fixture: declares it reads no workspace files".to_owned(),
+            };
+        let refusal = attempt_agent_run_launch_with_profile(&mut state, profile).expect_err(
+            "an untrusted project must refuse even a profile that declares itself safe",
+        );
+        assert!(
+            matches!(
+                refusal,
+                AgentRunLaunchRefusal::Validation(
+                    tekstide_core::agent::AgentRunLaunchValidationError::ProjectNotTrusted { .. }
+                )
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(
+            super::agent_run_launch_refusal_symbol(&refusal),
+            "workspace-blocked",
+            "the user is told to grant trust, in the words every trust refusal gets"
+        );
+
+        super::record_restricted_mode_blocked_if_applicable(&mut state, &refusal);
+
+        let audit_store =
+            open_real_audit_store(&state.app_shell).expect("the real audit store must open");
+        let records = audit_store
+            .query(&tekstide_core::audit::AuditQuery {
+                project_id: Some(project_id.clone()),
+                family: Some(tekstide_core::audit::AuditEventFamily::RestrictedModeBlocked),
+                ..tekstide_core::audit::AuditQuery::latest(50)
+            })
+            .expect("querying the real audit store must succeed")
+            .records
+            .len();
+        assert_eq!(
+            records, 1,
+            "ProjectNotTrusted must produce exactly one RestrictedModeBlocked record"
+        );
+    }
+
     // WorkspaceDiscoveryBlocked -> a record appears.
     {
         let (mut state, project_id) =
@@ -3966,7 +4026,7 @@ fn a_restricted_mode_blocked_record_appears_only_for_workspace_discovery_refusal
             .unwrap();
 
         let empty_lookup_dir = fresh_project_dir("restricted-mode-discrimination-empty-bin");
-        let profile = tekstide_core::agent::AiCliProfile::new(
+        let profile = declared_to_read_nothing(tekstide_core::agent::AiCliProfile::new(
             "discrimination-absent-ai-cli",
             "Discrimination Fixture (absent)",
             tekstide_core::agent::AiCliProfileSource::BuiltIn,
@@ -3978,7 +4038,7 @@ fn a_restricted_mode_blocked_record_appears_only_for_workspace_discovery_refusal
                 provenance: tekstide_core::agent::AiCliExecutableProvenance::SystemPathReviewed,
             },
             tekstide_core::domain::AgentCompatibilityLevel::Supervised,
-        );
+        ));
         let refusal = attempt_agent_run_launch_with_profile(&mut state, profile)
             .expect_err("an executable that genuinely does not exist must be refused");
         assert!(matches!(
@@ -4351,6 +4411,22 @@ fn a_configured_profile_in_a_restricted_project_is_refused_through_the_real_rout
         project.agent_runs()[0].status,
         tekstide_core::domain::AgentRunStatus::Running
     );
+}
+
+/// 741 round 2: `AiCliProfile::new` fails closed -- a profile that does not say
+/// what it reads is assumed to read the workspace, and a Restricted project
+/// refuses it at the discovery gate before any executable is looked for. A test
+/// whose subject is *that executable refusal* says so explicitly, as the
+/// built-in Claude Code profile and the core tests' `built_in_profile` do not
+/// need to, because they declare it themselves.
+fn declared_to_read_nothing(
+    mut profile: tekstide_core::agent::AiCliProfile,
+) -> tekstide_core::agent::AiCliProfile {
+    profile.workspace_discovery_policy =
+        tekstide_core::agent::AiCliWorkspaceDiscoveryPolicy::DisabledByLaunch {
+            evidence: "test fixture: declares it reads no workspace files".to_owned(),
+        };
+    profile
 }
 
 fn state_with_a_real_project(label: &str) -> (State, tekstide_core::project::ProjectId) {
@@ -5374,7 +5450,7 @@ fn agent_run_launch_refusal_text_does_not_claim_nothing_was_found_for_a_non_exec
     let candidate = lookup_dir.join("present-but-not-runnable-cli");
     std::fs::write(&candidate, b"#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let profile = tekstide_core::agent::AiCliProfile::new(
+    let profile = declared_to_read_nothing(tekstide_core::agent::AiCliProfile::new(
         "present-but-not-runnable-cli",
         "Present But Not Runnable",
         tekstide_core::agent::AiCliProfileSource::BuiltIn,
@@ -5386,7 +5462,7 @@ fn agent_run_launch_refusal_text_does_not_claim_nothing_was_found_for_a_non_exec
             provenance: tekstide_core::agent::AiCliExecutableProvenance::SystemPathReviewed,
         },
         tekstide_core::domain::AgentCompatibilityLevel::Supervised,
-    );
+    ));
 
     let refusal = attempt_agent_run_launch_with_profile(&mut state, profile)
         .expect_err("a file without an exec bit must be refused");
@@ -5426,7 +5502,7 @@ fn agent_run_launch_refusal_text_renders_the_not_found_reason_honestly() {
     let mut state = state_with(app_shell);
 
     let empty_lookup_dir = fresh_project_dir("agent-run-not-found-empty-bin");
-    let profile = tekstide_core::agent::AiCliProfile::new(
+    let profile = declared_to_read_nothing(tekstide_core::agent::AiCliProfile::new(
         "definitely-absent-ai-cli",
         "Definitely Absent AI CLI",
         tekstide_core::agent::AiCliProfileSource::BuiltIn,
@@ -5438,7 +5514,7 @@ fn agent_run_launch_refusal_text_renders_the_not_found_reason_honestly() {
             provenance: tekstide_core::agent::AiCliExecutableProvenance::SystemPathReviewed,
         },
         tekstide_core::domain::AgentCompatibilityLevel::Supervised,
-    );
+    ));
 
     let refusal = attempt_agent_run_launch_with_profile(&mut state, profile)
         .expect_err("an executable that genuinely does not exist must be refused");

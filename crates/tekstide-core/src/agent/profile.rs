@@ -34,8 +34,14 @@ impl AiCliProfile {
             compatibility_level,
             prompt_policy: AiCliPromptPolicy::Interactive,
             environment_policy: AiCliEnvironmentPolicy::Minimal,
-            workspace_discovery_policy: AiCliWorkspaceDiscoveryPolicy::NoKnownWorkspaceDiscovery {
-                evidence: "profile does not declare workspace-local discovery".to_owned(),
+            // 741 round 2: fails closed. A profile that reads nothing must
+            // *say* so; one that says nothing is assumed to read the workspace.
+            // The launch validator's final trust gate already refuses it in a
+            // Restricted project either way, but a default that is only
+            // harmless because a later check catches it is not clean.
+            workspace_discovery_policy: AiCliWorkspaceDiscoveryPolicy::MayDiscoverWorkspaceFiles {
+                summary: "profile does not declare what it reads, so it is assumed to read workspace files"
+                    .to_owned(),
             },
             adapter_capabilities: AiCliAdapterCapabilities::default(),
             transcript_policy: TranscriptPrivacyPolicy::metadata_only_until_retention_ready(),
