@@ -150,6 +150,11 @@ a dated round-2 heading in the same review request, `741-…md`.
 - **Not ordered:** the `WorkspaceLocal*` refusals still write no `restricted_mode_blocked` record.
   No product route reaches them now. Leave it.
 
+**741: done, 2026-12-08.** Round 2 (`a8e9d998`) is accepted. The default fails closed; three shell
+tests now say what their profile reads; and the two `ProjectNotTrusted` arms are each proven by an
+ablation. The test's old name stays in the historical handoff documents, which record what was true
+when they were written.
+
 **742: trust persists across a restart.** 740 found the cause: the recent-projects cache is written
 once, at startup, and a grant or a revoke never writes it. The audit store can only demote on
 restore.

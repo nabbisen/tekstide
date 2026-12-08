@@ -87,6 +87,11 @@ When no earlier, more specific refusal applies, it returns the new
 `AgentRunLaunchValidationError::ProjectNotTrusted`. `config::to_ai_cli_profile` now returns
 `AiCliWorkspaceDiscoveryPolicy::MayDiscoverWorkspaceFiles`.
 
+**`AiCliProfile::new` now assumes a profile reads the workspace** (`MayDiscoverWorkspaceFiles`).
+Before, it assumed the opposite. A profile that reads nothing must now say so, by setting
+`workspace_discovery_policy`. Without that, a Restricted project refuses it with
+`WorkspaceDiscoveryBlocked` rather than `ProjectNotTrusted`. Either way, it does not start.
+
 **This is a breaking change for anything matching `AgentRunLaunchValidationError` exhaustively**: a
 `match` with no wildcard arm no longer compiles without handling the new variant.
 
