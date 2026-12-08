@@ -22,6 +22,18 @@
   trusted, treat that project's configuration files as read by that CLI. Grant trust to the
   projects you mean to run one in.
 
+### Fixed — trust you grant now survives a restart
+
+Since `0.10.0`, the grant dialog has said trust lasts *"for this session and every session after"*.
+It did not: a grant was never saved, and every project came back Restricted at the next start. The
+failure was the safe way round. Trust was lost, never gained.
+
+- **A grant or a revoke is now saved at once.** A revoked project comes back `Revoked`.
+- **Trust still comes back only when two records agree:** the recent-projects file and the audit
+  store's own record of your grant. Editing the file grants nothing. Deleting it makes every project
+  Restricted at the next start.
+- **Saving changes only that project's entry**, so a second running Tekstide keeps what it saved.
+
 ### Fixed — closing a terminal repeats its sweep until nothing is left (RFC-080)
 
 Closing a project, or a terminal whose pane goes away, now repeats its `SIGKILL` pass until two

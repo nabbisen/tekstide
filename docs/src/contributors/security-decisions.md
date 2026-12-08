@@ -35,6 +35,10 @@ change it.
 
 A trusted project stays trusted after you close and reopen Tekstide. You are not asked again.
 
+**Through `0.43.0`, this decision was not carried out.** A grant was never saved, and every project
+came back Restricted at the next start. It now is: a grant or a revoke is saved at once. Trust comes
+back only when the saved list and the audit store's own record agree.
+
 **Why, given it is the less cautious option.** The alternative — asking on every launch —
 trains people to dismiss the prompt without reading it. **A trust prompt users click through
 is worse than no prompt at all**, because it produces a record of consent nobody actually

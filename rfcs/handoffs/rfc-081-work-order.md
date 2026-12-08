@@ -169,6 +169,54 @@ restore.
   restart, gives `Restricted`. **Ablation:** skip the save, and the grant test goes red. Then one
   real run in a nested compositor: grant, close the window, relaunch, and capture `Trusted`.
 
+**742, round 2 (ordered in review 742, 2026-12-08).** Round 1 (`67662711`) is accepted, including
+your unordered choice to save one entry, merged into the file as it is now. Two items remain. Make
+them one commit, before 743. Report them as a dated round-2 heading in `742-…md`.
+
+- **"Decline Future Capture" persists across a restart.** You found it, and proved it with a test
+  that failed: the toggle changes memory only. *Local data and privacy* promises the opposite
+  (*"the setting persists across a restart"*), and *Configuration* sends users to it to keep no
+  transcripts. **It is a privacy defect, present since `0.12.0`.**
+  - The toggle saves the project's entry through the same one-entry save.
+  - Rename `persist_recent_project_after_trust_change` to `persist_recent_project_entry`, and make
+    its stderr line say *"could not save this project's settings for the next start"*. It is no
+    longer only about trust.
+  - **Tests:** commit your probe (decline, restart through `restart_through_the_real_load_path`,
+    still declined), and add the reverse (allow again, restart, capture on).
+  - **Ablation:** the toggle does not save, and the decline test goes red.
+- **The user is told when a change was not saved.**
+  - The grant dialog promises *"every session after"*, and the stderr line is not where a user
+    looks.
+  - Whenever the entry is not written, show one line on the Trust Settings surface, for that
+    project. Not written means: no store, `Withheld`, or an error.
+  - The line belongs to the latest unsaved change, and a later save of that entry clears it.
+  - The text, exactly:
+
+  ```
+  trust-settings-grant-not-saved = Trust is granted for this session only. It could not be saved, so the next start will open this project Restricted.
+  trust-settings-revoke-not-saved = Trust is revoked, but the change could not be saved. If this project shows Trusted after the next start, revoke it again.
+  trust-settings-capture-decline-not-saved = Capture is declined for this session only. It could not be saved, so the next start will capture this project's runs again.
+  trust-settings-capture-allow-not-saved = Capture is allowed for this session only. It could not be saved, so the next start will decline capture for this project again.
+  ```
+
+  - **Why the revoke line is worded as it is.** A revoke updates memory first, and its audit
+    record is written on a best-effort basis. If that record and the file save both fail, the
+    file still says `Trusted` and the newest applied audit row is the old grant. The next start
+    would then restore trust the user took away. That is rare, but it is the one dangerous path,
+    and the line is what tells the user.
+  - **Tests:** a store whose file is damaged after load (`Withheld`): grant shows the grant line;
+    revoke shows the revoke line; a later successful save clears it.
+  - **Ablation:** never set the line, and the test goes red.
+- **Not ordered; on the owner's list:**
+  - a project opened during a session is not added to the file until the next start;
+  - the startup write's cross-instance window;
+  - a demotion at start is not written back.
+
+  None is made worse by 742.
+- **Heat:** run test steps with `-- --test-threads=8`, and report each step's start and peak.
+  Three steps that started under 70 °C still peaked at 89.9 to 93.2 °C. If halving the threads
+  does not keep a step under 85 °C, say so, and I take it to the owner.
+
 **743: a modal body scrolls by keyboard** (scheduled by the owner, 2026-12-07). The `0.43.0` work
 order's open item: at 150% in a 760×560 window, the close dialog's body is cut off, and no key
 scrolls it. RFC-081's quit dialog will be the longest modal yet. snora 0.69 confirms the cause: in

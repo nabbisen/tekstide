@@ -15,14 +15,18 @@ other path below names its macOS equivalent beside the Linux one.
 
 `$XDG_STATE_HOME/tekstide/recent-projects.json`
 (`~/.local/state/tekstide/recent-projects.json` if `XDG_STATE_HOME` is unset; `~/Library/Application
-Support/tekstide/recent-projects.json` on macOS), created on every launch.
+Support/tekstide/recent-projects.json` on macOS), written on every launch, and whenever you grant or
+revoke a project's trust. Such a change rewrites only that project's entry, so a second running
+Tekstide keeps what it saved.
 
 It holds the paths of projects you have opened, used to restore the Project Board across
 sessions, plus each project's last-known trust state so the board can label rows without opening
 every project.
 
-**That trust cache is a display hint only.** The file is user-writable, so the audit store is
-what actually restores trust, and editing this file cannot grant a project anything.
+**Trust comes back at a start only when this file and the audit store agree.** The file is
+user-writable, so editing it cannot grant a project anything: a project it marks trusted is still
+checked against the audit store's own record of your grant. Deleting the file, or a project's entry
+in it, makes that project Restricted at the next start.
 
 There is no in-app command to clear it. Delete the file to reset it.
 
