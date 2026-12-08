@@ -12696,13 +12696,15 @@ fn persist_recent_project_entry(
         .state()
         .project(project_id)
         .is_some_and(|project| change.took_effect(project));
-    if written || !took_effect {
+    if written {
         state.unsaved_project_changes.remove(project_id);
-    } else {
+    } else if took_effect {
         state
             .unsaved_project_changes
             .insert(project_id.clone(), change);
     }
+    // Neither: nothing was written and nothing changed, so a line about an
+    // earlier unsaved change is still true and stays.
 }
 
 /// RFC-081 work order, 742 round 2: the line Trust Settings shows for the

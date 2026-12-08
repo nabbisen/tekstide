@@ -4848,6 +4848,29 @@ fn no_line_is_shown_for_a_change_that_did_not_take_effect() {
     assert_eq!(unsaved_line(&state), None);
 }
 
+/// Nor does a change that did not happen take away a warning that is still
+/// true: nothing was written, so the earlier unsaved change is still unsaved.
+#[test]
+fn a_change_that_did_not_take_effect_leaves_an_earlier_unsaved_line_in_place() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("742r2-keepline-audit"));
+    let (mut state, project_id) = state_with_a_real_project("742r2-keepline-project");
+    toggle_capture(&mut state);
+    let earlier = unsaved_line(&state);
+    assert!(
+        earlier.is_some(),
+        "precondition: with no store, the decline is unsaved and says so"
+    );
+    assert_eq!(active_trust_label(&state), "Restricted");
+
+    super::persist_recent_project_entry(
+        &mut state,
+        &project_id,
+        super::UnsavedProjectChange::GrantTrust,
+    );
+
+    assert_eq!(unsaved_line(&state), earlier);
+}
+
 fn state_with_a_real_project(label: &str) -> (State, tekstide_core::project::ProjectId) {
     let mut app_shell = ApplicationShell::new();
     let project_dir = fresh_project_dir(label);
