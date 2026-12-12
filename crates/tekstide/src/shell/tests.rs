@@ -4976,6 +4976,243 @@ fn a_revoke_takes_effect_when_the_audit_store_will_not_open() {
     );
 }
 
+// ---- 743: a modal body scrolls by keyboard ----
+
+/// A key press as the modal subscription receives it.
+fn modal_key_event(named: iced::keyboard::key::Named) -> iced::keyboard::Event {
+    let key = iced::keyboard::Key::Named(named);
+    iced::keyboard::Event::KeyPressed {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: iced::keyboard::key::Physical::Unidentified(
+            iced::keyboard::key::NativeCode::Unidentified,
+        ),
+        location: iced::keyboard::Location::Standard,
+        modifiers: iced::keyboard::Modifiers::default(),
+        text: None,
+        repeat: false,
+    }
+}
+
+/// The four keys the order names, each mapped to its own scroll message by the
+/// one key map every modal uses. **A key that is not mapped here scrolls
+/// nothing**, so each is a separate assertion (and a separate ablation).
+#[test]
+fn each_scroll_key_is_mapped_in_the_modal_key_map() {
+    use iced::keyboard::key::Named;
+    for (named, expected) in [
+        (Named::PageUp, super::ModalScrollKey::PageUp),
+        (Named::PageDown, super::ModalScrollKey::PageDown),
+        (Named::Home, super::ModalScrollKey::Home),
+        (Named::End, super::ModalScrollKey::End),
+    ] {
+        assert_eq!(
+            super::modal_key_message(modal_key_event(named)),
+            Some(Message::ModalScroll(expected)),
+            "{named:?} must scroll a modal's body"
+        );
+    }
+}
+
+/// `Up`/`Down` keep their meaning in every modal (focus, or the highlighted
+/// row), and `Tab`, `Enter` and `Escape` keep theirs.
+#[test]
+fn the_arrows_tab_enter_and_escape_keep_their_modal_meanings() {
+    use iced::keyboard::key::Named;
+    assert_eq!(
+        super::modal_key_message(modal_key_event(Named::ArrowUp)),
+        Some(Message::ModalFocusPrevious)
+    );
+    assert_eq!(
+        super::modal_key_message(modal_key_event(Named::ArrowDown)),
+        Some(Message::ModalFocusNext)
+    );
+    assert_eq!(
+        super::modal_key_message(modal_key_event(Named::Tab)),
+        Some(Message::ModalFocusNext)
+    );
+    assert_eq!(
+        super::modal_key_message(modal_key_event(Named::Enter)),
+        Some(Message::ModalActivate)
+    );
+    assert_eq!(
+        super::modal_key_message(modal_key_event(Named::Escape)),
+        Some(Message::ModalDismiss)
+    );
+}
+
+fn open_the_trust_grant_dialog(state: &mut State) {
+    press_trust_settings_action(state);
+    assert!(
+        matches!(state.modal, Some(ModalContent::TrustGrant(_))),
+        "precondition: the grant dialog is open"
+    );
+}
+
+/// In a modal without a highlighted list, each of the four keys produces the
+/// scroll `Task` (the `Task` is opaque; what it holds is counted), and `update`
+/// consumes the request, so a later message does not scroll again.
+#[test]
+fn each_scroll_key_produces_the_scroll_task_in_a_text_modal() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("743-text-audit"));
+    let (mut state, _) = state_with_a_real_project("743-text-project");
+    open_the_trust_grant_dialog(&mut state);
+    for key in [
+        super::ModalScrollKey::PageUp,
+        super::ModalScrollKey::PageDown,
+        super::ModalScrollKey::Home,
+        super::ModalScrollKey::End,
+    ] {
+        let task = super::update(&mut state, Message::ModalScroll(key));
+        assert_eq!(task.units(), 1, "{key:?} must produce the scroll task");
+        assert!(
+            state.modal_scroll_request.is_none(),
+            "the request is consumed in the one place no return can skip"
+        );
+    }
+    let after = super::update(&mut state, Message::ModalFocusNext);
+    assert_eq!(after.units(), 0, "a later message must not scroll again");
+}
+
+/// **In the two list modals those four keys stay unmapped**: scrolling a list
+/// away from its highlight would let `Enter` act on a row the user cannot see.
+#[test]
+fn no_scroll_key_produces_a_task_in_the_list_modals() {
+    let base = fresh_project_dir("743-list-keys");
+    for child in ["a", "b", "c"] {
+        std::fs::create_dir(base.join(child)).unwrap();
+    }
+    let mut state = state_with(ApplicationShell::new());
+    state.modal = Some(ModalContent::FolderBrowser(folder_browser_modal_fixture(
+        &base,
+    )));
+    let before = state.modal.as_ref().map(super::modal_scrolls_by_keys);
+    assert_eq!(before, Some(false));
+    for key in [
+        super::ModalScrollKey::PageUp,
+        super::ModalScrollKey::PageDown,
+        super::ModalScrollKey::Home,
+        super::ModalScrollKey::End,
+    ] {
+        let task = super::update(&mut state, Message::ModalScroll(key));
+        assert_eq!(
+            task.units(),
+            0,
+            "{key:?} must scroll nothing in the folder browser"
+        );
+    }
+
+    state.modal = Some(ModalContent::RecoveryOffer(super::RecoveryOfferModal {
+        project_id: tekstide_core::project::ProjectId::new_uuid(),
+        project_display_name: "p".to_owned(),
+        items: Vec::new(),
+        highlight: 0,
+    }));
+    assert_eq!(
+        state.modal.as_ref().map(super::modal_scrolls_by_keys),
+        Some(false)
+    );
+    let task = super::update(&mut state, Message::ModalScroll(super::ModalScrollKey::End));
+    assert_eq!(
+        task.units(),
+        0,
+        "End must scroll nothing in the recovery offer"
+    );
+}
+
+/// The view follows the highlight: a move in the folder browser produces the
+/// follow task, a message that moves nothing does not (so a mouse-wheel scroll
+/// is left alone), and entering a folder is a move.
+#[test]
+fn a_highlight_move_in_the_folder_browser_produces_the_follow_task() {
+    let base = fresh_project_dir("743-follow");
+    for child in ["a", "b", "c", "d"] {
+        std::fs::create_dir(base.join(child)).unwrap();
+    }
+    let mut state = state_with(ApplicationShell::new());
+    state.modal = Some(ModalContent::FolderBrowser(folder_browser_modal_fixture(
+        &base,
+    )));
+
+    let down = super::update(&mut state, Message::ModalFocusNext);
+    assert_eq!(
+        down.units(),
+        1,
+        "Down moves the highlight, so the view follows"
+    );
+    let up = super::update(&mut state, Message::ModalFocusPrevious);
+    assert_eq!(up.units(), 1, "Up moves it back, so the view follows");
+
+    let still = super::update(&mut state, Message::ModalFocusPrevious);
+    assert_eq!(
+        still.units(),
+        0,
+        "Up on the first row moves nothing, so there is nothing to follow"
+    );
+}
+
+/// The fraction is the board's own (`index / (count - 1)`), and a position that
+/// did not change is not followed.
+#[test]
+fn the_follow_fraction_puts_the_highlight_in_view_and_skips_what_did_not_move() {
+    let at = |highlight: usize, count: usize| Some((highlight, count, None));
+    assert_eq!(
+        super::modal_list_follow_fraction(&at(0, 10), &at(0, 10)),
+        None
+    );
+    assert_eq!(
+        super::modal_list_follow_fraction(&at(0, 10), &at(1, 10)),
+        Some(1.0 / 9.0)
+    );
+    assert_eq!(
+        super::modal_list_follow_fraction(&at(8, 10), &at(9, 10)),
+        Some(1.0)
+    );
+    assert_eq!(
+        super::modal_list_follow_fraction(&at(1, 10), &at(0, 10)),
+        Some(0.0)
+    );
+    assert_eq!(
+        super::modal_list_follow_fraction(&at(0, 1), &at(0, 1)),
+        None,
+        "one row: nothing to scroll"
+    );
+    assert_eq!(super::modal_list_follow_fraction(&None, &None), None);
+    // Entering another folder: highlight 0 before and after, different rows.
+    let folder_a = Some((0, 5, Some(std::path::PathBuf::from("/a"))));
+    let folder_b = Some((0, 5, Some(std::path::PathBuf::from("/b"))));
+    assert_eq!(
+        super::modal_list_follow_fraction(&folder_a, &folder_b),
+        Some(0.0)
+    );
+}
+
+/// One page is the visible height less a tenth, and never nothing.
+#[test]
+fn a_page_is_the_visible_height_less_a_tenth() {
+    assert_eq!(super::modal_page_scroll_amount(300.0), 270.0);
+    assert_eq!(super::modal_page_scroll_amount(0.0), 1.0);
+}
+
+/// Exactly the two list modals refuse the keys; the other eleven take them.
+#[test]
+fn the_scroll_hint_modals_are_all_but_the_two_list_modals() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("743-hint-audit"));
+    let (mut state, _) = state_with_a_real_project("743-hint-project");
+    open_the_trust_grant_dialog(&mut state);
+    assert_eq!(
+        state.modal.as_ref().map(super::modal_scrolls_by_keys),
+        Some(true)
+    );
+    state.modal = Some(ModalContent::Help);
+    assert_eq!(
+        state.modal.as_ref().map(super::modal_scrolls_by_keys),
+        Some(true)
+    );
+    let hint = state.catalog.get("modal-hint-scroll");
+    assert_eq!(hint, "Page Up/Page Down and Home/End scroll the text.");
+}
+
 fn state_with_a_real_project(label: &str) -> (State, tekstide_core::project::ProjectId) {
     let mut app_shell = ApplicationShell::new();
     let project_dir = fresh_project_dir(label);

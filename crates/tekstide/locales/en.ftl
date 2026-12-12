@@ -114,6 +114,10 @@ paste-confirm-dialog-preview-truncated = (preview truncated)
 paste-confirm-dialog-accept = Paste
 paste-confirm-dialog-reject = Cancel
 paste-confirm-dialog-hint = Tab/Shift+Tab moves focus; Enter activates; Escape always cancels.
+# RFC-081 work order, 743: one more hint line in every modal whose body the keys
+# scroll (all but the folder browser and the recovery offer, whose rows `Up`/`Down`
+# move and whose view follows the highlight). Shown whether or not the text overflows.
+modal-hint-scroll = Page Up/Page Down and Home/End scroll the text.
 
 # RFC-015 PR-015-D: the Project Board surface. Empty-state keys are
 # catalog-driven purely from `Option::is_some()` -- no core change

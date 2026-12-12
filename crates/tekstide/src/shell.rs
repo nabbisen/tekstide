@@ -1238,6 +1238,10 @@ pub struct State {
     /// (a fraction of the way down; see `surface::board::scroll_fraction`).
     /// Taken by `update`, which turns it into a scroll `Task`.
     project_board_scroll_request: Option<f32>,
+    /// RFC-081 work order, 743: a modal scroll key pressed since the last
+    /// `update` returned, for `update` to turn into a scroll `Task` in the one
+    /// place no `return` can skip (the board's pattern above).
+    modal_scroll_request: Option<ModalScrollKey>,
     /// RFC-039 PR-039-B: the tab strip's own keyboard cursor -- the
     /// fourth of this shape (`explorer_highlight`, `approval_history_
     /// highlight`, `project_board_row_highlight` are the other three).
@@ -1690,6 +1694,7 @@ impl State {
             run_report_notice: None,
             project_board_row_highlight: 0,
             project_board_scroll_request: None,
+            modal_scroll_request: None,
             tab_strip_highlight: 0,
             audit_health,
             configuration,
@@ -1808,6 +1813,10 @@ pub enum Message {
     Input(RoutedInput),
     ModalFocusNext,
     ModalFocusPrevious,
+    /// RFC-081 work order, 743: `PageUp`/`PageDown`/`Home`/`End` while a modal
+    /// is open. Scrolls the body of a modal that has no highlighted list; a
+    /// no-op in the two that have one (see [`modal_scrolls_by_keys`]).
+    ModalScroll(ModalScrollKey),
     ModalActivate,
     ModalDismiss,
     /// RFC-040 PR-040-B: the real, clickable "Accept" button on the
@@ -2445,6 +2454,7 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         Message::ModalActivate
         | Message::ModalFocusNext
         | Message::ModalFocusPrevious
+        | Message::ModalScroll(_)
         | Message::Input(_)
         | Message::MeasuredKey(_)
         | Message::MeasurementTick
@@ -2626,6 +2636,10 @@ fn activate_current_modal(state: &mut State) {
 }
 
 pub fn update(state: &mut State, message: Message) -> Task<Message> {
+    // RFC-081 work order, 743: where a list modal's highlight is *before* the
+    // message, so that a move -- by a key, a click or an `Enter` that enters a
+    // folder -- is followed after it, whichever path in `update_message` made it.
+    let list_before = modal_list_position(state);
     let task = update_message(state, message);
     // **Every** path out of the message handler comes through here, including
     // its early `return`s. The key-press arm returns before the end of
@@ -2634,18 +2648,32 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
     // (found by a live capture at review 424, and missed by a unit test that
     // only asserted the request was set). The request becomes a `Task` in one
     // place no `return` can skip.
-    match state.project_board_scroll_request.take() {
-        Some(y) => Task::batch([
-            task,
-            iced::widget::operation::snap_to(
-                iced::widget::Id::new(crate::surface::board::BOARD_SCROLL_ID),
-                iced::widget::scrollable::RelativeOffset {
-                    x: None,
-                    y: Some(y),
-                },
-            ),
-        ]),
-        None => task,
+    let mut tasks = vec![task];
+    if let Some(y) = state.project_board_scroll_request.take() {
+        tasks.push(iced::widget::operation::snap_to(
+            iced::widget::Id::new(crate::surface::board::BOARD_SCROLL_ID),
+            iced::widget::scrollable::RelativeOffset {
+                x: None,
+                y: Some(y),
+            },
+        ));
+    }
+    if let Some(key) = state.modal_scroll_request.take() {
+        tasks.push(modal_scroll_task(key));
+    }
+    if let Some(y) = modal_list_follow_fraction(&list_before, &modal_list_position(state)) {
+        tasks.push(iced::widget::operation::snap_to(
+            modal_body_scroll_id(),
+            iced::widget::scrollable::RelativeOffset {
+                x: None,
+                y: Some(y),
+            },
+        ));
+    }
+    if tasks.len() == 1 {
+        tasks.remove(0)
+    } else {
+        Task::batch(tasks)
     }
 }
 
@@ -3152,6 +3180,15 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
         // without writing anything. Escape defaulting to "not pasting"
         // holds structurally: `ModalDismiss`'s arm never touches the
         // write path at all, for either modal kind.
+        Message::ModalScroll(key) => {
+            // RFC-081 work order, 743: only a modal without a highlighted list.
+            // In the folder browser and the recovery offer these four keys stay
+            // unmapped: scrolling a list away from its highlight would let
+            // `Enter` act on a row the user cannot see.
+            if state.modal.as_ref().is_some_and(modal_scrolls_by_keys) {
+                state.modal_scroll_request = Some(key);
+            }
+        }
         Message::ModalActivate => activate_current_modal(state),
         Message::PasteConfirmAcceptPressed => {
             if let Some(ModalContent::PasteConfirmation(modal)) = state.modal.as_mut() {
@@ -9467,7 +9504,32 @@ fn non_modal_subscription(
 }
 
 fn modal_subscription() -> Subscription<Message> {
-    keyboard::listen().filter_map(|event| match event {
+    keyboard::listen().filter_map(modal_key_message)
+}
+
+/// The one key map for every open modal. A named function, not a closure, so
+/// that each mapping is a unit-testable fact (RFC-081 work order, 743).
+fn modal_key_message(event: keyboard::Event) -> Option<Message> {
+    match event {
+        // RFC-081 work order, 743: scroll a modal's body. `Up`/`Down` keep their
+        // meaning in every modal (focus, or the highlighted row), so the Page
+        // keys and `Home`/`End` are the ones that scroll.
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::PageUp),
+            ..
+        } => Some(Message::ModalScroll(ModalScrollKey::PageUp)),
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::PageDown),
+            ..
+        } => Some(Message::ModalScroll(ModalScrollKey::PageDown)),
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Home),
+            ..
+        } => Some(Message::ModalScroll(ModalScrollKey::Home)),
+        keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::End),
+            ..
+        } => Some(Message::ModalScroll(ModalScrollKey::End)),
         keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(keyboard::key::Named::Tab),
             modifiers,
@@ -9511,7 +9573,7 @@ fn modal_subscription() -> Subscription<Message> {
             ..
         } => Some(Message::ModalDismiss),
         _ => None,
-    })
+    }
 }
 
 fn key_press_from_event(event: keyboard::Event) -> Option<input::KeyPress> {
@@ -11468,6 +11530,151 @@ pub(crate) fn tail_lines(doc: &str, count: usize) -> String {
     lines[start..].join("\n")
 }
 
+/// RFC-081 work order, 743: the keys that scroll a modal's body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModalScrollKey {
+    PageUp,
+    PageDown,
+    Home,
+    End,
+}
+
+/// The id of every modal's body scroll area (only one modal is open at a time).
+const MODAL_BODY_SCROLL_ID: &str = "modal-body";
+
+fn modal_body_scroll_id() -> iced::widget::Id {
+    iced::widget::Id::new(MODAL_BODY_SCROLL_ID)
+}
+
+/// RFC-081 work order, 743 (ruled in review 743): whether `PageUp`/`PageDown`/
+/// `Home`/`End` scroll this modal's body.
+///
+/// **Not in the folder browser and the recovery offer.** Their `Up`/`Down` move
+/// a highlighted row, and the view follows that highlight instead
+/// ([`modal_list_follow_fraction`]): scrolling a list away from its highlight
+/// would let `Enter` act on a row the user cannot see. Exhaustive on purpose:
+/// a new modal has to decide.
+fn modal_scrolls_by_keys(modal: &ModalContent) -> bool {
+    match modal {
+        ModalContent::FolderBrowser(_) | ModalContent::RecoveryOffer(_) => false,
+        ModalContent::LayerDemo { .. }
+        | ModalContent::PasteConfirmation(_)
+        | ModalContent::ExternalChange(_)
+        | ModalContent::Approval(_)
+        | ModalContent::TrustGrant(_)
+        | ModalContent::ConfiguredProfileFirstUse(_)
+        | ModalContent::ConfigurationReload(_)
+        | ModalContent::TranscriptPurge(_)
+        | ModalContent::AuditPurge(_)
+        | ModalContent::Help
+        | ModalContent::ProjectClose(_) => true,
+    }
+}
+
+/// How far `PageUp`/`PageDown` move: the visible height less a tenth, so the
+/// last line of one page is still on the next.
+fn modal_page_scroll_amount(viewport_height: f32) -> f32 {
+    (viewport_height * 0.9).max(1.0)
+}
+
+/// The `Task` that carries one scroll key out. `Home`/`End` snap to the ends;
+/// the page keys move by the scroll area's own visible height, which only the
+/// widget tree knows, so they run as a small operation on it.
+fn modal_scroll_task(key: ModalScrollKey) -> Task<Message> {
+    let id = modal_body_scroll_id();
+    match key {
+        ModalScrollKey::Home => iced::widget::operation::snap_to(
+            id,
+            iced::widget::scrollable::RelativeOffset {
+                x: None,
+                y: Some(0.0),
+            },
+        ),
+        ModalScrollKey::End => iced::widget::operation::snap_to(
+            id,
+            iced::widget::scrollable::RelativeOffset {
+                x: None,
+                y: Some(1.0),
+            },
+        ),
+        ModalScrollKey::PageUp => iced::advanced::widget::operate(ModalPageScroll {
+            target: id,
+            direction: -1.0,
+        }),
+        ModalScrollKey::PageDown => iced::advanced::widget::operate(ModalPageScroll {
+            target: id,
+            direction: 1.0,
+        }),
+    }
+}
+
+/// Scrolls the modal body by one page, `direction` -1.0 (up) or 1.0 (down).
+struct ModalPageScroll {
+    target: iced::widget::Id,
+    direction: f32,
+}
+
+impl<T> iced::advanced::widget::Operation<T> for ModalPageScroll {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<T>)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::widget::Id>,
+        bounds: iced::Rectangle,
+        content_bounds: iced::Rectangle,
+        _translation: iced::Vector,
+        state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if Some(&self.target) == id {
+            state.scroll_by(
+                iced::advanced::widget::operation::scrollable::AbsoluteOffset {
+                    x: 0.0,
+                    y: self.direction * modal_page_scroll_amount(bounds.height),
+                },
+                bounds,
+                content_bounds,
+            );
+        }
+    }
+}
+
+/// Where a list modal's highlight is: `(highlight, rows, folder)`. The folder
+/// is part of it so that entering one (highlight back to 0, different rows) is
+/// a move too.
+type ModalListPosition = (usize, usize, Option<std::path::PathBuf>);
+
+fn modal_list_position(state: &State) -> Option<ModalListPosition> {
+    match state.modal.as_ref()? {
+        ModalContent::FolderBrowser(modal) => Some((
+            modal.highlight,
+            crate::surface::explorer::visible_browse_rows(&modal.scan).len(),
+            Some(modal.scan.current_dir.clone()),
+        )),
+        ModalContent::RecoveryOffer(modal) => Some((modal.highlight, modal.items.len(), None)),
+        _ => None,
+    }
+}
+
+/// RFC-081 work order, 743: **the view follows the highlight** in the two list
+/// modals. Where to snap the body so the highlighted row is whole in view:
+/// `index / (count - 1)` of the way down. Exact when the rows are of equal
+/// height; the title and the *Current:* line above the rows shift it, and the
+/// row is still whole as long as the visible height is at least the header
+/// plus one row. `None` when nothing moved (a mouse-wheel scroll is left
+/// alone) or when there is one row or none.
+fn modal_list_follow_fraction(
+    before: &Option<ModalListPosition>,
+    after: &Option<ModalListPosition>,
+) -> Option<f32> {
+    let (highlight, count, _) = after.as_ref()?;
+    if before == after {
+        return None;
+    }
+    crate::surface::board::scroll_fraction(*highlight, *count)
+}
+
 /// The trusted-chrome dialog box every modal renders inside -- factored
 /// out (RFC-018 PR-018-C) so the modals share one styling definition
 /// rather than copies that could drift apart. `NFR-UX-002`-relevant
@@ -11492,10 +11699,23 @@ fn modal_dialog_box<'a>(
     // bar covered the last characters of the longest line ("...open
     // projec|t)"), i.e. it hid content in the act of offering to reveal it.
     let body = scrollable(body)
+        .id(modal_body_scroll_id())
         .width(Length::Shrink)
         .direction(scrollable::Direction::Vertical(
             scrollable::Scrollbar::new().spacing(8),
         ));
+    // RFC-081 work order, 743: one more hint line, in the modals whose body the
+    // keys scroll -- never in the two list modals, where the keys are unmapped.
+    let footer: Element<'a, Message> = if state.modal.as_ref().is_some_and(modal_scrolls_by_keys) {
+        column![
+            footer,
+            text(state.catalog.get("modal-hint-scroll")).size(state.theme.font_size_status()),
+        ]
+        .spacing(MODAL_SECTION_SPACING_PX)
+        .into()
+    } else {
+        footer
+    };
     let boxed = container(crate::surface::frame::PinnedFooter::new(
         body,
         footer,
