@@ -33,6 +33,18 @@ failure was the safe way round. Trust was lost, never gained.
   store's own record of your grant. Editing the file grants nothing. Deleting it makes every project
   Restricted at the next start.
 - **Saving changes only that project's entry**, so a second running Tekstide keeps what it saved.
+- **If a change cannot be saved, Trust Settings says so**, under the control you used, with what the
+  next start will do.
+
+### Fixed — "Decline Future Capture" now survives a restart
+
+Since `0.12.0`, declining transcript capture for a project lasted only until Tekstide quit. At the
+next start capture was on again, and AI CLI runs in that project were recorded. *Local data and
+privacy* said the setting persists across a restart. It now does.
+
+- **If you declined capture for a project,** open Trust Settings (`Ctrl+Alt+U`) on it. Runs since
+  your last restart may have been recorded, and *Purge Project Transcripts* removes them.
+- **Allowing capture again is saved the same way.**
 
 ### Fixed — closing a terminal repeats its sweep until nothing is left (RFC-080)
 

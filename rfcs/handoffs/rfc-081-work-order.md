@@ -237,6 +237,72 @@ the `iced` 0.14 we both pin, nothing scrolls content that the keyboard moves thr
   mapping, and it goes red. Then a real capture at 150% in a 760×560 window: the close dialog with
   a long project path, `End` showing its last line, and `Home` its first.
 
+**742, round 3 (ordered in review 742 round 2, 2026-12-12).** Round 2 (`0d279cc7`, `83cc24f4`) is
+accepted, including your unordered rule that a change that did not take effect shows no line, and
+its fix. Do this round before 743. One commit; report it as a dated round-3 heading in `742-…md`.
+
+- **One line per kind, as you recommend.** Keep one trust line and one capture line per project.
+  Each is set by its own kind of change. A successful save clears both, because the entry it writes
+  carries both settings. **Test:** an unsaved grant, then an unsaved decline: both lines show.
+  **Ablation:** go back to one line, and it goes red.
+- **A revoke always takes effect, even when the audit store will not open.** My round-2 order said a
+  revoke updates memory first. That was wrong for this path, and you showed it: the handler returns
+  before touching the project, so the button does nothing and says nothing. **That is a security
+  defect, present since `0.10.0`.** The user believes trust is gone; the session, the file and the
+  next start all keep it.
+  - Revoking is the safe direction. RFC-047 D4's rule is that a broken audit store makes an action
+    unrecorded, not refused. That holds most of all for taking trust away.
+  - So, when the store will not open: revoke the project, keep the audit-health failure that the
+    open already records, and save the entry. The next start then reads `Revoked` from the file and
+    restores no trust, whatever the audit store holds.
+  - If the file save fails too, the revoke line already says what to do.
+  - How the core is reached is yours: `ProjectSession::revoke_trust` is `pub(crate)`. Say what you
+    chose.
+  - **Tests:** commit your probe, asserting the fixed behaviour: a grant, then a revoke with the
+    audit store unreadable, then a restart with it readable gives a project that is not `Trusted`.
+  - **Ablation:** put the early return back, and it goes red.
+- **The grant under a broken audit store: investigate, do not change.** RFC-047 D4 decided that a
+  grant proceeds unrecorded, and the grant dialog says *"This grant will not be recorded while the
+  audit store is degraded."* The handler does something else. When the store will not open, it
+  returns. When the store opens, `grant_project_trust`'s `append_required` refuses the grant if the
+  write fails. Since 742, a grant without an audit row also cannot survive a restart. **Report, each
+  shown by a test:**
+  - what the user sees, and what the next start does, when the store will not open;
+  - the same, when the store opens but the write fails;
+  - the same, when the health is degraded from an earlier failure and the store now works.
+
+  Name every case where the dialog's sentence is false. The decision is mine after your report.
+
+**743, ruled in review 743 (2026-12-12).** Your stop was right: `Up`/`Down` already move focus in
+every modal, and the highlight in the folder browser and the recovery offer. **Option A, with one
+change for the two list modals.**
+
+- **`Up`/`Down` keep their meaning everywhere.**
+- **In the eleven modals without a highlighted list,** `PageUp`/`PageDown` and `Home`/`End` scroll
+  the body. The ordered hint line is replaced. Show it in those eleven only, exactly:
+
+  ```
+  modal-hint-scroll = Page Up/Page Down and Home/End scroll the text.
+  ```
+
+- **In the folder browser and the recovery offer, those four keys stay unmapped, and the view
+  follows the highlight.**
+  - Scrolling a list away from its highlight would bring back the hazard you found: `Enter`
+    acting on a row the user cannot see.
+  - So in those two modals, every highlight move scrolls the body so that the highlighted row is
+    in view. The arrows then reach every row and every line of the body.
+  - The handler does not know the layout. If the rows are of equal height and the scrollable holds
+    only the list, `snap_to` with a relative offset of `index / (count - 1)` always shows the
+    highlighted row whole. If the body holds more than the list, say what you did and show it.
+  - **First,** show the hazard with a test or a capture: a long folder, the highlight moved below
+    the visible area. If it cannot happen, say so and skip this part.
+- **Tests:** each of the four keys produces the scroll task in a text modal, and none does in a list
+  modal. A highlight move produces the follow task. **Ablation:** drop each mapping, and its test
+  goes red.
+- **Capture at 150% in a 760×560 window:**
+  - the close dialog with a long project path, `End` showing the last line and `Home` the first;
+  - a folder browser on a long folder, the highlight moved past the first screen and still visible.
+
 ## Slice B: the window close
 
 **The code:**

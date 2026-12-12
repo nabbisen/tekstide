@@ -16,12 +16,13 @@ other path below names its macOS equivalent beside the Linux one.
 `$XDG_STATE_HOME/tekstide/recent-projects.json`
 (`~/.local/state/tekstide/recent-projects.json` if `XDG_STATE_HOME` is unset; `~/Library/Application
 Support/tekstide/recent-projects.json` on macOS), written on every launch, and whenever you grant or
-revoke a project's trust. Such a change rewrites only that project's entry, so a second running
-Tekstide keeps what it saved.
+revoke a project's trust or change its transcript capture. Such a change rewrites only that
+project's entry, so a second running Tekstide keeps what it saved. If it cannot be saved, Trust
+Settings says so, under the control you used.
 
 It holds the paths of projects you have opened, used to restore the Project Board across
-sessions, plus each project's last-known trust state so the board can label rows without opening
-every project.
+sessions, plus each project's last-known trust state and whether you declined transcript capture
+for it.
 
 **Trust comes back at a start only when this file and the audit store agree.** The file is
 user-writable, so editing it cannot grant a project anything: a project it marks trusted is still
