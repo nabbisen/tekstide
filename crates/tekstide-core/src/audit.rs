@@ -13,6 +13,7 @@ pub use integration::{
     AuditActionResult, AuditCoordinator, AuditHealth, AuditHealthStatus, AuditIntegrationError,
     AuditObservationStatus, AuditRecoveryDisclosure, AuditedAgentLaunch, AuditedAgentRunIdentity,
     CommandDecisionActionKind, SafeCloseDecision, TerminalSessionConfirmation, plan_is_auditable,
+    revoke_project_trust_without_a_store,
 };
 pub use path::{
     AuditPathError, AuditPathErrorReason, AuditPathRequest, AuditPathResolver, AuditStoragePath,

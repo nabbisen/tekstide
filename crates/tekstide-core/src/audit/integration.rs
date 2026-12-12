@@ -400,6 +400,23 @@ pub enum AuditIntegrationError {
     AgentLaunch(ProjectAgentRuntimeLaunchError),
 }
 
+/// RFC-081 work order, 742 round 3: **a revoke does not need the audit store.**
+///
+/// Taking trust away is the safe direction, and RFC-047 D4's rule is that a
+/// broken audit store makes an action *unrecorded*, not *refused*. The shell's
+/// revoke handler used to return before touching the project when the store
+/// would not open, so the button did nothing, said nothing, and the session,
+/// the saved list and the next start all kept the trust the user had taken
+/// away (since `0.10.0`).
+///
+/// This is the revoke for that case: the project becomes `Revoked` in memory,
+/// with nothing written to a store there is none to write to. The caller keeps
+/// the open failure the open already recorded on [`AuditHealth`], and saves the
+/// project's entry so the next start restores nothing.
+pub fn revoke_project_trust_without_a_store(project: &mut ProjectSession) {
+    project.revoke_trust("workspace trust revoked (the audit store was unavailable)");
+}
+
 pub struct AuditCoordinator<'a> {
     writer: &'a mut dyn AuditRecordWriter,
     health: &'a mut AuditHealth,

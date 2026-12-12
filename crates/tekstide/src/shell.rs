@@ -1281,14 +1281,14 @@ pub struct State {
     /// persisted then, exactly as at boot) and in every test that does not
     /// attach one.
     recent_project_store: Option<tekstide_core::project::recent::RecentProjectStore>,
-    /// RFC-081 work order, 742 round 2: **the latest change to a project's
-    /// trust or capture setting that did not reach the recent-projects file**,
-    /// per project, so Trust Settings can say so. One entry per project: the
-    /// line belongs to the latest unsaved change, and any later successful
-    /// save of that project's entry removes it (the file then holds
-    /// everything the session knows).
+    /// RFC-081 work order, 742 rounds 2 and 3: **the latest change to a
+    /// project's trust, and the latest to its capture setting, that did not
+    /// reach the recent-projects file**, per project, so Trust Settings can say
+    /// so. One line per kind, so an unsaved capture change cannot hide an
+    /// unsaved revoke. Any later successful save of that project's entry
+    /// removes both (the entry it writes carries both settings).
     unsaved_project_changes:
-        std::collections::HashMap<tekstide_core::project::ProjectId, UnsavedProjectChange>,
+        std::collections::HashMap<tekstide_core::project::ProjectId, UnsavedProjectChanges>,
     /// RFC-049, response 385: what the last retention cleanup removed, for the
     /// project board to say so. `None` until a cleanup removes something or
     /// fails at something.
@@ -12613,6 +12613,23 @@ enum UnsavedProjectChange {
     AllowCapture,
 }
 
+/// The unsaved changes of one project: at most one of each kind.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct UnsavedProjectChanges {
+    trust: Option<UnsavedProjectChange>,
+    capture: Option<UnsavedProjectChange>,
+}
+
+impl UnsavedProjectChanges {
+    fn slot(&mut self, change: UnsavedProjectChange) -> &mut Option<UnsavedProjectChange> {
+        if change.is_about_trust() {
+            &mut self.trust
+        } else {
+            &mut self.capture
+        }
+    }
+}
+
 impl UnsavedProjectChange {
     /// The catalog key of the line for this change (`en.ftl`).
     fn catalog_key(self) -> &'static str {
@@ -12697,23 +12714,35 @@ fn persist_recent_project_entry(
         .project(project_id)
         .is_some_and(|project| change.took_effect(project));
     if written {
+        // The entry written carries both settings, so nothing is unsaved.
         state.unsaved_project_changes.remove(project_id);
     } else if took_effect {
-        state
+        *state
             .unsaved_project_changes
-            .insert(project_id.clone(), change);
+            .entry(project_id.clone())
+            .or_default()
+            .slot(change) = Some(change);
     }
     // Neither: nothing was written and nothing changed, so a line about an
     // earlier unsaved change is still true and stays.
 }
 
-/// RFC-081 work order, 742 round 2: the line Trust Settings shows for the
-/// active project's latest unsaved change, if there is one, with the change
-/// (so the view can put it under the right control).
-fn trust_settings_unsaved_change_line(state: &State) -> Option<(UnsavedProjectChange, String)> {
-    let project_id = state.app_shell.state().active_project()?.id();
-    let change = *state.unsaved_project_changes.get(project_id)?;
-    Some((change, state.catalog.get(change.catalog_key())))
+/// RFC-081 work order, 742 rounds 2 and 3: the lines Trust Settings shows for
+/// the active project's unsaved changes: the trust line and the capture line,
+/// each the latest of its kind, each text exactly as the catalog has it.
+fn trust_settings_unsaved_lines(state: &State) -> (Option<String>, Option<String>) {
+    let Some(project) = state.app_shell.state().active_project() else {
+        return (None, None);
+    };
+    let unsaved = state
+        .unsaved_project_changes
+        .get(project.id())
+        .copied()
+        .unwrap_or_default();
+    let line = |change: Option<UnsavedProjectChange>| {
+        change.map(|change| state.catalog.get(change.catalog_key()))
+    };
+    (line(unsaved.trust), line(unsaved.capture))
 }
 
 /// RFC-032: `Message::RevokeWorkspaceTrust`'s handler -- the direct,
@@ -12741,15 +12770,27 @@ fn revoke_workspace_trust(state: &mut State) {
     else {
         return;
     };
-    let Some(mut audit_store) =
-        open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
-    else {
-        return;
-    };
-    let mut audit =
-        tekstide_core::audit::AuditCoordinator::new(&mut audit_store, &mut state.audit_health);
-    if let Some(project) = state.app_shell.state_mut().project_mut(&project_id) {
-        let _ = audit.revoke_project_trust(project);
+    // RFC-081 work order, 742 round 3: **a revoke always takes effect.** Until
+    // now this returned when the audit store would not open, so the button did
+    // nothing and the session, the saved list and the next start all kept the
+    // trust the user had taken away (since 0.10.0). RFC-047 D4: a broken audit
+    // store makes an action unrecorded, not refused -- most of all taking trust
+    // away. The open failure is still recorded on `audit_health` by the open.
+    match open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health) {
+        Some(mut audit_store) => {
+            let mut audit = tekstide_core::audit::AuditCoordinator::new(
+                &mut audit_store,
+                &mut state.audit_health,
+            );
+            if let Some(project) = state.app_shell.state_mut().project_mut(&project_id) {
+                let _ = audit.revoke_project_trust(project);
+            }
+        }
+        None => {
+            if let Some(project) = state.app_shell.state_mut().project_mut(&project_id) {
+                tekstide_core::audit::revoke_project_trust_without_a_store(project);
+            }
+        }
     }
     persist_recent_project_entry(state, &project_id, UnsavedProjectChange::RevokeTrust);
 }
@@ -13705,12 +13746,9 @@ fn trust_settings_view(state: &State) -> Element<'_, Message> {
     }
     // RFC-081 work order, 742 round 2: the latest change that did not reach
     // the file, under the control it belongs to.
-    let unsaved = trust_settings_unsaved_change_line(state);
-    if let Some((_, line)) = unsaved
-        .as_ref()
-        .filter(|(change, _)| change.is_about_trust())
-    {
-        lines.push(text(line.clone()).size(state.theme.font_size_body()).into());
+    let (unsaved_trust_line, unsaved_capture_line) = trust_settings_unsaved_lines(state);
+    if let Some(line) = unsaved_trust_line {
+        lines.push(text(line).size(state.theme.font_size_body()).into());
     }
 
     // RFC-033 PR-033-B: always rendered, regardless of `is_trusted` --
@@ -13741,11 +13779,8 @@ fn trust_settings_view(state: &State) -> Element<'_, Message> {
         .on_press(Message::ToggleTranscriptCaptureDeclined)
         .into(),
     );
-    if let Some((_, line)) = unsaved
-        .as_ref()
-        .filter(|(change, _)| !change.is_about_trust())
-    {
-        lines.push(text(line.clone()).size(state.theme.font_size_body()).into());
+    if let Some(line) = unsaved_capture_line {
+        lines.push(text(line).size(state.theme.font_size_body()).into());
     }
 
     // RFC-033 PR-033-C: `transcript_local_data_summary`'s real caller --

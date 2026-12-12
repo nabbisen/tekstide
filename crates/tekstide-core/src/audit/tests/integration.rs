@@ -89,6 +89,23 @@ fn required_failure_blocks_grant_while_observation_failure_preserves_safer_state
     assert_eq!(revoke_writer.attempt_count, 1);
 }
 
+/// 742 round 3: a revoke needs no store. The project is `Revoked`, which is
+/// restricted, and the health the caller already holds is untouched (no store
+/// was asked, so there is nothing for this to record).
+#[test]
+fn a_revoke_without_a_store_takes_trust_away_and_touches_no_health() {
+    let dirs = TestAuditDirs::new("integration-revoke-without-store");
+    let mut project = project_for(&dirs, 1);
+    project.grant_trust("granted for the test");
+    assert_eq!(project.trust_state(), WorkspaceTrust::Trusted);
+    let health = AuditHealth::default();
+
+    crate::audit::revoke_project_trust_without_a_store(&mut project);
+
+    assert_eq!(project.trust_state(), WorkspaceTrust::Revoked);
+    assert_eq!(health.failure_count(), 0);
+}
+
 #[test]
 fn post_authorization_failure_preserves_applied_trust_and_degrades_health_once() {
     let dirs = TestAuditDirs::new("integration-trust-applied-failure");
