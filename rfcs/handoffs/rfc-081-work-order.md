@@ -303,6 +303,68 @@ change for the two list modals.**
   - the close dialog with a long project path, `End` showing the last line and `Home` the first;
   - a folder browser on a long folder, the highlight moved past the first screen and still visible.
 
+**742, round 4 (decided in review 742 round 3, 2026-12-13): a grant that cannot be recorded lasts
+for this session only.** Round 3 (`029929f7`) is accepted. You said you saw no version that satisfies
+both RFC-047 D4 and the two-records rule. There is one: the grant takes effect, as D4 decided, and
+does not outlast the session, as the two-records rule requires. The user is told each part.
+
+- **The grant takes effect whether or not it can be recorded.** That covers your cases A to D,
+  which are refused today.
+  - The `Authorized` row becomes best-effort, as RFC-046 made it for agent runs.
+  - If it is not written, write no `Applied` row either. The trail may be **absent**, never
+    **inconsistent**.
+  - "Recorded" means the `Applied` grant row was written.
+- **An unrecorded grant never writes `Trusted` to the file.** Save the entry with the trust state
+  it had before the grant, and the capture choice as it is now.
+  - Writing `Trusted` would not stay harmless. Round 3's revoke-without-a-store leaves the file at
+    `Revoked`, with an older recorded grant as the newest applied row. An unrecorded grant that
+    wrote `Trusted` would then bring trust back at the next start, after the user was told it
+    would not.
+  - **The rule: the file says `Trusted` only after a recorded grant.**
+- **The line, in the trust slot,** for every unrecorded grant: cases A to D, F and G. It replaces
+  the not-saved line, which says the same thing for a different reason. Exactly:
+
+  ```
+  trust-settings-grant-not-recorded = Trust is granted for this session only. It could not be recorded, so the next start will open this project Restricted.
+  ```
+
+- **The dialog's sentence becomes true in every case.** It is false today in B, D and E. Replace
+  its text, keeping the key:
+
+  ```
+  trust-grant-dialog-degraded-notice = The audit store has not been recording. If this grant cannot be recorded, it lasts for this session only.
+  ```
+
+- **Tests: your seven cases, committed**, each asserting the new outcome.
+  - A to D, F and G: the session is `Trusted`, the line shows, the file is not `Trusted`, and the
+    next start, with the store healthy again, is not `Trusted`.
+  - E: `Trusted`, recorded, no line, and `Trusted` after the restart.
+  - One more case: a recorded grant, then a revoke without a store, then an unrecorded grant, then
+    a restart. The result is not `Trusted`.
+- **Ablations:**
+  - Refuse the grant when `Authorized` fails: A to D go red.
+  - Write `Trusted` for an unrecorded grant: the combined case goes red.
+  - Never set the line: its tests go red.
+- **Heat:** as before. The owner has the question.
+
+**743, round 2 (ordered in review 743, 2026-12-13).** The implementation (`bfaf6b25`) is accepted.
+Two items, one commit, before slice B.
+
+- **The folder browser: keep what `Space` chooses on screen.** Your capture `47` shows the problem.
+  The hint says *"Space chooses the folder shown above"*, but the title and the *Current:* line are
+  inside the scrollable, so following the highlight scrolls them out of view. `Space` then chooses a
+  folder the user cannot see.
+  - Move the title and the *Current:* line out of the scrollable, above it, so they never scroll.
+  - Then the scrollable holds only the rows, and the follow formula is exact.
+  - Check the recovery offer for any text inside its scrollable. If there is some, do the same,
+    or say why not.
+  - **Capture:** the browser at 150%, the highlight 30 rows down, the *Current:* line visible.
+- **Settle the burst.** Ten fast presses moved 30 rows, and ten slow ones moved 10.
+  - Send the same burst to a binary built before `bfaf6b25`.
+  - If it overshoots there too, it is not 743. Then find whether it is the injector or the app:
+    for example, log `KeyPressed` events, with their `repeat` flag if `iced` 0.14 has one.
+  - If the app counts one press more than once, that is a defect, and you report it before fixing.
+
 ## Slice B: the window close
 
 **The code:**

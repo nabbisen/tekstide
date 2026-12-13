@@ -68,6 +68,15 @@ button beside Save — discards the undo history along with the content it repla
 real clickable button, routed through the same code the keyboard handling uses rather than a
 second parallel path.
 
+`Tab`/`Shift+Tab` move focus between the choices, and `Up`/`Down` do the same. In the folder
+browser and the recovery offer, `Up`/`Down` move the highlight instead, and the list scrolls to
+keep it in view.
+
+**A dialog whose text is longer than the window scrolls by keyboard:** `Page Up`/`Page Down` move
+by a page, and `Home`/`End` go to the start and the end. The dialog's last line says so. The folder
+browser and the recovery offer are the exceptions: those keys do nothing there, so the list cannot
+scroll away from the highlighted row that `Enter` acts on.
+
 **This table is maintained by hand.** The application generates its own list from the keybinding
 policy, so `tekstide --help` and the Help modal are the authority if this page ever disagrees with
 them.

@@ -22,6 +22,16 @@
   trusted, treat that project's configuration files as read by that CLI. Grant trust to the
   projects you mean to run one in.
 
+### Security — Revoke Trust did nothing when the audit store could not be opened (`0.10.0` through `0.43.0`)
+
+- **What was wrong.** While the audit store could not be opened, *Revoke Trust* changed nothing and
+  said nothing. The project stayed trusted, in that session and after a restart. The project board
+  showed *"Audit: not recording"* at the time.
+- **The fix.** A revoke always takes effect, and it is saved. The next start opens the project
+  without trust, even when the audit store holds no record of the revoke.
+- **What to check.** If you revoked trust while the board said *"Audit: not recording"*, open Trust
+  Settings (`Ctrl+Alt+U`) on that project and check its state.
+
 ### Fixed — trust you grant now survives a restart
 
 Since `0.10.0`, the grant dialog has said trust lasts *"for this session and every session after"*.
@@ -45,6 +55,17 @@ privacy* said the setting persists across a restart. It now does.
 - **If you declined capture for a project,** open Trust Settings (`Ctrl+Alt+U`) on it. Runs since
   your last restart may have been recorded, and *Purge Project Transcripts* removes them.
 - **Allowing capture again is saved the same way.**
+
+### Fixed — a dialog's text can be read to the end by keyboard
+
+At a large text size, or in a small window, a dialog's text could run past the bottom, and no key
+reached the rest. Now `Page Up`/`Page Down` scroll it by a page, and `Home`/`End` go to its start
+and end. Every dialog that scrolls this way says so on its last line.
+
+- **`Up`/`Down` keep their meaning:** they move focus, as before.
+- **The folder browser and the recovery offer** now keep the highlighted row in view as it moves.
+  Before, it could move out of sight, and `Enter` acted on a row you could not see. The four scroll
+  keys do nothing in those two.
 
 ### Fixed — closing a terminal repeats its sweep until nothing is left (RFC-080)
 
