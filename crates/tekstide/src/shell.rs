@@ -12836,31 +12836,29 @@ fn apply_workspace_trust_grant(state: &mut State, modal: &TrustGrantModal) {
     // A new grant starts from nothing: an earlier session-only mark does not
     // survive a recorded one.
     state.session_only_trust.remove(&modal.project_id);
-    let recorded = match open_audit_store_recording_failure(
-        &state.app_shell,
-        &mut state.audit_health,
-    ) {
-        Some(mut audit_store) => {
-            let mut audit = tekstide_core::audit::AuditCoordinator::new(
-                &mut audit_store,
-                &mut state.audit_health,
-            );
-            state
-                .app_shell
-                .state_mut()
-                .project_mut(&modal.project_id)
-                .is_some_and(|project| {
-                    audit.grant_project_trust(project).audit_status
-                        == tekstide_core::audit::AuditObservationStatus::Persisted
-                })
-        }
-        None => {
-            if let Some(project) = state.app_shell.state_mut().project_mut(&modal.project_id) {
-                tekstide_core::audit::grant_project_trust_without_a_store(project);
+    let recorded =
+        match open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health) {
+            Some(mut audit_store) => {
+                let mut audit = tekstide_core::audit::AuditCoordinator::new(
+                    &mut audit_store,
+                    &mut state.audit_health,
+                );
+                state
+                    .app_shell
+                    .state_mut()
+                    .project_mut(&modal.project_id)
+                    .is_some_and(|project| {
+                        audit.grant_project_trust(project).audit_status
+                            == tekstide_core::audit::AuditObservationStatus::Persisted
+                    })
             }
-            false
-        }
-    };
+            None => {
+                if let Some(project) = state.app_shell.state_mut().project_mut(&modal.project_id) {
+                    tekstide_core::audit::grant_project_trust_without_a_store(project);
+                }
+                false
+            }
+        };
     if !recorded {
         state
             .session_only_trust

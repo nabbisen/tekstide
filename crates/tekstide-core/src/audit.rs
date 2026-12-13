@@ -12,8 +12,8 @@ pub use diagnostics::{AuditDiagnosticStatus, AuditDiagnostics, AuditDiagnosticsR
 pub use integration::{
     AuditActionResult, AuditCoordinator, AuditHealth, AuditHealthStatus, AuditIntegrationError,
     AuditObservationStatus, AuditRecoveryDisclosure, AuditedAgentLaunch, AuditedAgentRunIdentity,
-    CommandDecisionActionKind, SafeCloseDecision, TerminalSessionConfirmation, plan_is_auditable,
-    grant_project_trust_without_a_store, revoke_project_trust_without_a_store,
+    CommandDecisionActionKind, SafeCloseDecision, TerminalSessionConfirmation,
+    grant_project_trust_without_a_store, plan_is_auditable, revoke_project_trust_without_a_store,
 };
 pub use path::{
     AuditPathError, AuditPathErrorReason, AuditPathRequest, AuditPathResolver, AuditStoragePath,

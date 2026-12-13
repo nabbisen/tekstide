@@ -5012,7 +5012,10 @@ fn make_the_audit_store_fail_its_writes(dir: &Path, only_the_applied_row: bool) 
         .unwrap()
         .flatten()
         .map(|entry| entry.path())
-        .find(|path| path.extension().is_some_and(|extension| extension == "sqlite3"))
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "sqlite3")
+        })
         .expect("the audit database file");
     let connection = rusqlite::Connection::open(database).expect("open the audit database");
     connection

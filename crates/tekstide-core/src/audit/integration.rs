@@ -426,7 +426,9 @@ pub fn revoke_project_trust_without_a_store(project: &mut ProjectSession) {
 /// `Trusted` to the saved list: the file says `Trusted` only after a recorded
 /// grant.
 pub fn grant_project_trust_without_a_store(project: &mut ProjectSession) {
-    project.grant_trust("workspace trust granted for this session only (the audit store was unavailable)");
+    project.grant_trust(
+        "workspace trust granted for this session only (the audit store was unavailable)",
+    );
 }
 
 pub struct AuditCoordinator<'a> {
