@@ -81,6 +81,8 @@ and end. Every dialog that scrolls this way says so on its last line.
 - **The folder browser and the recovery offer** now keep the highlighted row in view as it moves.
   Before, it could move out of sight, and `Enter` acted on a row you could not see. The four scroll
   keys do nothing in those two.
+- **The folder browser keeps what matters above the list:** the folder `Space` chooses, and the
+  message when a folder could not be opened. Before, both could scroll out of sight.
 
 ### Fixed — closing a terminal repeats its sweep until nothing is left (RFC-080)
 

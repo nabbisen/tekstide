@@ -382,6 +382,29 @@ that the folder failed to open will believe it worked.
   visible.
 - One small commit, before slice B. Report it as a dated round-3 heading in `743-…md`.
 
+**743, round 4 (ordered in review 743 round 3, 2026-12-13): only the latest result shows, and it
+names its folder.** Round 3 (`eed0337b`) is accepted. Your capture `84` shows what pinning made
+visible. *"Couldn't open that folder."* was left over from the `Enter` on `sub-40`, and it sat
+directly under *"Current: /tmp/t743/home/folder-05"*, above the `Space` error. Read top to bottom,
+it says the current folder failed to open. It did not: another one did, earlier. The leftover was
+there before 743, at the bottom of the list. Pinning it under *Current:* made it misleading.
+
+- **An action clears the other action's notice.** `Enter` clears `open_error`, and `Space` clears
+  `navigate_failed`. Each already clears its own. A highlight move clears nothing.
+- **The navigate notice names the folder it failed on,** escaped and bounded the way `open_error`'s
+  path already is (`untrusted`). Replace the text, keeping the key:
+
+  ```
+  browse-navigate-error = Couldn't open { $path }.
+  ```
+
+- **Tests,** at the state level, no layout needed:
+  - a failed `Enter` then a failed `Space` leaves only `open_error`;
+  - the reverse leaves only `navigate_failed`;
+  - the navigate text contains the failed folder's path, not the current one.
+- **Ablation:** drop each clear, and its test goes red.
+- **No capture needed;** the placement is round 3's. One small commit, before slice B.
+
 **The burst: left open, as you reported it.** It did not reproduce on either binary, and the event
 log showed exactly one event per press, with `repeat` never set. If it is seen again, report it
 with the event log. Round 1's captures `41`, `42` and `45` are not to be used to count rows.
