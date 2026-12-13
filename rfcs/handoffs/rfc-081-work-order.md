@@ -405,6 +405,10 @@ there before 743, at the bottom of the list. Pinning it under *Current:* made it
 - **Ablation:** drop each clear, and its test goes red.
 - **No capture needed;** the placement is round 3's. One small commit, before slice B.
 
+**743: done, 2026-12-14.** Round 4 (`96f6927c`) is accepted. Only the latest `Enter` or `Space`
+result shows, and the navigate notice names its folder, bounded and escaped by the same function as
+`open_error`'s path. Next: slice B.
+
 **The burst: left open, as you reported it.** It did not reproduce on either binary, and the event
 log showed exactly one event per press, with `repeat` never set. If it is seen again, report it
 with the event log. Round 1's captures `41`, `42` and `45` are not to be used to count rows.
