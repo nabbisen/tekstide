@@ -53,6 +53,10 @@ harness = false
 iced_futures                = { version = "0.14" }
 # Parses `deny.toml` in `tests/dependency_policy.rs`.
 toml                        = { workspace = true }
+# RFC-081 work order, 742 round 4: the grant tests make the audit store's writes fail
+# (a trigger on the real database), which needs the database library the audit store
+# itself uses. Already in the lockfile through `tekstide-core`.
+rusqlite                    = { workspace = true }
 # RFC-043 PR-043-A: activates tekstide-core's D4 leak guard for this
 # crate's own tests too -- see that crate's Cargo.toml for why `[features]`
 # rather than `#[cfg(test)]` is what crosses the dependency boundary.

@@ -2927,9 +2927,13 @@ fn verify_restored_trust_keeps_trust_when_a_real_grant_is_recorded() {
         .project(&project_id)
         .cloned()
         .expect("project must exist to grant trust against");
-    tekstide_core::audit::AuditCoordinator::new(&mut store, &mut health)
-        .grant_project_trust(&mut project)
-        .expect("a real grant against a real store must succeed");
+    let granted = tekstide_core::audit::AuditCoordinator::new(&mut store, &mut health)
+        .grant_project_trust(&mut project);
+    assert_eq!(
+        granted.audit_status,
+        tekstide_core::audit::AuditObservationStatus::Persisted,
+        "a real grant against a real store must be recorded"
+    );
     drop(store);
 
     verify_restored_trust_against(&mut app_shell, |_shell| {
@@ -4272,9 +4276,11 @@ fn trust_the_active_project(state: &mut State) {
         .state_mut()
         .project_mut(&project_id)
         .expect("fixture: the active project");
-    audit
-        .grant_project_trust(project)
-        .expect("fixture: the grant must be recorded");
+    assert_eq!(
+        audit.grant_project_trust(project).audit_status,
+        tekstide_core::audit::AuditObservationStatus::Persisted,
+        "fixture: the grant must be recorded"
+    );
     assert_eq!(
         state
             .app_shell
@@ -4973,6 +4979,308 @@ fn a_revoke_takes_effect_when_the_audit_store_will_not_open() {
         active_trust_label(&next),
         "Trusted",
         "a revoke made while the audit store was down must still hold at the next start"
+    );
+}
+
+// ---- 742 round 4: a grant that cannot be recorded lasts for this session only ----
+
+/// What the audit store does when the grant reaches it.
+#[derive(Clone, Copy, Debug)]
+enum AuditStoreAtGrant {
+    /// The file is not a database and cannot be recovered: the open fails.
+    Unopenable,
+    /// The store opens, and every write fails.
+    EveryWriteFails,
+    /// The store opens, the `Authorized` row is written, and the `Applied` row fails.
+    AppliedRowFails,
+    /// The store opens and writes.
+    Works,
+}
+
+fn make_the_audit_store_unopenable(dir: &Path) {
+    std::fs::create_dir_all(dir.join("audit")).unwrap();
+    std::fs::write(dir.join("audit").join("audit.sqlite3"), [0xffu8; 4096]).unwrap();
+    let elsewhere = temp_audit_state_dir("742r4-unopenable-recovery-target");
+    std::os::unix::fs::symlink(&elsewhere, dir.join("audit").join("recovery")).unwrap();
+}
+
+/// A trigger on the real database, so the real writer fails the way a full or
+/// locked store does: for every row, or only for the `Applied` row.
+fn make_the_audit_store_fail_its_writes(dir: &Path, only_the_applied_row: bool) {
+    drop(super::open_audit_store(dir, Vec::new()).expect("a fresh audit store opens"));
+    let database = std::fs::read_dir(dir.join("audit"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "sqlite3"))
+        .expect("the audit database file");
+    let connection = rusqlite::Connection::open(database).expect("open the audit database");
+    connection
+        .execute_batch(if only_the_applied_row {
+            "CREATE TRIGGER fail_applied BEFORE INSERT ON audit_events \
+             WHEN NEW.outcome = 'applied' BEGIN SELECT RAISE(ABORT, 'test'); END;"
+        } else {
+            "CREATE TRIGGER fail_all BEFORE INSERT ON audit_events \
+             BEGIN SELECT RAISE(ABORT, 'test'); END;"
+        })
+        .expect("install the failing trigger");
+}
+
+struct GrantUnderBrokenStore {
+    session: &'static str,
+    trust_line: Option<String>,
+    file: Option<String>,
+    next_start_with_a_healthy_store: &'static str,
+}
+
+/// The real route (`Ctrl+Alt+U`, `Enter`, `Tab`, `Enter`) against a store in the
+/// given condition; the file read between the sessions; the restart through the
+/// real load path with a healthy store.
+fn grant_under_a_store_that(
+    label: &str,
+    degraded_before: bool,
+    store: AuditStoreAtGrant,
+) -> GrantUnderBrokenStore {
+    let good = temp_audit_state_dir(&format!("742r4-{label}-good"));
+    let broken = temp_audit_state_dir(&format!("742r4-{label}-broken"));
+    let recent_dir = temp_audit_state_dir(&format!("742r4-{label}-recent"));
+    let project_dir = fresh_project_dir(&format!("742r4-{label}-project"));
+    let mut state = {
+        let _audit_state_dir = test_audit_state_dir(&good);
+        restart_through_the_real_load_path(&recent_dir, &project_dir)
+    };
+    match store {
+        AuditStoreAtGrant::Unopenable => make_the_audit_store_unopenable(&broken),
+        AuditStoreAtGrant::EveryWriteFails => {
+            let _audit_state_dir = test_audit_state_dir(&broken);
+            make_the_audit_store_fail_its_writes(&broken, false);
+        }
+        AuditStoreAtGrant::AppliedRowFails => {
+            let _audit_state_dir = test_audit_state_dir(&broken);
+            make_the_audit_store_fail_its_writes(&broken, true);
+        }
+        AuditStoreAtGrant::Works => {}
+    }
+    if degraded_before {
+        state
+            .audit_health
+            .record_write_failure(tekstide_core::audit::AuditStoreErrorReason::Corrupt);
+    }
+    let at_grant = if matches!(store, AuditStoreAtGrant::Works) {
+        &good
+    } else {
+        &broken
+    };
+    let (session, trust_line, file) = {
+        let _audit_state_dir = test_audit_state_dir(at_grant);
+        grant_through_the_real_route(&mut state);
+        (
+            active_trust_label(&state),
+            unsaved_trust_line(&state),
+            trust_in_the_recent_projects_file(&recent_dir),
+        )
+    };
+    drop(state);
+    let _audit_state_dir = test_audit_state_dir(&good);
+    let next = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    GrantUnderBrokenStore {
+        session,
+        trust_line,
+        file,
+        next_start_with_a_healthy_store: active_trust_label(&next),
+    }
+}
+
+/// The five decisions for every unrecorded grant, asserted for each case.
+fn assert_the_grant_lasts_for_this_session_only(case: &str, outcome: &GrantUnderBrokenStore) {
+    let catalog = state_with(ApplicationShell::new()).catalog;
+    assert_eq!(
+        outcome.session, "Trusted",
+        "{case}: the grant takes effect whether or not it can be recorded"
+    );
+    assert_eq!(
+        outcome.trust_line.as_deref(),
+        Some(catalog.get("trust-settings-grant-not-recorded").as_str()),
+        "{case}: the user is told it lasts for this session only"
+    );
+    assert_eq!(
+        outcome.file.as_deref(),
+        Some("Restricted"),
+        "{case}: the file says Trusted only after a recorded grant"
+    );
+    assert_ne!(
+        outcome.next_start_with_a_healthy_store, "Trusted",
+        "{case}: the next start, with the store healthy again, must not restore trust"
+    );
+}
+
+#[test]
+fn case_a_an_unopenable_store_trusts_the_session_only() {
+    let outcome = grant_under_a_store_that("a", false, AuditStoreAtGrant::Unopenable);
+    assert_the_grant_lasts_for_this_session_only("A", &outcome);
+}
+
+#[test]
+fn case_b_an_unopenable_store_after_a_degraded_health_trusts_the_session_only() {
+    let outcome = grant_under_a_store_that("b", true, AuditStoreAtGrant::Unopenable);
+    assert_the_grant_lasts_for_this_session_only("B", &outcome);
+}
+
+#[test]
+fn case_c_a_store_that_opens_and_fails_its_writes_trusts_the_session_only() {
+    let outcome = grant_under_a_store_that("c", false, AuditStoreAtGrant::EveryWriteFails);
+    assert_the_grant_lasts_for_this_session_only("C", &outcome);
+}
+
+#[test]
+fn case_d_a_failing_store_after_a_degraded_health_trusts_the_session_only() {
+    let outcome = grant_under_a_store_that("d", true, AuditStoreAtGrant::EveryWriteFails);
+    assert_the_grant_lasts_for_this_session_only("D", &outcome);
+}
+
+/// Degraded earlier, the store works now: the grant is recorded, so it is the
+/// ordinary grant. No line, `Trusted` in the file, `Trusted` after the restart.
+#[test]
+fn case_e_a_store_that_works_again_records_the_grant_and_it_lasts() {
+    let outcome = grant_under_a_store_that("e", true, AuditStoreAtGrant::Works);
+    assert_eq!(outcome.session, "Trusted");
+    assert_eq!(
+        outcome.trust_line, None,
+        "a recorded grant carries no session-only line"
+    );
+    assert_eq!(outcome.file.as_deref(), Some("Trusted"));
+    assert_eq!(outcome.next_start_with_a_healthy_store, "Trusted");
+}
+
+#[test]
+fn case_f_an_applied_row_that_fails_trusts_the_session_only() {
+    let outcome = grant_under_a_store_that("f", false, AuditStoreAtGrant::AppliedRowFails);
+    assert_the_grant_lasts_for_this_session_only("F", &outcome);
+}
+
+#[test]
+fn case_g_an_applied_row_that_fails_after_a_degraded_health_trusts_the_session_only() {
+    let outcome = grant_under_a_store_that("g", true, AuditStoreAtGrant::AppliedRowFails);
+    assert_the_grant_lasts_for_this_session_only("G", &outcome);
+}
+
+/// A recorded grant; then a revoke with the store down (the file says `Revoked`,
+/// the older recorded grant is still the newest applied row); then an unrecorded
+/// grant; then a restart. If the unrecorded grant wrote `Trusted`, the older
+/// recorded grant would bring trust back after the user was told it would not.
+#[test]
+fn a_recorded_grant_then_a_revoke_without_a_store_then_an_unrecorded_grant_is_not_trusted_at_the_next_start()
+ {
+    let good = temp_audit_state_dir("742r4-combined-good");
+    let bad = temp_audit_state_dir("742r4-combined-bad");
+    make_the_audit_store_unopenable(&bad);
+    let recent_dir = temp_audit_state_dir("742r4-combined-recent");
+    let project_dir = fresh_project_dir("742r4-combined-project");
+
+    let mut state = {
+        let _audit_state_dir = test_audit_state_dir(&good);
+        let mut state = restart_through_the_real_load_path(&recent_dir, &project_dir);
+        grant_through_the_real_route(&mut state);
+        assert_eq!(active_trust_label(&state), "Trusted", "precondition");
+        state
+    };
+    {
+        let _audit_state_dir = test_audit_state_dir(&bad);
+        press_trust_settings_action(&mut state);
+        assert_eq!(active_trust_label(&state), "Revoked", "precondition");
+        grant_through_the_real_route(&mut state);
+        assert_eq!(
+            active_trust_label(&state),
+            "Trusted",
+            "the unrecorded grant takes effect for the session"
+        );
+    }
+    assert_eq!(
+        trust_in_the_recent_projects_file(&recent_dir).as_deref(),
+        Some("Revoked"),
+        "the file keeps the state the project had before the unrecorded grant"
+    );
+    drop(state);
+
+    let _audit_state_dir = test_audit_state_dir(&good);
+    let next = restart_through_the_real_load_path(&recent_dir, &project_dir);
+    assert_ne!(
+        active_trust_label(&next),
+        "Trusted",
+        "an older recorded grant must not bring back trust that was granted unrecorded"
+    );
+}
+
+/// Any later save of the entry (here a capture change) must not write `Trusted`
+/// for a project trusted for this session only, and must not clear its line.
+#[test]
+fn a_later_save_of_the_entry_still_does_not_write_trusted_for_an_unrecorded_grant() {
+    let good = temp_audit_state_dir("742r4-later-good");
+    let bad = temp_audit_state_dir("742r4-later-bad");
+    make_the_audit_store_unopenable(&bad);
+    let recent_dir = temp_audit_state_dir("742r4-later-recent");
+    let project_dir = fresh_project_dir("742r4-later-project");
+    let catalog = state_with(ApplicationShell::new()).catalog;
+
+    let mut state = {
+        let _audit_state_dir = test_audit_state_dir(&good);
+        restart_through_the_real_load_path(&recent_dir, &project_dir)
+    };
+    {
+        let _audit_state_dir = test_audit_state_dir(&bad);
+        grant_through_the_real_route(&mut state);
+    }
+    assert_eq!(active_trust_label(&state), "Trusted", "precondition");
+    toggle_capture(&mut state);
+
+    assert_eq!(
+        trust_in_the_recent_projects_file(&recent_dir).as_deref(),
+        Some("Restricted"),
+        "a capture change must not write Trusted for a grant that was not recorded"
+    );
+    assert_eq!(
+        unsaved_trust_line(&state).as_deref(),
+        Some(catalog.get("trust-settings-grant-not-recorded").as_str()),
+        "a successful save of the entry must not clear the session-only line"
+    );
+    let file = std::fs::read_to_string(recent_dir.join("recent-projects.json")).unwrap();
+    assert!(
+        file.contains("\"transcript_capture_declined\": true")
+            || file.contains("\"transcript_capture_declined\":true"),
+        "the capture choice is saved as it is now: {file}"
+    );
+}
+
+/// A revoke and then a recorded grant end the session-only state: the project
+/// is `Trusted`, the file says so, the line is gone.
+#[test]
+fn a_recorded_grant_after_an_unrecorded_one_writes_trusted_and_clears_the_line() {
+    let good = temp_audit_state_dir("742r4-recorded-after-good");
+    let bad = temp_audit_state_dir("742r4-recorded-after-bad");
+    make_the_audit_store_unopenable(&bad);
+    let recent_dir = temp_audit_state_dir("742r4-recorded-after-recent");
+    let project_dir = fresh_project_dir("742r4-recorded-after-project");
+
+    let mut state = {
+        let _audit_state_dir = test_audit_state_dir(&good);
+        restart_through_the_real_load_path(&recent_dir, &project_dir)
+    };
+    {
+        let _audit_state_dir = test_audit_state_dir(&bad);
+        grant_through_the_real_route(&mut state);
+    }
+    assert!(unsaved_trust_line(&state).is_some(), "precondition");
+    {
+        let _audit_state_dir = test_audit_state_dir(&good);
+        press_trust_settings_action(&mut state);
+        assert_eq!(active_trust_label(&state), "Revoked", "precondition");
+        grant_through_the_real_route(&mut state);
+    }
+    assert_eq!(active_trust_label(&state), "Trusted");
+    assert_eq!(unsaved_trust_line(&state), None);
+    assert_eq!(
+        trust_in_the_recent_projects_file(&recent_dir).as_deref(),
+        Some("Trusted")
     );
 }
 
@@ -5879,9 +6187,9 @@ fn trust_grant_dialog_degraded_notice_does_not_imply_unsafe_or_fixable() {
         .to_lowercase();
 
     assert!(
-        notice.contains("will not be recorded") && notice.contains("degraded"),
-        "must actually state the one fact D4 requires -- that this action will not be recorded \
-         while the audit store is degraded -- not merely avoid the wrong words: {notice:?}"
+        notice.contains("cannot be recorded") && notice.contains("this session only"),
+        "742 round 4: must state what is true in every case -- if this grant cannot be \
+         recorded it lasts for this session only -- not merely avoid the wrong words: {notice:?}"
     );
     assert!(
         !notice.contains("unsafe")

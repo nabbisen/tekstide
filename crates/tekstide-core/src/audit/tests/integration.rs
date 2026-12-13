@@ -41,9 +41,7 @@ fn trust_grant_commits_authorization_before_mutation_and_applied_outcome() {
     let mut health = AuditHealth::default();
     let mut project = project_for(&dirs, 1);
 
-    let result = AuditCoordinator::new(&mut store, &mut health)
-        .grant_project_trust(&mut project)
-        .unwrap();
+    let result = AuditCoordinator::new(&mut store, &mut health).grant_project_trust(&mut project);
 
     assert_eq!(project.trust_state(), WorkspaceTrust::Trusted);
     assert_eq!(result.audit_status, AuditObservationStatus::Persisted);
@@ -61,22 +59,28 @@ fn trust_grant_commits_authorization_before_mutation_and_applied_outcome() {
     assert_eq!(health.status(), AuditHealthStatus::Healthy);
 }
 
+/// 742 round 4: the `Authorized` row is best-effort. A store that will not take
+/// it does not refuse the grant (RFC-047 D4: unrecorded, not refused); the grant
+/// takes effect, **no `Applied` row is attempted** (absent, never inconsistent),
+/// and the result says it was not recorded. A revoke with a failing store keeps
+/// taking effect, as before.
 #[test]
-fn required_failure_blocks_grant_while_observation_failure_preserves_safer_state() {
+fn a_failing_authorization_does_not_refuse_the_grant_and_writes_no_applied_row() {
     let dirs = TestAuditDirs::new("integration-trust-failure");
     let mut project = project_for(&dirs, 1);
     let mut health = AuditHealth::default();
     let mut failing = RecordingWriter::fail_on(1);
 
-    let error = AuditCoordinator::with_writer(&mut failing, &mut health)
-        .grant_project_trust(&mut project)
-        .unwrap_err();
+    let result =
+        AuditCoordinator::with_writer(&mut failing, &mut health).grant_project_trust(&mut project);
 
-    assert_eq!(project.trust_state(), WorkspaceTrust::Restricted);
+    assert_eq!(project.trust_state(), WorkspaceTrust::Trusted);
+    assert_eq!(result.audit_status, AuditObservationStatus::Degraded);
     assert_eq!(
-        error,
-        AuditIntegrationError::RequiredAuditUnavailable(AuditStoreErrorReason::StorageFull)
+        failing.attempt_count, 1,
+        "no Applied row is attempted after a failed Authorized"
     );
+    assert!(failing.records.is_empty());
     assert_eq!(health.failure_count(), 1);
 
     let mut revoke_writer = RecordingWriter::fail_on(1);
@@ -87,6 +91,21 @@ fn required_failure_blocks_grant_while_observation_failure_preserves_safer_state
     assert_eq!(result.audit_status, AuditObservationStatus::Degraded);
     assert_eq!(health.failure_count(), 2);
     assert_eq!(revoke_writer.attempt_count, 1);
+}
+
+/// 742 round 4: a grant needs no store. The project is `Trusted` for the
+/// session, nothing is written, and no health is touched (no store was asked).
+#[test]
+fn a_grant_without_a_store_trusts_the_session_and_touches_no_health() {
+    let dirs = TestAuditDirs::new("integration-grant-without-store");
+    let mut project = project_for(&dirs, 1);
+    assert_eq!(project.trust_state(), WorkspaceTrust::Restricted);
+    let health = AuditHealth::default();
+
+    crate::audit::grant_project_trust_without_a_store(&mut project);
+
+    assert_eq!(project.trust_state(), WorkspaceTrust::Trusted);
+    assert_eq!(health.failure_count(), 0);
 }
 
 /// 742 round 3: a revoke needs no store. The project is `Revoked`, which is
@@ -113,9 +132,8 @@ fn post_authorization_failure_preserves_applied_trust_and_degrades_health_once()
     let mut health = AuditHealth::default();
     let mut writer = RecordingWriter::fail_on(2);
 
-    let result = AuditCoordinator::with_writer(&mut writer, &mut health)
-        .grant_project_trust(&mut project)
-        .unwrap();
+    let result =
+        AuditCoordinator::with_writer(&mut writer, &mut health).grant_project_trust(&mut project);
 
     assert_eq!(project.trust_state(), WorkspaceTrust::Trusted);
     assert_eq!(result.audit_status, AuditObservationStatus::Degraded);

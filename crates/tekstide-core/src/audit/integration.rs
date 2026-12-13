@@ -417,6 +417,18 @@ pub fn revoke_project_trust_without_a_store(project: &mut ProjectSession) {
     project.revoke_trust("workspace trust revoked (the audit store was unavailable)");
 }
 
+/// RFC-081 work order, 742 round 4: **a grant does not need the audit store
+/// either.** The same rule as [`revoke_project_trust_without_a_store`], for the
+/// other direction: the project becomes `Trusted` in memory, for this session
+/// only, and **nothing is written**, not even an `Authorized` row, because there
+/// is no store to write to. The caller records the open failure on
+/// [`AuditHealth`] (the open already did), tells the user, and must not write
+/// `Trusted` to the saved list: the file says `Trusted` only after a recorded
+/// grant.
+pub fn grant_project_trust_without_a_store(project: &mut ProjectSession) {
+    project.grant_trust("workspace trust granted for this session only (the audit store was unavailable)");
+}
+
 pub struct AuditCoordinator<'a> {
     writer: &'a mut dyn AuditRecordWriter,
     health: &'a mut AuditHealth,
@@ -438,10 +450,24 @@ impl<'a> AuditCoordinator<'a> {
         Self { writer, health }
     }
 
-    pub fn grant_project_trust(
-        &mut self,
-        project: &mut ProjectSession,
-    ) -> Result<AuditActionResult<()>, AuditIntegrationError> {
+    /// RFC-081 work order, 742 round 4: **a grant takes effect whether or not it
+    /// can be recorded**, and lasts for this session only when it was not.
+    ///
+    /// RFC-047 D4: a broken audit store makes an action *unrecorded*, not
+    /// *refused*, and the grant dialog says so. Until round 4 the `Authorized`
+    /// row was required, so a store that would not take it refused the grant
+    /// without a word. It is now best-effort, as RFC-046 made it for agent runs.
+    ///
+    /// * `Authorized` is written first. If it is **not** written, the grant still
+    ///   happens and **no `Applied` row is attempted**: the trail may be absent,
+    ///   never inconsistent (an `Applied` with no `Authorized`).
+    /// * If it is written, the grant happens and `Applied` follows.
+    ///
+    /// **`audit_status` is `Persisted` only when the `Applied` grant row was
+    /// written**, which is what "recorded" means: only a recorded grant is one
+    /// the next start can restore (`has_applied_trust_grant`). Anything else is
+    /// `Degraded`, and the caller must not write `Trusted` to the saved list.
+    pub fn grant_project_trust(&mut self, project: &mut ProjectSession) -> AuditActionResult<()> {
         let operation_id = AuditOperationId::new_uuid();
         let mut authorization = trust_record(
             project,
@@ -449,9 +475,16 @@ impl<'a> AuditCoordinator<'a> {
             AuditActionKind::TrustGrant,
         );
         authorization.operation_id = Some(operation_id.clone());
-        self.append_required(&authorization)?;
+        let authorized = self.append_observation(&authorization);
 
         project.grant_trust("workspace trust granted");
+
+        if authorized != AuditObservationStatus::Persisted {
+            return AuditActionResult {
+                value: (),
+                audit_status: AuditObservationStatus::Degraded,
+            };
+        }
 
         let mut applied = authorization;
         applied.event_id = AuditEventId::new_uuid();
@@ -459,10 +492,10 @@ impl<'a> AuditCoordinator<'a> {
         applied.operation_id = Some(operation_id);
         let audit_status = self.append_observation(&applied);
 
-        Ok(AuditActionResult {
+        AuditActionResult {
             value: (),
             audit_status,
-        })
+        }
     }
 
     pub fn revoke_project_trust(&mut self, project: &mut ProjectSession) -> AuditActionResult<()> {

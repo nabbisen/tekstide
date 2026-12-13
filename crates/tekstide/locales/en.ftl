@@ -1040,6 +1040,10 @@ trust-settings-revoke-button = Revoke Trust
 # revoke line is worded as it is because a revoke whose audit record AND file
 # save both failed would be restored as Trusted by the next start.
 trust-settings-grant-not-saved = Trust is granted for this session only. It could not be saved, so the next start will open this project Restricted.
+# 742 round 4: the grant took effect but could not be RECORDED (no Applied row in
+# the audit store), so the saved list does not say Trusted. Shown in place of the
+# not-saved line, for every unrecorded grant.
+trust-settings-grant-not-recorded = Trust is granted for this session only. It could not be recorded, so the next start will open this project Restricted.
 trust-settings-revoke-not-saved = Trust is revoked, but the change could not be saved. If this project shows Trusted after the next start, revoke it again.
 
 # RFC-033 PR-033-B: "for future runs" is load-bearing, not decoration --
@@ -1380,7 +1384,7 @@ trust-grant-dialog-symlink-notice = You opened this project at { $root_path }, w
 # that granting trust is unsafe (§5: a broken audit store does not
 # make trust more dangerous, only unrecorded) and not that anything
 # here can fix it.
-trust-grant-dialog-degraded-notice = This grant will not be recorded while the audit store is degraded.
+trust-grant-dialog-degraded-notice = The audit store has not been recording. If this grant cannot be recorded, it lasts for this session only.
 trust-grant-dialog-grant = Grant Trust
 trust-grant-dialog-cancel = Cancel
 trust-grant-dialog-hint = Tab/Shift+Tab moves focus; Enter activates; Escape always cancels.

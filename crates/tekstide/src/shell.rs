@@ -1293,6 +1293,17 @@ pub struct State {
     /// removes both (the entry it writes carries both settings).
     unsaved_project_changes:
         std::collections::HashMap<tekstide_core::project::ProjectId, UnsavedProjectChanges>,
+    /// RFC-081 work order, 742 round 4: **the projects trusted for this session
+    /// only**, because the grant could not be recorded, each with the trust the
+    /// project had *before* the grant. **The saved list says `Trusted` only after
+    /// a recorded grant**, so every save of such a project's entry writes the
+    /// stored state instead of `Trusted`, whatever change caused the save (a
+    /// later capture toggle must not write it). Removed by a revoke and by a
+    /// recorded grant.
+    session_only_trust: std::collections::HashMap<
+        tekstide_core::project::ProjectId,
+        tekstide_core::project::WorkspaceTrust,
+    >,
     /// RFC-049, response 385: what the last retention cleanup removed, for the
     /// project board to say so. `None` until a cleanup removes something or
     /// fails at something.
@@ -1702,6 +1713,7 @@ impl State {
             recent_project_list_repair: None,
             recent_project_store: None,
             unsaved_project_changes: std::collections::HashMap::new(),
+            session_only_trust: std::collections::HashMap::new(),
             transcript_cleanup_notice: None,
             containment_notice: None,
             audited_agent_runs: std::collections::HashMap::new(),
@@ -12809,15 +12821,50 @@ fn reload_configuration(state: &mut State) {
 }
 
 fn apply_workspace_trust_grant(state: &mut State, modal: &TrustGrantModal) {
-    let Some(mut audit_store) =
-        open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
+    // RFC-081 work order, 742 round 4: **the grant takes effect whether or not
+    // it can be recorded** (RFC-047 D4: unrecorded, not refused), and an
+    // unrecorded grant lasts for this session only. "Recorded" means the
+    // `Applied` grant row was written.
+    let Some(trust_before) = state
+        .app_shell
+        .state()
+        .project(&modal.project_id)
+        .map(|project| project.trust_state())
     else {
         return;
     };
-    let mut audit =
-        tekstide_core::audit::AuditCoordinator::new(&mut audit_store, &mut state.audit_health);
-    if let Some(project) = state.app_shell.state_mut().project_mut(&modal.project_id) {
-        let _ = audit.grant_project_trust(project);
+    // A new grant starts from nothing: an earlier session-only mark does not
+    // survive a recorded one.
+    state.session_only_trust.remove(&modal.project_id);
+    let recorded = match open_audit_store_recording_failure(
+        &state.app_shell,
+        &mut state.audit_health,
+    ) {
+        Some(mut audit_store) => {
+            let mut audit = tekstide_core::audit::AuditCoordinator::new(
+                &mut audit_store,
+                &mut state.audit_health,
+            );
+            state
+                .app_shell
+                .state_mut()
+                .project_mut(&modal.project_id)
+                .is_some_and(|project| {
+                    audit.grant_project_trust(project).audit_status
+                        == tekstide_core::audit::AuditObservationStatus::Persisted
+                })
+        }
+        None => {
+            if let Some(project) = state.app_shell.state_mut().project_mut(&modal.project_id) {
+                tekstide_core::audit::grant_project_trust_without_a_store(project);
+            }
+            false
+        }
+    };
+    if !recorded {
+        state
+            .session_only_trust
+            .insert(modal.project_id.clone(), trust_before);
     }
     persist_recent_project_entry(state, &modal.project_id, UnsavedProjectChange::GrantTrust);
 }
@@ -12828,6 +12875,9 @@ fn apply_workspace_trust_grant(state: &mut State, modal: &TrustGrantModal) {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum UnsavedProjectChange {
     GrantTrust,
+    /// 742 round 4: the grant took effect for this session but could not be
+    /// **recorded**, so the saved entry does not say `Trusted`.
+    GrantNotRecorded,
     RevokeTrust,
     DeclineCapture,
     AllowCapture,
@@ -12855,6 +12905,7 @@ impl UnsavedProjectChange {
     fn catalog_key(self) -> &'static str {
         match self {
             Self::GrantTrust => "trust-settings-grant-not-saved",
+            Self::GrantNotRecorded => "trust-settings-grant-not-recorded",
             Self::RevokeTrust => "trust-settings-revoke-not-saved",
             Self::DeclineCapture => "trust-settings-capture-decline-not-saved",
             Self::AllowCapture => "trust-settings-capture-allow-not-saved",
@@ -12864,16 +12915,19 @@ impl UnsavedProjectChange {
     /// Whether the line belongs under the trust control (`true`) or under the
     /// capture control (`false`).
     fn is_about_trust(self) -> bool {
-        matches!(self, Self::GrantTrust | Self::RevokeTrust)
+        matches!(
+            self,
+            Self::GrantTrust | Self::GrantNotRecorded | Self::RevokeTrust
+        )
     }
 
-    /// Whether the change **took effect in the session**. A grant the audit
-    /// store refused leaves the project Restricted, and "Trust is granted for
-    /// this session only" would then be false; the save still writes what the
-    /// project is, but no line is shown for a change that did not happen.
+    /// Whether the change **took effect in the session**: a line about a change
+    /// that did not happen would be false. (Since 742 round 4 a grant always
+    /// takes effect; this still guards a project that closed, or a change a
+    /// later one undid.)
     fn took_effect(self, project: &tekstide_core::project::ProjectSession) -> bool {
         match self {
-            Self::GrantTrust => {
+            Self::GrantTrust | Self::GrantNotRecorded => {
                 project.trust_state() == tekstide_core::project::WorkspaceTrust::Trusted
             }
             Self::RevokeTrust => {
@@ -12897,9 +12951,10 @@ impl UnsavedProjectChange {
 /// It writes **only that project's entry** (`save_project_entry`), read-merged
 /// against the file as it is now, so a second running instance's grants and
 /// projects are not undone by this session's older list. It saves whatever the
-/// project's state **is** after the change, not what the handler hoped for: a
-/// grant the audit store refused leaves the project Restricted and writes
-/// Restricted, which is what the cache must say.
+/// project's state **is** after the change, with one exception (742 round 4):
+/// **the file says `Trusted` only after a recorded grant**, so a project
+/// trusted for this session only (`session_only_trust`) is written with the
+/// trust it had before the grant, whatever change caused the save.
 ///
 /// A save that fails never undoes the change: the session stays as granted,
 /// revoked, declined or allowed. **The user is told** (`unsaved_project_changes`,
@@ -12912,9 +12967,21 @@ fn persist_recent_project_entry(
     project_id: &tekstide_core::project::ProjectId,
     change: UnsavedProjectChange,
 ) {
-    let Some(record) = state.app_shell.state().recent_project_record(project_id) else {
+    let Some(mut record) = state.app_shell.state().recent_project_record(project_id) else {
         return;
     };
+    // 742 round 4: **the file says `Trusted` only after a recorded grant.** A
+    // project trusted for this session only is written with the trust it had
+    // before the grant (and the capture choice as it is now), whatever change
+    // caused this save.
+    let session_only = state
+        .session_only_trust
+        .get(project_id)
+        .copied()
+        .filter(|_| record.trust_state == tekstide_core::project::WorkspaceTrust::Trusted);
+    if let Some(before) = session_only {
+        record.trust_state = before;
+    }
     let written = match state.recent_project_store.as_ref() {
         None => false,
         Some(store) => match store.save_project_entry(record) {
@@ -12945,6 +13012,16 @@ fn persist_recent_project_entry(
     }
     // Neither: nothing was written and nothing changed, so a line about an
     // earlier unsaved change is still true and stays.
+    if session_only.is_some() {
+        // Whether or not the entry was written, the next start opens this
+        // project as it was before the grant. This line says so and replaces the
+        // not-saved line, which says the same thing for a different reason.
+        state
+            .unsaved_project_changes
+            .entry(project_id.clone())
+            .or_default()
+            .trust = Some(UnsavedProjectChange::GrantNotRecorded);
+    }
 }
 
 /// RFC-081 work order, 742 rounds 2 and 3: the lines Trust Settings shows for
@@ -12990,6 +13067,9 @@ fn revoke_workspace_trust(state: &mut State) {
     else {
         return;
     };
+    // The project is about to be `Revoked`; a session-only mark would only
+    // misdescribe it. The saved entry then says what the project is.
+    state.session_only_trust.remove(&project_id);
     // RFC-081 work order, 742 round 3: **a revoke always takes effect.** Until
     // now this returned when the audit store would not open, so the button did
     // nothing and the session, the saved list and the next start all kept the
