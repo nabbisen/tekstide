@@ -775,7 +775,7 @@ browse-dialog-title = Choose a project folder
 # sees it).
 browse-dialog-current = Current: { $path }
 browse-dialog-hint = Enter opens a folder; Space chooses the folder shown above; Escape cancels.
-browse-navigate-error = Couldn't open that folder.
+browse-navigate-error = Couldn't open { $path }.
 # RFC-040 PR-040-B: the real, clickable equivalent of `Space` -- commits
 # `browse-dialog-current`'s own folder, not whichever row is highlighted
 # (that is what a row click does instead, `Enter`'s own mouse equivalent).

@@ -14241,7 +14241,7 @@ fn folder_browser_modal_fixture(dir: &std::path::Path) -> FolderBrowserModal {
     FolderBrowserModal {
         scan: folder_browser_scan_of(dir),
         highlight: 0,
-        navigate_failed: false,
+        navigate_failed: None,
         open_error: None,
     }
 }
@@ -14357,7 +14357,7 @@ fn enter_navigates_into_a_subdirectory_and_back_up_via_the_parent_row() {
         Some(ModalContent::FolderBrowser(modal)) => {
             assert_eq!(modal.scan.current_dir, expected_child);
             assert_eq!(modal.highlight, 0, "highlight must reset after navigating");
-            assert!(!modal.navigate_failed);
+            assert!(modal.navigate_failed.is_none());
         }
         other => panic!("Enter must keep the modal open, navigated: {other:?}"),
     }
@@ -14403,7 +14403,7 @@ fn a_failed_navigation_leaves_the_last_good_scan_untouched_and_sets_navigate_fai
     state.modal = Some(ModalContent::FolderBrowser(FolderBrowserModal {
         scan: scan.clone(),
         highlight: 0,
-        navigate_failed: false,
+        navigate_failed: None,
         open_error: None,
     }));
 
@@ -14412,7 +14412,7 @@ fn a_failed_navigation_leaves_the_last_good_scan_untouched_and_sets_navigate_fai
     match &state.modal {
         Some(ModalContent::FolderBrowser(modal)) => {
             assert!(
-                modal.navigate_failed,
+                modal.navigate_failed.is_some(),
                 "a target that no longer exists must set navigate_failed"
             );
             assert_eq!(
@@ -14426,6 +14426,142 @@ fn a_failed_navigation_leaves_the_last_good_scan_untouched_and_sets_navigate_fai
         }
         other => panic!("a failed navigation must keep the modal open: {other:?}"),
     }
+}
+
+// ---- 743 round 4: only the latest Enter or Space result shows ----
+
+/// A folder browser where **both** actions fail: the current folder no longer
+/// exists (so `Space` fails), and neither does the one row (so `Enter` fails).
+/// Returns the state, the current folder and the folder the `Enter` fails on.
+fn folder_browser_where_both_actions_fail(
+    label: &str,
+) -> (State, std::path::PathBuf, std::path::PathBuf) {
+    let mut state = state_with(ApplicationShell::new());
+    let base = fresh_project_dir(label);
+    let current = base.join("the-current-folder-that-was-removed");
+    let failed = base.join("the-row-folder-that-was-removed");
+    state.modal = Some(ModalContent::FolderBrowser(FolderBrowserModal {
+        scan: tekstide_core::project::root::DirectoryBrowseScan {
+            current_dir: current.clone(),
+            parent_dir: None,
+            nodes: vec![tekstide_core::project::root::BrowseNode {
+                name: "the-row-folder-that-was-removed".to_string(),
+                path: failed.clone(),
+                state: tekstide_core::project::root::BrowseNodeState::Available,
+            }],
+            truncated: false,
+        },
+        highlight: 0,
+        navigate_failed: None,
+        open_error: None,
+    }));
+    (state, current, failed)
+}
+
+fn the_folder_browser(state: &State) -> &FolderBrowserModal {
+    match &state.modal {
+        Some(ModalContent::FolderBrowser(modal)) => modal,
+        other => panic!("the folder browser must still be open: {other:?}"),
+    }
+}
+
+/// A failed `Enter`, then a failed `Space`: only the `Space` result is left.
+/// Otherwise the header reads, top to bottom, "Current: X", "Couldn't open Y",
+/// "Couldn't open X", and the middle line says the current folder failed.
+#[test]
+fn a_failed_enter_then_a_failed_space_leaves_only_the_open_error() {
+    let (mut state, _current, failed) = folder_browser_where_both_actions_fail("743r4-enter-space");
+
+    let _ = super::update(&mut state, Message::ModalActivate);
+    assert_eq!(
+        the_folder_browser(&state).navigate_failed.as_deref(),
+        Some(failed.as_path()),
+        "precondition: the Enter failed"
+    );
+    let _ = super::update(&mut state, Message::FolderBrowserChooseCurrentDirectory);
+
+    let modal = the_folder_browser(&state);
+    assert!(
+        modal.open_error.is_some(),
+        "the Space failure is the latest result"
+    );
+    assert_eq!(
+        modal.navigate_failed, None,
+        "the earlier Enter failure must not stay beside it"
+    );
+}
+
+/// The reverse: a failed `Space`, then a failed `Enter`: only the `Enter`
+/// result is left.
+#[test]
+fn a_failed_space_then_a_failed_enter_leaves_only_the_navigate_notice() {
+    let (mut state, _current, failed) = folder_browser_where_both_actions_fail("743r4-space-enter");
+
+    let _ = super::update(&mut state, Message::FolderBrowserChooseCurrentDirectory);
+    assert!(
+        the_folder_browser(&state).open_error.is_some(),
+        "precondition: the Space failed"
+    );
+    let _ = super::update(&mut state, Message::ModalActivate);
+
+    let modal = the_folder_browser(&state);
+    assert_eq!(
+        modal.navigate_failed.as_deref(),
+        Some(failed.as_path()),
+        "the Enter failure is the latest result"
+    );
+    assert!(
+        modal.open_error.is_none(),
+        "the earlier Space failure must not stay beside it"
+    );
+}
+
+/// The navigate notice names the folder the `Enter` failed on, not the current
+/// one (which is what the *Current:* line above it already says).
+#[test]
+fn the_navigate_notice_names_the_folder_it_failed_on_not_the_current_one() {
+    let (mut state, current, failed) = folder_browser_where_both_actions_fail("743r4-text");
+    let _ = super::update(&mut state, Message::ModalActivate);
+
+    let modal = the_folder_browser(&state);
+    let text = super::folder_browser_navigate_error_text(
+        &state.catalog,
+        modal
+            .navigate_failed
+            .as_deref()
+            .expect("precondition: the Enter failed"),
+    );
+
+    assert!(
+        text.contains(&failed.display().to_string()),
+        "the notice must name the folder that failed: {text:?}"
+    );
+    assert!(
+        !text.contains(&current.display().to_string()),
+        "the notice must not name the current folder: {text:?}"
+    );
+}
+
+/// The path is bounded and escaped as `open_error`'s is: a very long name is cut,
+/// and a control character in a folder name does not reach the notice raw.
+#[test]
+fn the_navigate_notice_bounds_and_escapes_its_path() {
+    let catalog = state_with(ApplicationShell::new()).catalog;
+    let long = std::path::PathBuf::from(format!("/{}", "d".repeat(400)));
+    let text = super::folder_browser_navigate_error_text(&catalog, &long);
+    assert!(
+        text.chars().count() < 250,
+        "a long path must be bounded: {} chars",
+        text.chars().count()
+    );
+    assert!(text.contains('\u{2026}'), "a cut path says so: {text:?}");
+
+    let bidi = std::path::PathBuf::from("/x/\u{202e}evil");
+    let text = super::folder_browser_navigate_error_text(&catalog, &bidi);
+    assert!(
+        !text.contains('\u{202e}'),
+        "a bidi override must not reach the notice raw: {text:?}"
+    );
 }
 
 /// `ModalFocusNext`/`ModalFocusPrevious` move the highlighted row,

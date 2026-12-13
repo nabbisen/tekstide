@@ -807,14 +807,17 @@ pub(crate) enum ModalContent {
 pub(crate) struct FolderBrowserModal {
     scan: tekstide_core::project::root::DirectoryBrowseScan,
     highlight: usize,
-    /// Set when the last `Enter` (navigate into a row) failed --
-    /// cleared on the next navigation attempt, successful or not, so it
-    /// never describes a stale attempt.
-    navigate_failed: bool,
+    /// Set, to **the folder it failed on**, when the last `Enter` (navigate
+    /// into a row) failed -- cleared on the next navigation attempt,
+    /// successful or not, and by the next `Space` (743 round 4: only the latest
+    /// action's result shows), so it never describes a stale attempt. The
+    /// notice names this folder, not the current one.
+    navigate_failed: Option<std::path::PathBuf>,
     /// Set when the last `Space` (commit `scan.current_dir` as the new
     /// project) failed. Reuses [`PathFieldError`] -- the same
     /// `add_project_from_path` call, the same failure shapes, the same
-    /// "never a raw path in the error type itself" discipline.
+    /// "never a raw path in the error type itself" discipline. Cleared by the
+    /// next `Space` and (743 round 4) by the next `Enter`.
     open_error: Option<PathFieldError>,
 }
 
@@ -3999,7 +4002,11 @@ fn path_field_error_symbol(error: PathFieldError) -> &'static str {
 /// characters), so truncating post-escape could cut one in half.
 const MAX_PATH_FIELD_ERROR_DISPLAY_CHARS: usize = 128;
 
-fn path_field_error_text(catalog: &Catalog, raw_path: &str, error: PathFieldError) -> String {
+/// A path as an error notice shows it: bounded to
+/// [`MAX_PATH_FIELD_ERROR_DISPLAY_CHARS`] characters, then escaped as untrusted
+/// text. Shared by the path field's error and the folder browser's notices, so
+/// the two cannot disagree on how a path is shown.
+fn bounded_quoted_path(raw_path: &str) -> tekstide_core::text_safety::DisplayText {
     let mut truncated: String = raw_path
         .chars()
         .take(MAX_PATH_FIELD_ERROR_DISPLAY_CHARS)
@@ -4007,7 +4014,22 @@ fn path_field_error_text(catalog: &Catalog, raw_path: &str, error: PathFieldErro
     if raw_path.chars().count() > MAX_PATH_FIELD_ERROR_DISPLAY_CHARS {
         truncated.push('\u{2026}');
     }
-    let quoted = tekstide_core::text_safety::quote_untrusted(&truncated);
+    tekstide_core::text_safety::quote_untrusted(&truncated)
+}
+
+/// 743 round 4: the folder browser's notice for a failed `Enter`, naming the
+/// folder it failed **on** (the row's, not the current one), bounded and
+/// escaped as `open_error`'s path is.
+fn folder_browser_navigate_error_text(catalog: &Catalog, failed: &std::path::Path) -> String {
+    let quoted = bounded_quoted_path(&failed.display().to_string());
+    catalog.get_with_args(
+        "browse-navigate-error",
+        &CatalogArgs::new().untrusted("path", &quoted),
+    )
+}
+
+fn path_field_error_text(catalog: &Catalog, raw_path: &str, error: PathFieldError) -> String {
+    let quoted = bounded_quoted_path(raw_path);
     catalog.get_with_args(
         "project-board-path-field-error",
         &CatalogArgs::new()
@@ -6748,7 +6770,7 @@ fn open_folder_browser(state: &mut State) {
         state.modal = Some(ModalContent::FolderBrowser(FolderBrowserModal {
             scan,
             highlight: 0,
-            navigate_failed: false,
+            navigate_failed: None,
             open_error: None,
         }));
     }
@@ -6802,6 +6824,10 @@ fn choose_current_browsed_directory(state: &mut State) {
         return;
     };
     modal.open_error = None;
+    // 743 round 4: only the latest action's result shows. A leftover from an
+    // earlier `Enter`, pinned under *Current:*, would read as the current
+    // folder having failed to open.
+    modal.navigate_failed = None;
     let path = modal.scan.current_dir.clone();
 
     let Some(state_root) = open_real_recovery_state_root() else {
@@ -6885,6 +6911,9 @@ fn finish_opening_browsed_project(
 /// state, render the failure alongside it" shape `PathFieldError`
 /// already established.
 fn navigate_folder_browser(modal: &mut FolderBrowserModal) {
+    // 743 round 4: only the latest action's result shows. An earlier `Space`
+    // failure is not this action's, and would sit under *Current:* as if it were.
+    modal.open_error = None;
     let rows = crate::surface::explorer::visible_browse_rows(&modal.scan);
     let Some(row) = rows.get(modal.highlight) else {
         return;
@@ -6904,10 +6933,10 @@ fn navigate_folder_browser(modal: &mut FolderBrowserModal) {
         Ok(new_scan) => {
             modal.scan = new_scan;
             modal.highlight = 0;
-            modal.navigate_failed = false;
+            modal.navigate_failed = None;
         }
         Err(_) => {
-            modal.navigate_failed = true;
+            modal.navigate_failed = Some(target);
         }
     }
 }
@@ -11905,9 +11934,10 @@ fn folder_browser_modal_view<'a>(
     ]
     .spacing(6);
 
-    if modal.navigate_failed {
+    if let Some(failed) = &modal.navigate_failed {
         header = header.push(
-            text(state.catalog.get("browse-navigate-error")).size(state.theme.font_size_body()),
+            text(folder_browser_navigate_error_text(&state.catalog, failed))
+                .size(state.theme.font_size_body()),
         );
     }
     // `path_field_error_text` reused as-is (see its own doc comment):
