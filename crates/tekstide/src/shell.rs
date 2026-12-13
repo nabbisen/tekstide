@@ -11886,9 +11886,12 @@ fn folder_browser_modal_view<'a>(
     state: &'a State,
     modal: &'a FolderBrowserModal,
 ) -> Element<'a, Message> {
-    // 743 round 2: the title and the *Current:* line (the folder `Space`
-    // chooses) are the header, outside the scrollable; the rows and the notices
-    // about them are what scrolls.
+    // 743 rounds 2 and 3: the header is outside the scrollable and never
+    // scrolls: the title, the *Current:* line (the folder `Space` chooses), and
+    // the two notices that report what `Enter` or `Space` just did. At the bottom
+    // of a long list an error would be out of sight, and a folder that failed to
+    // open would look as if it had opened. What scrolls is the rows and the
+    // notices about the rows (empty, truncated).
     let (current_line, list) = crate::surface::explorer::browse_view(
         &modal.scan,
         modal.highlight,
@@ -11896,15 +11899,14 @@ fn folder_browser_modal_view<'a>(
         &state.theme,
         Message::FolderBrowserRowPressed,
     );
-    let header = column![
+    let mut header = column![
         text(state.catalog.get("browse-dialog-title")).size(state.theme.font_size_heading()),
         current_line,
     ]
     .spacing(6);
-    let mut lines = column![list].spacing(6);
 
     if modal.navigate_failed {
-        lines = lines.push(
+        header = header.push(
             text(state.catalog.get("browse-navigate-error")).size(state.theme.font_size_body()),
         );
     }
@@ -11918,7 +11920,7 @@ fn folder_browser_modal_view<'a>(
             &modal.scan.current_dir.display().to_string(),
             error,
         );
-        lines = lines.push(text(notice).size(state.theme.font_size_body()));
+        header = header.push(text(notice).size(state.theme.font_size_body()));
     }
 
     // RFC-040 PR-040-B: `Space`'s own real, clickable equivalent --
@@ -11937,7 +11939,7 @@ fn folder_browser_modal_view<'a>(
     ]
     .spacing(MODAL_SECTION_SPACING_PX);
 
-    modal_dialog_box_with_header(state, Some(header.into()), lines.into(), footer.into())
+    modal_dialog_box_with_header(state, Some(header.into()), list, footer.into())
 }
 
 /// RFC-027 PR-027-C: the restart offer -- see [`ModalContent::RecoveryOffer`]'s own doc
