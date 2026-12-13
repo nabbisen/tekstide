@@ -11707,6 +11707,21 @@ fn modal_dialog_box<'a>(
     body: Element<'a, Message>,
     footer: Element<'a, Message>,
 ) -> Element<'a, Message> {
+    modal_dialog_box_with_header(state, None, body, footer)
+}
+
+/// [`modal_dialog_box`] with a **header that never scrolls**: it sits above the
+/// scrolling body, outside it. RFC-081 work order, 743 round 2: in the two list
+/// modals the view follows the highlight, so anything inside the scrollable
+/// (the folder browser's *Current:* line, the recovery offer's no-undo notice)
+/// would scroll out of sight the moment the highlight went down the list. The
+/// body takes the height the header leaves.
+fn modal_dialog_box_with_header<'a>(
+    state: &'a State,
+    header: Option<Element<'a, Message>>,
+    body: Element<'a, Message>,
+    footer: Element<'a, Message>,
+) -> Element<'a, Message> {
     // The scrollbar is embedded with spacing, not overlaid: an overlaid
     // bar covered the last characters of the longest line ("...open
     // projec|t)"), i.e. it hid content in the act of offering to reveal it.
@@ -11716,6 +11731,10 @@ fn modal_dialog_box<'a>(
         .direction(scrollable::Direction::Vertical(
             scrollable::Scrollbar::new().spacing(8),
         ));
+    let body: Element<'a, Message> = match header {
+        Some(header) => column![header, body].spacing(6).into(),
+        None => body.into(),
+    };
     // RFC-081 work order, 743: one more hint line, in the modals whose body the
     // keys scroll -- never in the two list modals, where the keys are unmapped.
     let footer: Element<'a, Message> = if state.modal.as_ref().is_some_and(modal_scrolls_by_keys) {
@@ -11867,18 +11886,22 @@ fn folder_browser_modal_view<'a>(
     state: &'a State,
     modal: &'a FolderBrowserModal,
 ) -> Element<'a, Message> {
-    let mut lines = column![
-        text(state.catalog.get("browse-dialog-title")).size(state.theme.font_size_heading()),
-    ]
-    .spacing(6);
-
-    lines = lines.push(crate::surface::explorer::browse_view(
+    // 743 round 2: the title and the *Current:* line (the folder `Space`
+    // chooses) are the header, outside the scrollable; the rows and the notices
+    // about them are what scrolls.
+    let (current_line, list) = crate::surface::explorer::browse_view(
         &modal.scan,
         modal.highlight,
         &state.catalog,
         &state.theme,
         Message::FolderBrowserRowPressed,
-    ));
+    );
+    let header = column![
+        text(state.catalog.get("browse-dialog-title")).size(state.theme.font_size_heading()),
+        current_line,
+    ]
+    .spacing(6);
+    let mut lines = column![list].spacing(6);
 
     if modal.navigate_failed {
         lines = lines.push(
@@ -11914,7 +11937,7 @@ fn folder_browser_modal_view<'a>(
     ]
     .spacing(MODAL_SECTION_SPACING_PX);
 
-    modal_dialog_box(state, lines.into(), footer.into())
+    modal_dialog_box_with_header(state, Some(header.into()), lines.into(), footer.into())
 }
 
 /// RFC-027 PR-027-C: the restart offer -- see [`ModalContent::RecoveryOffer`]'s own doc
@@ -11930,11 +11953,14 @@ fn recovery_offer_modal_view<'a>(
     let [title, no_undo_notice] =
         recovery_offer_header_lines(&state.catalog, &modal.project_display_name);
 
-    let mut lines = column![
+    // 743 round 2: the title and the no-undo notice are the header, outside the
+    // scrollable, so following the highlight down a long list never hides them.
+    let header = column![
         text(title).size(state.theme.font_size_heading()),
         text(no_undo_notice).size(state.theme.font_size_body()),
     ]
     .spacing(6);
+    let mut lines = column![].spacing(6);
 
     for (index, item) in modal.items.iter().enumerate() {
         let marker = if index == modal.highlight { "> " } else { "  " };
@@ -11959,7 +11985,7 @@ fn recovery_offer_modal_view<'a>(
     ]
     .spacing(MODAL_SECTION_SPACING_PX);
 
-    modal_dialog_box(state, lines.into(), footer.into())
+    modal_dialog_box_with_header(state, Some(header.into()), lines.into(), footer.into())
 }
 
 /// RFC-027 PR-027-C, D3/§3 row 10: the modal's own two header lines, factored out for the

@@ -683,17 +683,20 @@ pub fn browse_view<'a, Message: 'a + Clone>(
     catalog: &'a Catalog,
     theme: &'a Theme,
     on_row_click: impl Fn(usize) -> Message + 'a,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, Element<'a, Message>) {
+    // RFC-081 work order, 743 round 2: **two parts, so the caller can keep the
+    // first one on screen.** The *Current:* line says which folder `Space`
+    // chooses, so it must never scroll away while the highlight is followed down
+    // a long list; the rows (and the notices about them) are the part that scrolls.
     let current = text_safety::quote_untrusted(&scan.current_dir.display().to_string());
-    let mut lines: Vec<Element<'a, Message>> = vec![
-        text(catalog.get_with_args(
-            "browse-dialog-current",
-            &CatalogArgs::new().untrusted("path", &current),
-        ))
-        .size(theme.font_size_body())
-        .into(),
-    ];
+    let current_line: Element<'a, Message> = text(catalog.get_with_args(
+        "browse-dialog-current",
+        &CatalogArgs::new().untrusted("path", &current),
+    ))
+    .size(theme.font_size_body())
+    .into();
 
+    let mut lines: Vec<Element<'a, Message>> = Vec::new();
     let rows = visible_browse_rows(scan);
     if rows.is_empty() {
         lines.push(
@@ -719,7 +722,7 @@ pub fn browse_view<'a, Message: 'a + Clone>(
         );
     }
 
-    column(lines).spacing(4).into()
+    (current_line, column(lines).spacing(4).into())
 }
 
 #[cfg(test)]
