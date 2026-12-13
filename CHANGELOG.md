@@ -46,6 +46,21 @@ failure was the safe way round. Trust was lost, never gained.
 - **If a change cannot be saved, Trust Settings says so**, under the control you used, with what the
   next start will do.
 
+### Fixed — a grant while the audit store is not recording lasts for this session, and says so
+
+Before, granting trust while the audit store could not record it did one of three things, none of
+them what the grant dialog said. Sometimes the grant was refused without a word. Sometimes it worked
+and was quietly lost at the next start. Sometimes, when the store had recovered, the dialog warned of
+a failure that did not happen.
+
+- **Now the grant always takes effect.** When it cannot be recorded, it lasts for this session only,
+  and Trust Settings says so: *"Trust is granted for this session only. It could not be recorded, so
+  the next start will open this project Restricted."*
+- **The dialog's warning is true in every case:** *"The audit store has not been recording. If this
+  grant cannot be recorded, it lasts for this session only."*
+- **Trust comes back at a start only after a grant that was recorded.** An unrecorded grant never
+  marks the project trusted in the recent-projects file.
+
 ### Fixed — "Decline Future Capture" now survives a restart
 
 Since `0.12.0`, declining transcript capture for a project lasted only until Tekstide quit. At the
@@ -124,6 +139,16 @@ the terminal's session, and closing ends everything in that session.
 `sweep_all_live_sessions_for_exit()`, `ExitSweepReport` and `ExitContainmentInstallError`. The
 library installs no process-wide hook by itself: an application calls `install_exit_containment()`
 once, early in `main`. The macOS `Cmd+Q` observer is in the `tekstide` application, not the library.
+
+### For `tekstide-core` users: a trust grant no longer depends on the audit store
+
+`AuditCoordinator::grant_project_trust` now returns `AuditActionResult<()>` instead of
+`Result<AuditActionResult<()>, AuditIntegrationError>`. A grant always takes effect, and
+`audit_status` is `Persisted` only when its `Applied` row was written. **This is a breaking change
+for any caller of `grant_project_trust`.**
+
+`tekstide-core` also adds `audit::grant_project_trust_without_a_store()` and
+`audit::revoke_project_trust_without_a_store()`, for when the audit store will not open.
 
 ### For `tekstide-core` users: no agent run validates in a project that is not trusted
 

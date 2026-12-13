@@ -365,6 +365,27 @@ Two items, one commit, before slice B.
     for example, log `KeyPressed` events, with their `repeat` flag if `iced` 0.14 has one.
   - If the app counts one press more than once, that is a defect, and you report it before fixing.
 
+**742: done, 2026-12-13.** Round 4 (`67631f7d`, with `fb212667` for formatting) is accepted. The
+grant takes effect in all seven cases; unrecorded grants last for the session and say so; and the
+file says `Trusted` only after a recorded grant, enforced in the save itself, so every handler is
+held to it.
+
+**743, round 3 (ordered in review 743 round 2, 2026-12-13): the folder browser's errors join the
+pinned header.** Round 2 (`2223573d`) is accepted. You asked about `navigate_failed` and
+`open_error`: **yes, move them.** Each reports the result of `Enter` or `Space`, so it belongs where
+the user is looking. At the bottom of a long list it can be out of sight, and a user who does not see
+that the folder failed to open will believe it worked.
+
+- Put them in the pinned header, under the *Current:* line.
+- The "empty" and "truncated" notices describe the rows, so they stay with the rows.
+- **Capture at 150%:** a failing `Space` with the highlight deep in a long list, and the error
+  visible.
+- One small commit, before slice B. Report it as a dated round-3 heading in `743-…md`.
+
+**The burst: left open, as you reported it.** It did not reproduce on either binary, and the event
+log showed exactly one event per press, with `repeat` never set. If it is seen again, report it
+with the event log. Round 1's captures `41`, `42` and `45` are not to be used to count rows.
+
 ## Slice B: the window close
 
 **The code:**
