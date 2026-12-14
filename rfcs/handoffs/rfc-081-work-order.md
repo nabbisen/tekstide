@@ -455,6 +455,38 @@ macOS, and nothing local can show it.
 **Local runs, through the guard:** `fmt`; `clippy -p tekstide-core -p tekstide --all-targets
 --all-features`; the new tests; `tekstide`'s `close` tests. Then CI on both platforms.
 
+**Slice B, round 2 (ordered in review 744, 2026-12-14).** The six commits (`a28fbb28` to `f6214e16`)
+are accepted, with the `/bin/sh` decision recorded in the RFC (*Decided in review 744*). Three items
+remain, in this order. Each is its own commit, reported as a dated round-2 heading in `744-…md`.
+
+1. **Measure the quit's real deadline before anything is said about it.**
+   - The production sweep gives every session 200 ms of grace plus a 1 s deadline
+     (`EXIT_HANGUP_GRACE` + `EXIT_SWEEP_DEADLINE`, 1.2 s in all).
+   - Your own run on the macOS runner confirmed nine of ten `HUP`-ignoring sessions inside that 1.2 s.
+     That is the deadline a real quit uses. With it, the user would have been shown D5's *"Some
+     processes may still be running"* for a session that was about to end.
+   - `f6214e16` was right to keep a wall-clock bound out of the gate. But it moved the test to 8 s,
+     so no test looks at the production deadline any more, and the question it raised is open.
+   - **Measure, outside the gate:** the real `sweep_all_live_sessions_for_exit_detailed()` over ten
+     sessions. Run 100 trials with `HUP`-ignoring jobs, and 100 with idle shells, on Linux and in
+     the macOS measurement job.
+   - **Report:** in how many trials a session was not confirmed, and the time distribution.
+   - **Change no constant.** I decide the deadline from your numbers.
+2. **D6: Cancel restores the view, not only the modal.**
+   - Your capture `23` shows the Project Board after `Escape`. You believe it came from stray keys
+     earlier, but you did not verify it.
+   - **Test:** the active surface and the focus zone before the close request equal those after
+     Cancel, with and without a modal open.
+   - **Then a capture pair:** the view before the close request, and after `Escape`.
+   - If the view does change, find out why and report it before fixing.
+3. **The keyboard path into the editor, then one real capture with an unsaved file.**
+   - You could not get keyboard focus into the editor in your nested compositor. Report how the
+     keyboard reaches the editor: which keys, from where.
+   - If it cannot, that is a keyboard-reach defect, and it goes to the owner's list. Report it; do
+     not fix it here.
+   - If it can, capture the quit dialog with an unsaved file, both with recovery on (*"kept"*) and
+     with recovery off (*"lost"*). Those lines decide whether a user loses work.
+
 ## Slice C: `Cmd+Q` (RFC D7)
 
 **First the spike, as a review request of its own, with nothing built.** It must give:

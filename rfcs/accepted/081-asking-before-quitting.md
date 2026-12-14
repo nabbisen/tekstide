@@ -391,3 +391,22 @@ does not leave the session, and nobody uses it to mean "outlive this window".
 with nohup, disown or setsid"* is therefore false for `nohup` and `disown`. It is corrected as its
 own subject (review 739) before the quit dialog repeats it. The quit dialog says what ends, and
 does not name an opt-out.
+
+## Decided in review 744 (2026-12-14, by the reviewer)
+
+**On macOS, a terminal launched as `/bin/sh` and now running the shell macOS selects for `sh` is
+the same shell.**
+- **Why it is needed.** macOS's `/bin/sh` is a stub. Under the same pid it replaces itself with the
+  selected shell (`/bin/bash` by default), so the rule as written read every idle terminal as
+  running something, and every quit on a Mac would ask.
+- **The exception is narrow.** Only `/bin/sh` launched gets it, and only for the listed shells.
+  `exec sleep` still reads as running.
+- **What it widens, and why that is acceptable.** On a Mac, `exec zsh` typed into a terminal now
+  reads as idle. That case is no different in kind from an idle shell: a shell with no other
+  process in its session, replaced by another such shell. Neither has anything running that the
+  quit would end without asking.
+- **The other limit was already there.** A shell running a loop of builtins starts no process, so it
+  reads as idle on both platforms. This decision does not create that limit and does not widen it.
+- **The rejected alternative.** A settle delay at launch would make the reading depend on timing.
+- **The platforms differ in one case,** and in the safe direction: on Linux, `exec bash` from `sh`
+  asks.
