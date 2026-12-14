@@ -32,6 +32,8 @@ struct Trial {
     unconfirmed: usize,
     registry_unavailable: bool,
     jobs_alive_afterwards: usize,
+    /// `ps` state of each job still alive after the settle time, read before it is killed.
+    survivors: Vec<String>,
 }
 
 fn idle_shell(name: &str) -> (CleanupOnDrop, TerminalRuntime) {
@@ -78,9 +80,12 @@ fn trial(jobs_ignore_hup: bool, number: usize) -> Trial {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    // Anything that survived is killed here, so a trial never leaves a job behind.
+    // Anything that survived is described (is it running, or only exiting?) and then killed, so a
+    // trial never leaves a job behind.
+    let mut survivors = Vec::new();
     for job in &jobs {
         if crate::runtime::terminal::process_is_alive(*job as u32) {
+            survivors.push(describe_process(*job));
             // SAFETY: a positive pid that a child of this test reported as its own job.
             unsafe { libc::kill(*job, libc::SIGKILL) };
         }
@@ -93,6 +98,19 @@ fn trial(jobs_ignore_hup: bool, number: usize) -> Trial {
         unconfirmed: detail.report.unconfirmed,
         registry_unavailable: detail.report.registry_unavailable,
         jobs_alive_afterwards,
+        survivors,
+    }
+}
+
+/// What `ps` says about a process: its state letters, parent and command, for the log. `ps` is on
+/// both platforms; a failure to run it is itself the answer.
+fn describe_process(pid: libc::pid_t) -> String {
+    match std::process::Command::new("ps")
+        .args(["-o", "pid=,ppid=,stat=,command=", "-p", &pid.to_string()])
+        .output()
+    {
+        Ok(output) => String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+        Err(error) => format!("ps could not run: {error}"),
     }
 }
 
@@ -135,6 +153,24 @@ fn report(label: &str, trials: &[Trial]) {
         times[times.len() - 1]
     );
     eprintln!("EXIT-DEADLINE {label}: sorted sweep_ms: {listed}");
+    // In the order the trials ran, so that a slow stretch (a runner still busy with the step before)
+    // shows as a stretch and not as a spread.
+    let in_order = trials
+        .iter()
+        .map(|t| format!("{:.0}/{}", milliseconds(t.sweep), t.unconfirmed))
+        .collect::<Vec<_>>()
+        .join(" ");
+    eprintln!("EXIT-DEADLINE {label}: in trial order, sweep_ms/unconfirmed: {in_order}");
+    for (number, t) in trials.iter().enumerate() {
+        for survivor in &t.survivors {
+            eprintln!(
+                "EXIT-DEADLINE {label}: trial {number}: a job was still alive {}s after the \
+                 sweep returned (unconfirmed in that trial: {}): ps says: {survivor}",
+                JOB_SETTLE.as_secs(),
+                t.unconfirmed
+            );
+        }
+    }
 }
 
 fn machine() -> String {

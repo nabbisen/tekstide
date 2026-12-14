@@ -350,7 +350,7 @@ jobs:
         # numbers are in this log (the libproc-visibility step's rule). The step's own timeout
         # is below the job's 30 minutes, so a hang fails the step and keeps the log.
         if: always()
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           TMPDIR="$CI_TMPDIR" cargo test -p tekstide-core --lib \
