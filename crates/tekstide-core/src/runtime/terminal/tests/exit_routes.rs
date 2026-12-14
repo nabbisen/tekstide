@@ -135,10 +135,11 @@ fn the_exit_sweep_gives_every_session_one_pass_even_when_the_deadline_has_passed
 /// RFC-081 D4 and D8: ten terminals whose jobs ignore `HUP` are swept **together**, in one pass
 /// with one shared grace and one shared deadline, and every one of them ends. The window close
 /// calls it once for all panes (`sweep_all_live_sessions_for_exit_detailed`); the bound is the
-/// sweep's own, 200 ms of grace and 1 s, about 1.3 s however many panes resist. **That figure is
-/// not asserted as a time**: a wall-clock bound fails on a loaded runner (the macOS one confirmed
-/// nine of ten sessions inside 1.2 s), and this repository keeps wall-clock ceilings out of the
-/// gate. What is asserted is what the bound rests on: the sweep returns by its own deadline, ends
+/// sweep's own, 200 ms of grace and 3 s, about 3.2 s at the most however many panes resist.
+/// **That figure is not asserted as a time**: a wall-clock bound fails on a loaded runner (at the
+/// earlier 1 s deadline the macOS one confirmed nine of ten sessions inside 1.2 s), and this
+/// repository keeps wall-clock ceilings out of the gate. How long the real sweep takes is measured
+/// outside it, in `exit_deadline`. What is asserted is what the bound rests on: the sweep returns by its own deadline, ends
 /// every job, and confirms every session. Ablation: skip the sweep step that ends the jobs, and
 /// the jobs survive.
 #[test]

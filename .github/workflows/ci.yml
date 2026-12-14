@@ -343,7 +343,7 @@ jobs:
       - name: exit sweep deadline measurement (--nocapture)
         # RFC-081 slice B, round 2 (review 744): how long the real exit sweep takes over ten
         # sessions, and in how many trials it does not confirm one, with the production
-        # constants (200 ms grace + 1 s deadline) and nothing changed. 100 trials with jobs
+        # constants (200 ms grace + 3 s deadline since review 744 round 2). 100 trials with jobs
         # that ignore HUP and 100 with idle shells. The test is `#[ignore]`d and asserts only
         # that the sweep saw exactly its own ten sessions; it must run alone (the sweep takes
         # the process-wide registry), so it gets its own step and `--exact --ignored`, and the

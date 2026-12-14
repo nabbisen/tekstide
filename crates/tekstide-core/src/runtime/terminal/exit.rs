@@ -33,8 +33,14 @@ use super::termination::{
 
 /// The shared `SIGHUP` grace of the exit sweep (D6 step 2), as `Drop`'s own.
 const EXIT_HANGUP_GRACE: Duration = Duration::from_millis(200);
-/// The shared deadline of the exit sweep's `SIGKILL` passes (D6 step 3), as `Drop`'s own.
-const EXIT_SWEEP_DEADLINE: Duration = Duration::from_secs(1);
+/// The shared deadline of the exit sweep's `SIGKILL` passes (D6 step 3): **3 s**, not `Drop`'s 1 s.
+/// One sweep ends every terminal at once, and the measurement in review 744 round 2 showed that a
+/// busy macOS runner needs more than 1 s for ten sessions whose jobs ignore `SIGHUP`: the median
+/// sweep took 1.21 s, and 37 and 39 of 100 trials left a session unconfirmed, for jobs that were
+/// already ending. A deadline that is reached in the ordinary busy case makes D5's *"Some processes
+/// may still be running"* an alarm without a cause. It is reached now only when something refuses
+/// to end. `Drop`'s own per-pane deadline serves one pane at a time and is unchanged.
+const EXIT_SWEEP_DEADLINE: Duration = Duration::from_secs(3);
 /// How long the exit sweep waits for the registry's lock before it gives up (D6).
 const REGISTRY_LOCK_BOUND: Duration = Duration::from_millis(100);
 const REGISTRY_LOCK_RETRY: Duration = Duration::from_millis(1);
@@ -193,9 +199,10 @@ pub fn sweep_all_live_sessions_detailed(deadline: Instant) -> ExitSweepDetail {
     sweep_sessions_detailed(ids, deadline)
 }
 
-/// [`sweep_all_live_sessions`] with the bound the exit routes use: a 200 ms grace, then a 1 s
-/// deadline, so it blocks for about 1.2 s at the most, plus the registry lock's 100 ms bound and
-/// about one pass per session. It is the one the application's own `Cmd+Q` observer calls.
+/// [`sweep_all_live_sessions`] with the bound the exit routes use: a 200 ms grace, then a 3 s
+/// deadline, so it blocks for about 3.2 s at the most (and reaches that only when a session
+/// refuses to end; ten sessions whose jobs ignore `SIGHUP` took 0.5 s on Linux and about 1.2 s on a
+/// busy macOS runner), plus the registry lock's 100 ms bound and about one pass per session. It is the one the application's own `Cmd+Q` observer calls.
 ///
 /// Safe to call more than once, from any thread; see [`sweep_all_live_sessions`].
 pub fn sweep_all_live_sessions_for_exit() -> ExitSweepReport {

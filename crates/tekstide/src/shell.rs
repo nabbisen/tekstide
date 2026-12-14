@@ -17687,7 +17687,8 @@ fn quit_sessions(state: &State) -> Vec<QuitSession> {
 }
 
 /// RFC-081 D4 step 2: **one** sweep over every live terminal at once, off the UI thread, so the
-/// window keeps drawing *Quitting…*. The wait is bounded by the sweep's own deadlines (about 1.3 s).
+/// window keeps drawing *Quitting…*. The wait is bounded by the sweep's own deadlines (about 3.2 s at the most, reached only when a
+/// session refuses to end).
 /// A thread that could not start, or one that panicked, answers `None`: not confirmed.
 fn start_quit_sweep(state: &mut State, restore: Option<Box<ModalContent>>) -> Task<Message> {
     let sessions = quit_sessions(state);
