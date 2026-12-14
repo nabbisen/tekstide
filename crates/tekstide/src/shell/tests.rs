@@ -26045,6 +26045,122 @@ fn cancel_puts_back_the_modal_that_was_open_before_the_close_request() {
     );
 }
 
+/// What the user is looking at and where the keyboard goes, apart from the modal slot: the route
+/// (board or workspace), the active project, its mode and open surface, the focus zone, and the
+/// open document's text. RFC-081 D6, review 744 round 2: **Cancel restores the view, not only the
+/// modal.**
+#[derive(Debug, PartialEq)]
+struct ViewAndFocus {
+    route: tekstide_core::route::AppRoute,
+    active_project: Option<String>,
+    mode: Option<tekstide_core::metadata::ProjectMode>,
+    open_surface: Option<tekstide_core::metadata::ProjectOpenSurface>,
+    focus: FocusZone,
+    document_text: Option<String>,
+}
+
+fn view_and_focus(state: &State) -> ViewAndFocus {
+    let shell = state.app_shell.state();
+    let project = shell.active_project();
+    ViewAndFocus {
+        route: state.app_shell.route(),
+        active_project: project.map(|project| project.id().as_str().to_owned()),
+        mode: project.map(|project| project.mode()),
+        open_surface: project.map(|project| project.open_surface()),
+        focus: state.focus,
+        document_text: project
+            .and_then(|project| project.content_workspace().active_document())
+            .map(|document| document.text().to_string()),
+    }
+}
+
+/// D6, review 744 round 2: the route, active project, mode, open surface and focus zone before the
+/// close request equal those after **Cancel**, by either way out (`Enter` on the default button and
+/// `Escape`), from each focus zone, each mode, the project board, a different open surface, and with
+/// and without a modal already open. Ablation: have the close request or Cancel set the route, mode,
+/// surface or focus, and this is red.
+#[test]
+fn cancel_leaves_the_route_mode_surface_and_focus_exactly_as_the_close_request_found_them() {
+    use tekstide_core::command::AppCommand;
+    use tekstide_core::metadata::ProjectOpenSurface;
+
+    let _serial = counting_quit_sweeps();
+    type Arrange = fn(&mut State);
+    let arrangements: [(&str, Arrange); 5] = [
+        ("the content mode", |_| {}),
+        ("the terminal mode", |state| {
+            state
+                .app_shell
+                .dispatch(AppCommand::ToggleActiveProjectMode);
+        }),
+        ("the project board", |state| {
+            state.app_shell.dispatch(AppCommand::OpenProjectBoard);
+        }),
+        ("the git status surface", |state| {
+            state
+                .app_shell
+                .dispatch(AppCommand::OpenActiveProjectSurface(
+                    ProjectOpenSurface::GitStatus,
+                ));
+        }),
+        ("the approval history surface", |state| {
+            state
+                .app_shell
+                .dispatch(AppCommand::OpenActiveProjectSurface(
+                    ProjectOpenSurface::ApprovalHistory,
+                ));
+        }),
+    ];
+    let mut compared = 0;
+    for (place, arrange) in arrangements {
+        for focus in [FocusZone::MainArea, FocusZone::Sidebar, FocusZone::TabStrip] {
+            for modal_before in [false, true] {
+                for escape in [false, true] {
+                    let mut state = state_with_unsaved_changes("quit-view");
+                    arrange(&mut state);
+                    state.focus = focus;
+                    if modal_before {
+                        state.modal = Some(ModalContent::Help);
+                    }
+                    let before = view_and_focus(&state);
+
+                    request_the_window_close(&mut state);
+                    assert!(
+                        matches!(quit_phase_of(&state), super::QuitPhase::Asking { .. }),
+                        "{place}, {focus:?}: the dialog must be asking"
+                    );
+                    assert_eq!(
+                        view_and_focus(&state),
+                        before,
+                        "{place}, {focus:?}: the close request itself must not move the view"
+                    );
+                    let _ = super::update(
+                        &mut state,
+                        if escape {
+                            Message::ModalDismiss
+                        } else {
+                            Message::ModalActivate
+                        },
+                    );
+
+                    assert_eq!(
+                        view_and_focus(&state),
+                        before,
+                        "{place}, {focus:?}, modal before: {modal_before}, escape: {escape}"
+                    );
+                    assert_eq!(
+                        matches!(state.modal, Some(ModalContent::Help)),
+                        modal_before,
+                        "{place}, {focus:?}: the modal slot is what it was"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(compared, 5 * 3 * 2 * 2);
+}
+
 /// D4's order, through the real update loop: a document edited after the last tick is in its
 /// recovery record after **Quit**. Ablation: skip step 1, and there is no record.
 #[test]
