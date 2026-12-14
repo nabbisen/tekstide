@@ -31,6 +31,9 @@ fn main() -> iced::Result {
     handle_informational_flags();
     iced::application(boot, shell::update, timed_view)
         .title(shell::State::window_title)
+        // RFC-081 D1: a close request no longer ends the app by itself. `shell::subscription`
+        // listens for it (`window::close_requests()`) and decides whether to ask first.
+        .exit_on_close_request(false)
         .subscription(shell::subscription)
         // RFC-076 D1: `application.rs`'s own `scale_factor(impl Fn(&P::State)
         // -> f32)`, the pinned `iced 0.14.0` builder method this whole

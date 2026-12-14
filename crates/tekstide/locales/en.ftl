@@ -1804,3 +1804,60 @@ audit-view-purge-dialog-trust-notice-global = This also revokes trust for every 
 audit-view-purge-dialog-purge = Purge
 audit-view-purge-dialog-cancel = Cancel
 audit-view-purge-dialog-hint = Tab/Shift+Tab moves focus; Enter activates; Escape always cancels.
+
+# RFC-081 slice B (review 738, "The dialog's strings, for slice B"): quitting Tekstide asks first
+# when something would be lost. A count, a project path or a file path that is substituted is
+# shown escaped and bounded, as in the project close.
+quit-dialog-title = Quit Tekstide?
+quit-dialog-busy-terminals = { $count ->
+    [one] 1 terminal is running something.
+   *[other] { $count } terminals are running something.
+}
+quit-dialog-agent-runs = { $count ->
+    [one] 1 agent run is in progress.
+   *[other] { $count } agent runs are in progress.
+}
+quit-dialog-everything-ends = All terminals close, and everything started from them ends, including backgrounded jobs.
+quit-dialog-unsaved-kept = { $count ->
+    [one] 1 file has unsaved changes. They are not saved to disk. Tekstide keeps them and offers them back when you reopen the project.
+   *[other] { $count } files have unsaved changes. They are not saved to disk. Tekstide keeps them and offers them back when you reopen the project.
+}
+quit-dialog-unsaved-lost = { $count ->
+    [one] 1 file has unsaved changes. They are not saved, and they will be lost.
+   *[other] { $count } files have unsaved changes. They are not saved, and they will be lost.
+}
+quit-dialog-pending-approvals = { $count ->
+    [one] 1 approval is waiting for your answer. It is dropped, and the agent run that asked ends.
+   *[other] { $count } approvals are waiting for your answer. They are dropped, and the agent runs that asked end.
+}
+quit-dialog-review-ready = { $count ->
+    [one] 1 change is waiting for review. The changed file stays on disk, but Tekstide will no longer list it for review.
+   *[other] { $count } changes are waiting for review. The changed files stay on disk, but Tekstide will no longer list them for review.
+}
+quit-dialog-not-checked = { $count ->
+    [one] 1 project could not be checked for running work.
+   *[other] { $count } projects could not be checked for running work.
+}
+quit-dialog-projects-prefix = In:
+quit-dialog-more = { $count ->
+    [one] and 1 more
+   *[other] and { $count } more
+}
+quit-dialog-kept = Transcripts and audit records are kept.
+quit-dialog-quit = Quit
+quit-dialog-cancel = Cancel
+quit-dialog-hint = Tab/Shift+Tab moves focus; Enter activates; Escape always cancels.
+quit-dialog-quitting = Quitting…
+
+quit-dialog-recovery-failed-title = Unsaved changes could not be kept
+quit-dialog-recovery-failed-body = { $count ->
+    [one] Tekstide could not keep the unsaved changes of this file. Nothing has been closed yet.
+   *[other] Tekstide could not keep the unsaved changes of these files. Nothing has been closed yet.
+}
+quit-dialog-recovery-failed-quit = Quit anyway
+quit-dialog-recovery-failed-cancel = Cancel
+
+quit-dialog-not-confirmed-title = Some processes may still be running
+quit-dialog-not-confirmed-body = Tekstide could not confirm that everything started from its terminals ended. Some processes may still be running.
+quit-dialog-not-confirmed-quit = Quit
+quit-dialog-not-confirmed-hint = Enter or Escape closes Tekstide.

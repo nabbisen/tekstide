@@ -587,6 +587,21 @@ impl TerminalPane {
         &self.handle.terminal_id
     }
 
+    /// The project this pane's terminal belongs to.
+    pub fn project_id(&self) -> &tekstide_core::domain::ProjectId {
+        &self.handle.project_id
+    }
+
+    /// RFC-081 D1: what this pane's terminal holds, read now from its real session. Read-only.
+    pub fn activity(&self) -> tekstide_core::runtime::terminal::TerminalActivity {
+        self.runtime.terminal_activity(&self.handle.terminal_id)
+    }
+
+    /// RFC-081 D5: the id the exit sweep reports this pane's session by.
+    pub fn session_id(&self) -> Option<i32> {
+        self.runtime.live_session_id(&self.handle.terminal_id)
+    }
+
     /// Writes bytes to this pane's PTY. The caller (`shell::update`) is
     /// responsible for the two things this method does not itself
     /// check: that `bytes` came from `TextStream::to_pty_bytes` (never a

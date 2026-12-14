@@ -455,6 +455,167 @@ pub(crate) struct ProjectCloseModal {
     focus: ProjectCloseButton,
 }
 
+/// RFC-081 D2 and D5: the quit dialog's buttons. Two of its dialogs have both (the question, and
+/// the recovery write that failed); the third, **Quit** alone, has only the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QuitButton {
+    Quit,
+    Cancel,
+}
+
+impl QuitButton {
+    const ORDER: [QuitButton; 2] = [QuitButton::Quit, QuitButton::Cancel];
+
+    fn next(self) -> Self {
+        let index = Self::ORDER
+            .iter()
+            .position(|button| *button == self)
+            .unwrap_or(0);
+        Self::ORDER[(index + 1) % Self::ORDER.len()]
+    }
+
+    fn previous(self) -> Self {
+        let index = Self::ORDER
+            .iter()
+            .position(|button| *button == self)
+            .unwrap_or(0);
+        Self::ORDER[(index + Self::ORDER.len() - 1) % Self::ORDER.len()]
+    }
+}
+
+/// RFC-081 D2, D4, D5 and D6: the window close, as one modal in its own right. **It takes the
+/// modal slot, and keeps what was in it** (`restore`): *Cancel restores exactly what was there,
+/// including a modal that was open before the close request.* While it holds the slot, every
+/// other modal's keystroke suppression holds too, so nothing else reacts to a key. A **second
+/// close request finds the slot taken and changes nothing** (D6), in every phase.
+#[derive(Debug)]
+pub(crate) struct QuitModal {
+    phase: QuitPhase,
+    restore: Option<Box<ModalContent>>,
+}
+
+#[derive(Debug)]
+enum QuitPhase {
+    /// D2: something would be lost. Focus starts on **Cancel**.
+    Asking {
+        question: tekstide_core::quit::QuitQuestion,
+        /// `persist_unsaved_buffers` when the question was asked: it decides which of the two
+        /// unsaved-file lines is true, and is never both.
+        recovery_on: bool,
+        focus: QuitButton,
+    },
+    /// D5, first case: a recovery record could not be written. **Nothing has ended**, so there is
+    /// still a way back: **Cancel** is focused, with **Quit anyway**.
+    RecoveryFailed {
+        files: Vec<std::path::PathBuf>,
+        focus: QuitButton,
+    },
+    /// D4 step 2: the one sweep is running, off the UI thread. The window says *Quitting…* and
+    /// accepts no other input. `sessions` is what each live terminal's session belongs to, read
+    /// before the sweep, so a session it could not confirm can be named by its project.
+    Quitting { sessions: Vec<QuitSession> },
+    /// D5, second case: the sweep has done all it can and could not confirm every session. There
+    /// is nothing left to choose, so there is one button.
+    NotConfirmed { projects: Vec<std::path::PathBuf> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct QuitSession {
+    session_id: i32,
+    project_path: std::path::PathBuf,
+}
+
+/// What a press on the quit dialog does. Decided by [`quit_action_for_activate`] and
+/// [`quit_action_for_dismiss`], so the table is a unit test and nothing is decided twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuitAction {
+    /// D6: during *Quitting…* a press changes nothing.
+    Nothing,
+    /// **Quit**: D4 from its first step.
+    Quit,
+    /// **Quit anyway**, after a recovery write that failed: D4 step 2.
+    QuitAnyway,
+    /// **Cancel**, or `Escape`: put back what was there. Nothing ends and nothing is written.
+    Cancel,
+    /// The not-confirmed dialog's one button: nothing is left to do but exit.
+    Exit,
+}
+
+/// What `Enter` (or a click on the focused button) does.
+fn quit_action_for_activate(modal: &QuitModal) -> QuitAction {
+    match &modal.phase {
+        QuitPhase::Asking { focus, .. } => match focus {
+            QuitButton::Quit => QuitAction::Quit,
+            QuitButton::Cancel => QuitAction::Cancel,
+        },
+        QuitPhase::RecoveryFailed { focus, .. } => match focus {
+            QuitButton::Quit => QuitAction::QuitAnyway,
+            QuitButton::Cancel => QuitAction::Cancel,
+        },
+        QuitPhase::Quitting { .. } => QuitAction::Nothing,
+        QuitPhase::NotConfirmed { .. } => QuitAction::Exit,
+    }
+}
+
+/// What `Escape` does: **always cancels** while there is something to cancel; closes the one-button
+/// dialog (the same as its button); and does nothing while the sweep runs.
+fn quit_action_for_dismiss(modal: &QuitModal) -> QuitAction {
+    match &modal.phase {
+        QuitPhase::Asking { .. } | QuitPhase::RecoveryFailed { .. } => QuitAction::Cancel,
+        QuitPhase::Quitting { .. } => QuitAction::Nothing,
+        QuitPhase::NotConfirmed { .. } => QuitAction::Exit,
+    }
+}
+
+impl QuitModal {
+    fn focus_next(&mut self) {
+        match &mut self.phase {
+            QuitPhase::Asking { focus, .. } | QuitPhase::RecoveryFailed { focus, .. } => {
+                *focus = focus.next();
+            }
+            QuitPhase::Quitting { .. } | QuitPhase::NotConfirmed { .. } => {}
+        }
+    }
+
+    fn focus_previous(&mut self) {
+        match &mut self.phase {
+            QuitPhase::Asking { focus, .. } | QuitPhase::RecoveryFailed { focus, .. } => {
+                *focus = focus.previous();
+            }
+            QuitPhase::Quitting { .. } | QuitPhase::NotConfirmed { .. } => {}
+        }
+    }
+
+    /// A click on **Quit** (or **Quit anyway**) sets the focus to it, then runs the same decision
+    /// `Enter` does: a click and a key are never two copies of the logic.
+    fn focus_quit(&mut self) {
+        match &mut self.phase {
+            QuitPhase::Asking { focus, .. } | QuitPhase::RecoveryFailed { focus, .. } => {
+                *focus = QuitButton::Quit;
+            }
+            QuitPhase::Quitting { .. } | QuitPhase::NotConfirmed { .. } => {}
+        }
+    }
+}
+
+/// The sweep a [`State`] starts with. **In a test build it is one that sweeps nothing**: the real one
+/// ends every live terminal in the process, which in a test binary includes the other tests', so no
+/// test can reach it by accident. A test that wants a particular result sets its own.
+#[cfg(not(test))]
+fn default_quit_sweep_runner() -> QuitSweepRunner {
+    tekstide_core::runtime::terminal::sweep_all_live_sessions_for_exit_detailed
+}
+
+#[cfg(test)]
+fn default_quit_sweep_runner() -> QuitSweepRunner {
+    || tekstide_core::runtime::terminal::ExitSweepDetail::new(0, Vec::new(), false)
+}
+
+/// RFC-081 D4 step 2: the sweep the window close runs. A seam: a test runs its own, because the
+/// real one ends **every** live terminal in the process, which in a test binary includes the other
+/// tests'. [`State`] holds the real one.
+pub(crate) type QuitSweepRunner = fn() -> tekstide_core::runtime::terminal::ExitSweepDetail;
+
 /// RFC-019 PR-019-D: the reload/dismiss targets of the real external-
 /// change conflict dialog -- the same two-item cycle shape as
 /// `PasteConfirmButton`, a distinct type for the same reason: "Reload"/
@@ -783,6 +944,10 @@ pub(crate) enum ModalContent {
     /// `safe_close_decision` (§4: "both outcomes, not only the
     /// destructive one"), just a different one, not a silent no-op.
     ProjectClose(ProjectCloseModal),
+    /// RFC-081 slice B: the window close asks before it ends anything, says what could not be
+    /// kept, and shows *Quitting…* while the one sweep runs. It keeps the modal that was open
+    /// before the close request, for Cancel to put back (D6). See [`QuitModal`].
+    Quit(QuitModal),
     /// RFC-027 PR-027-C, Amendment 1: offered the moment a project with recovery records
     /// on disk becomes open this session -- see [`offer_recovery_for_opened_project`] for
     /// the trigger itself (the presence of records, never the crash marker). Shares
@@ -1307,6 +1472,12 @@ pub struct State {
         tekstide_core::project::ProjectId,
         tekstide_core::project::WorkspaceTrust,
     >,
+    /// RFC-081 D4 step 2: the sweep the window close runs, off the UI thread. A seam, so a test can
+    /// run its own: the real one ends every live terminal in the process.
+    quit_sweep_runner: QuitSweepRunner,
+    /// RFC-081 D4 step 3: set when `iced::exit()` was returned. The `Task` cannot be inspected, so a
+    /// test reads this. **Nothing in production reads it.**
+    exit_issued: bool,
     /// RFC-049, response 385: what the last retention cleanup removed, for the
     /// project board to say so. `None` until a cleanup removes something or
     /// fails at something.
@@ -1717,6 +1888,8 @@ impl State {
             recent_project_store: None,
             unsaved_project_changes: std::collections::HashMap::new(),
             session_only_trust: std::collections::HashMap::new(),
+            quit_sweep_runner: default_quit_sweep_runner(),
+            exit_issued: false,
             transcript_cleanup_notice: None,
             containment_notice: None,
             audited_agent_runs: std::collections::HashMap::new(),
@@ -1834,6 +2007,15 @@ pub enum Message {
     ModalScroll(ModalScrollKey),
     ModalActivate,
     ModalDismiss,
+    /// RFC-081 D1: the window's close button (or the window manager's close) was used. Without
+    /// `exit_on_close_request(false)` this would end the app; with it, this decides.
+    WindowCloseRequested(iced::window::Id),
+    /// RFC-081 D2, D5: a click on **Quit** (or **Quit anyway**): sets focus to it, then runs the
+    /// decision `Enter` runs.
+    QuitDialogQuitPressed,
+    /// RFC-081 D4 step 2: the one sweep finished. `None`: it could not be run or did not answer,
+    /// which counts as not confirmed.
+    QuitSweepFinished(Option<tekstide_core::runtime::terminal::ExitSweepDetail>),
     /// RFC-040 PR-040-B: the real, clickable "Accept" button on the
     /// paste confirmation dialog -- `iced`'s own click dispatch, the
     /// same mouse-is-outside-the-keyboard-router reasoning
@@ -2450,6 +2632,7 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         | Message::TranscriptPurgePressed
         | Message::AuditPurgePressed
         | Message::ProjectCloseClosePressed
+        | Message::QuitDialogQuitPressed
         | Message::FolderBrowserRowPressed(_)
         | Message::FolderBrowserChooseCurrentDirectory
         // RFC-027 PR-027-C: a recovery-offer row, the same classification as a folder
@@ -2492,6 +2675,8 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         | Message::PathFieldPasteResolved(_)
         | Message::ProjectAttentionRequested
         | Message::WindowOpened(_)
+        | Message::WindowCloseRequested(_)
+        | Message::QuitSweepFinished(_)
         | Message::FirstFramePresented => None,
     }
 }
@@ -2640,6 +2825,9 @@ fn activate_current_modal(state: &mut State) {
         // decision for this arm" shape every other no-op case
         // above already has.
         | Some(ModalContent::Help)
+        // RFC-081: `Enter` on the quit dialog never reaches here: `Message::ModalActivate`
+        // sends it to `activate_quit_dialog`, which returns the `Task` this cannot.
+        | Some(ModalContent::Quit(_))
         | None => {}
     }
     // RFC-022 PR-022-E, response 227: re-evaluate after every
@@ -3133,6 +3321,7 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                 modal.focus = modal.focus.next()
             }
             Some(ModalContent::ProjectClose(_)) => {}
+            Some(ModalContent::Quit(modal)) => modal.focus_next(),
             Some(ModalContent::ConfiguredProfileFirstUse(modal)) => {
                 modal.focus = modal.focus.next()
             }
@@ -3173,6 +3362,7 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                 modal.focus = modal.focus.previous()
             }
             Some(ModalContent::ProjectClose(_)) => {}
+            Some(ModalContent::Quit(modal)) => modal.focus_previous(),
             Some(ModalContent::ConfiguredProfileFirstUse(modal)) => {
                 modal.focus = modal.focus.previous()
             }
@@ -3204,7 +3394,22 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                 state.modal_scroll_request = Some(key);
             }
         }
-        Message::ModalActivate => activate_current_modal(state),
+        Message::ModalActivate => {
+            if matches!(state.modal, Some(ModalContent::Quit(_))) {
+                return activate_quit_dialog(state);
+            }
+            activate_current_modal(state)
+        }
+        // RFC-081: the window close, as a decision of its own. Each returns: the quit's steps
+        // end in a `Task` (the sweep, then the exit).
+        Message::WindowCloseRequested(_) => return begin_quit_request(state),
+        Message::QuitDialogQuitPressed => {
+            if let Some(ModalContent::Quit(modal)) = state.modal.as_mut() {
+                modal.focus_quit();
+            }
+            return activate_quit_dialog(state);
+        }
+        Message::QuitSweepFinished(detail) => return finish_quit_sweep(state, detail),
         Message::PasteConfirmAcceptPressed => {
             if let Some(ModalContent::PasteConfirmation(modal)) = state.modal.as_mut() {
                 modal.focus = PasteConfirmButton::Accept;
@@ -3319,6 +3524,11 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             run_report::field_paste_resolved(state, content)
         }
         Message::ModalDismiss => {
+            // RFC-081 D2, D6: `Escape` always cancels the quit question, and does nothing while
+            // the sweep runs.
+            if matches!(state.modal, Some(ModalContent::Quit(_))) {
+                return dismiss_quit_dialog(state);
+            }
             // RFC-039 PR-039-C: Escape on a `ProjectClose` dialog is a
             // real decision too (`safe_close_decision`'s `Cancelled`),
             // the one departure from every other modal's own "Escape
@@ -7433,6 +7643,8 @@ fn trusted_ui_state(state: &State) -> TerminalTrustedUiState {
         // terminal-paste concern, but modal exclusivity still needs it
         // to read as active while it is open.
         | Some(ModalContent::ProjectClose(_))
+        // RFC-081: same generic bucket, same reason.
+        | Some(ModalContent::Quit(_))
         // RFC-045 PR-045-C: same generic bucket, same reason --
         // neither confirmation is a terminal-paste concern, and
         // both must read as active so modal exclusivity holds
@@ -9198,6 +9410,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
             ModalContent::Help => help_modal_view(state),
             ModalContent::FolderBrowser(modal) => folder_browser_modal_view(state, modal),
             ModalContent::ProjectClose(modal) => project_close_dialog_view(state, modal),
+            ModalContent::Quit(modal) => quit_dialog_view(state, modal),
             ModalContent::ConfiguredProfileFirstUse(modal) => {
                 configured_profile_dialog_view(state, modal)
             }
@@ -9231,6 +9444,10 @@ pub fn view(state: &State) -> Element<'_, Message> {
 /// tested directly (`shell::tests`) so at least the branch this function
 /// picks is asserted, even though the framework half is not.
 pub fn subscription(state: &State) -> Subscription<Message> {
+    // RFC-081 D1: with `exit_on_close_request(false)` (`main`), a close request is this message and
+    // nothing else, so it is listened for **in every mode**, a measurement run included: a window
+    // that cannot be closed is a worse bug than one that asks.
+    let close_requests = iced::window::close_requests().map(Message::WindowCloseRequested);
     // Checked first, ahead of modal/non-modal routing entirely: a
     // measurement run is a special, bounded, self-terminating mode (see
     // `measurement`'s module doc), never part of ordinary interactive
@@ -9247,7 +9464,10 @@ pub fn subscription(state: &State) -> Subscription<Message> {
     // does for `state.terminal_panes`, rather than a second copy of that
     // condition living only inside `measurement_subscription`.
     if let Some(measurement) = &state.measurement {
-        let measurement_routing = measurement_subscription(measurement.criterion());
+        let measurement_routing = Subscription::batch([
+            measurement_subscription(measurement.criterion()),
+            close_requests,
+        ]);
         return if state.terminal_panes.is_empty() {
             measurement_routing
         } else {
@@ -9268,7 +9488,7 @@ pub fn subscription(state: &State) -> Subscription<Message> {
         input::SubscriptionMode::Modal => modal_subscription(),
     };
 
-    let mut subscriptions: Vec<Subscription<Message>> = Vec::new();
+    let mut subscriptions: Vec<Subscription<Message>> = vec![close_requests];
 
     // RFC-058 D9: learned once; stops being offered the moment
     // `Message::WindowOpened` sets it, the same "checked but usually
@@ -11608,7 +11828,8 @@ fn modal_scrolls_by_keys(modal: &ModalContent) -> bool {
         | ModalContent::TranscriptPurge(_)
         | ModalContent::AuditPurge(_)
         | ModalContent::Help
-        | ModalContent::ProjectClose(_) => true,
+        | ModalContent::ProjectClose(_)
+        | ModalContent::Quit(_) => true,
     }
 }
 
@@ -13297,24 +13518,32 @@ pub(crate) fn persist_agent_run_records(app_shell: &mut ApplicationShell) {
 /// own "missing is not an error" means a document that never had one costs one syscall
 /// attempt, not a conditional.
 pub(crate) fn persist_recovery_records(state: &mut State) {
-    let Some(state_root) = open_real_recovery_state_root() else {
-        state.recovery_persist_refusals = Vec::new();
-        return;
-    };
+    state.recovery_persist_refusals = recovery_pass(state).refusals;
+}
+
+/// What one pass over every open document's recovery record did (RFC-081 D4 step 1 reads the
+/// paths; the periodic tick reads the refusals).
+struct RecoveryPass {
+    /// `false` when the state directory could not be found: nothing could be written.
+    state_root_available: bool,
+    refusals: Vec<tekstide_core::recovery::RecoveryPersistRefusal>,
+    /// The documents whose record was refused or failed, as absolute paths (the project's root and
+    /// the document's path in it).
+    refused_paths: Vec<std::path::PathBuf>,
+    /// Every document with unsaved changes, as absolute paths.
+    dirty_paths: Vec<std::path::PathBuf>,
+}
+
+fn recovery_pass(state: &State) -> RecoveryPass {
+    let state_root = open_real_recovery_state_root();
     let limits = tekstide_core::recovery::RecoveryRetentionLimits::default_limits();
     let mut refusals = Vec::new();
+    let mut refused_paths = Vec::new();
+    let mut dirty_paths = Vec::new();
 
-    let project_ids: Vec<_> = state
-        .app_shell
-        .state()
-        .projects()
-        .iter()
-        .map(|project| project.id().clone())
-        .collect();
-    for project_id in project_ids {
-        let Some(project) = state.app_shell.state().project(&project_id) else {
-            continue;
-        };
+    for project in state.app_shell.state().projects() {
+        let project_id = project.id();
+        let project_root = project.canonical_root_path();
         let records: Vec<_> = project
             .content_workspace()
             .open_documents()
@@ -13327,14 +13556,21 @@ pub(crate) fn persist_recovery_records(state: &mut State) {
                 (
                     relative_path,
                     document.is_dirty(),
-                    recovery_record_for(document),
+                    state_root.as_ref().map(|_| recovery_record_for(document)),
                 )
             })
             .collect();
         for (relative_path, dirty, record) in records {
+            let absolute_path = project_root.join(&relative_path);
+            if dirty {
+                dirty_paths.push(absolute_path.clone());
+            }
+            let (Some(root_dir), Some(record)) = (state_root.as_ref(), record) else {
+                continue;
+            };
             if dirty {
                 let result = tekstide_core::recovery::write_recovery_record(
-                    &state_root,
+                    root_dir,
                     project_id.as_str(),
                     &record,
                     limits,
@@ -13344,17 +13580,23 @@ pub(crate) fn persist_recovery_records(state: &mut State) {
                         relative_path,
                         reason: error.into(),
                     });
+                    refused_paths.push(absolute_path);
                 }
             } else {
                 let _ = tekstide_core::recovery::remove_recovery_record(
-                    &state_root,
+                    root_dir,
                     project_id.as_str(),
                     std::path::Path::new(&relative_path),
                 );
             }
         }
     }
-    state.recovery_persist_refusals = refusals;
+    RecoveryPass {
+        state_root_available: state_root.is_some(),
+        refusals,
+        refused_paths,
+        dirty_paths,
+    }
 }
 
 /// RFC-027 D11, measurement 6: a project's own recovery records go the moment the
@@ -17321,6 +17563,450 @@ fn project_close_dialog_view<'a>(
     lines.extend(footer);
 
     modal_dialog_box_split(state, lines, footer_len)
+}
+
+// ---------------------------------------------------------------------------------------------
+// RFC-081 slice B: asking before quitting. D1 (whether to ask), D4 (the order), D5 (what could not
+// be kept or confirmed), D6 (the edges).
+// ---------------------------------------------------------------------------------------------
+
+/// RFC-081 D1: reads every open project for the quit. The counts are `assess_close`'s own, and each
+/// terminal that no active agent run owns is read from its real session. **A terminal the project
+/// lists as active and this crate holds no pane for cannot be read, and counts as running
+/// something**: a failure to read only ever adds a question.
+fn quit_readings(state: &State) -> Vec<tekstide_core::quit::ProjectQuitReading> {
+    state
+        .app_shell
+        .state()
+        .projects()
+        .iter()
+        .map(|project| {
+            let inventory = project.quit_inventory();
+            let terminals = inventory
+                .unowned_terminals
+                .iter()
+                .map(|terminal_id| {
+                    state
+                        .terminal_panes
+                        .iter()
+                        .find(|pane| pane.terminal_id() == terminal_id)
+                        .map_or(
+                            tekstide_core::runtime::terminal::TerminalActivity::RunningSomething,
+                            crate::surface::terminal::TerminalPane::activity,
+                        )
+                })
+                .collect();
+            tekstide_core::quit::ProjectQuitReading {
+                project_id: project.id().clone(),
+                canonical_path: project.canonical_root_path().clone(),
+                resources: project.close_resource_summary().clone(),
+                terminals,
+                open_terminals: inventory.open_terminals,
+                active_agent_runs: inventory.active_agent_runs,
+            }
+        })
+        .collect()
+}
+
+/// RFC-081 D1, D4, D6: a close request. **A second one, while the dialog is open or while quitting,
+/// changes nothing**, because the slot is taken. Otherwise it takes the slot, keeping whatever was
+/// in it for **Cancel** to put back, and either asks (D2) or, when nothing would be lost, goes
+/// straight to D4's first step.
+fn begin_quit_request(state: &mut State) -> Task<Message> {
+    if matches!(state.modal, Some(ModalContent::Quit(_))) {
+        return Task::none();
+    }
+    let assessment = tekstide_core::quit::assess_quit(&quit_readings(state));
+    let restore = state.modal.take().map(Box::new);
+    match assessment {
+        tekstide_core::quit::QuitAssessment::Ask(question) => {
+            state.modal = Some(ModalContent::Quit(QuitModal {
+                phase: QuitPhase::Asking {
+                    question,
+                    recovery_on: state.configuration.recovery_persist_unsaved_buffers(),
+                    // The safe default: not quitting. `Enter` on a stray keystroke can only cancel.
+                    focus: QuitButton::Cancel,
+                },
+                restore,
+            }));
+            Task::none()
+        }
+        tekstide_core::quit::QuitAssessment::NothingWouldBeLost => run_quit_steps(state, restore),
+    }
+}
+
+/// RFC-081 D4 step 1, then step 2. **Nothing has ended yet when the recovery write fails**, so it
+/// stops here with D5's first case, and **Cancel** still goes back.
+fn run_quit_steps(state: &mut State, restore: Option<Box<ModalContent>>) -> Task<Message> {
+    let failed = write_recovery_for_quit(state);
+    if !failed.is_empty() {
+        state.modal = Some(ModalContent::Quit(QuitModal {
+            phase: QuitPhase::RecoveryFailed {
+                files: failed,
+                focus: QuitButton::Cancel,
+            },
+            restore,
+        }));
+        return Task::none();
+    }
+    start_quit_sweep(state, restore)
+}
+
+/// RFC-081 D4 step 1: every dirty document's recovery record, when recovery is on (**with it off
+/// there is nothing to write**). Returns the documents whose text **could not be kept**, as
+/// absolute paths: those whose record was refused or failed, and, when the state directory could not
+/// be found at all, every document with unsaved changes.
+fn write_recovery_for_quit(state: &mut State) -> Vec<std::path::PathBuf> {
+    if !state.configuration.recovery_persist_unsaved_buffers() {
+        return Vec::new();
+    }
+    let pass = recovery_pass(state);
+    let failed = if pass.state_root_available {
+        pass.refused_paths
+    } else {
+        pass.dirty_paths
+    };
+    state.recovery_persist_refusals = pass.refusals;
+    failed
+}
+
+/// RFC-081 D5: which project each live terminal's session belongs to, read before the sweep.
+fn quit_sessions(state: &State) -> Vec<QuitSession> {
+    state
+        .terminal_panes
+        .iter()
+        .filter_map(|pane| {
+            let session_id = pane.session_id()?;
+            let project = state.app_shell.state().project(pane.project_id())?;
+            Some(QuitSession {
+                session_id,
+                project_path: project.canonical_root_path().clone(),
+            })
+        })
+        .collect()
+}
+
+/// RFC-081 D4 step 2: **one** sweep over every live terminal at once, off the UI thread, so the
+/// window keeps drawing *Quitting…*. The wait is bounded by the sweep's own deadlines (about 1.3 s).
+/// A thread that could not start, or one that panicked, answers `None`: not confirmed.
+fn start_quit_sweep(state: &mut State, restore: Option<Box<ModalContent>>) -> Task<Message> {
+    let sessions = quit_sessions(state);
+    state.modal = Some(ModalContent::Quit(QuitModal {
+        phase: QuitPhase::Quitting { sessions },
+        restore,
+    }));
+    let sweep = state.quit_sweep_runner;
+    let (sender, receiver) = iced::futures::channel::oneshot::channel();
+    // A failed spawn drops `sender`, which the receiver reads as `None`.
+    let _ = std::thread::Builder::new()
+        .name("tekstide-quit-sweep".to_owned())
+        .spawn(move || {
+            let _ = sender.send(sweep());
+        });
+    Task::perform(
+        async move { receiver.await.ok() },
+        Message::QuitSweepFinished,
+    )
+}
+
+/// RFC-081 D4 step 3 and D5's second case. A result that arrives when the window is not quitting
+/// changes nothing. **Exit only when every session was confirmed**; otherwise say so first, naming
+/// the projects whose sessions were not (all of them, when the sweep could not tell which).
+fn finish_quit_sweep(
+    state: &mut State,
+    detail: Option<tekstide_core::runtime::terminal::ExitSweepDetail>,
+) -> Task<Message> {
+    let Some(ModalContent::Quit(modal)) = state.modal.as_mut() else {
+        return Task::none();
+    };
+    let QuitPhase::Quitting { sessions } = &modal.phase else {
+        return Task::none();
+    };
+    let confirmed = detail.as_ref().is_some_and(|detail| {
+        !detail.report.registry_unavailable
+            && detail.report.unconfirmed == 0
+            && detail.unconfirmed_sessions.is_empty()
+    });
+    if confirmed {
+        return exit_task(state);
+    }
+    // With the list of unconfirmed sessions: name their projects. Without it (no result, or the
+    // registry could not be read): every project that had a terminal.
+    let which: Option<&[i32]> = match &detail {
+        Some(detail) if !detail.report.registry_unavailable => {
+            Some(detail.unconfirmed_sessions.as_slice())
+        }
+        _ => None,
+    };
+    let mut projects: Vec<std::path::PathBuf> = Vec::new();
+    for session in sessions {
+        let named = match which {
+            Some(ids) => ids.contains(&session.session_id),
+            None => true,
+        };
+        if named && !projects.contains(&session.project_path) {
+            projects.push(session.project_path.clone());
+        }
+    }
+    modal.phase = QuitPhase::NotConfirmed { projects };
+    Task::none()
+}
+
+/// RFC-081 D4 step 3. `exit_issued` is for a test to read: the `Task` itself cannot be.
+fn exit_task(state: &mut State) -> Task<Message> {
+    state.exit_issued = true;
+    iced::exit()
+}
+
+fn perform_quit_action(state: &mut State, action: QuitAction) -> Task<Message> {
+    match action {
+        QuitAction::Nothing => Task::none(),
+        QuitAction::Exit => exit_task(state),
+        QuitAction::Cancel => {
+            // D6: exactly what was there before the close request, which may be nothing.
+            if let Some(ModalContent::Quit(modal)) = state.modal.take() {
+                state.modal = modal.restore.map(|restored| *restored);
+            }
+            evaluate_promotion(state);
+            Task::none()
+        }
+        QuitAction::Quit => {
+            let Some(ModalContent::Quit(modal)) = state.modal.take() else {
+                return Task::none();
+            };
+            run_quit_steps(state, modal.restore)
+        }
+        QuitAction::QuitAnyway => {
+            let Some(ModalContent::Quit(modal)) = state.modal.take() else {
+                return Task::none();
+            };
+            start_quit_sweep(state, modal.restore)
+        }
+    }
+}
+
+fn activate_quit_dialog(state: &mut State) -> Task<Message> {
+    let action = match &state.modal {
+        Some(ModalContent::Quit(modal)) => quit_action_for_activate(modal),
+        _ => QuitAction::Nothing,
+    };
+    perform_quit_action(state, action)
+}
+
+fn dismiss_quit_dialog(state: &mut State) -> Task<Message> {
+    let action = match &state.modal {
+        Some(ModalContent::Quit(modal)) => quit_action_for_dismiss(modal),
+        _ => QuitAction::Nothing,
+    };
+    perform_quit_action(state, action)
+}
+
+/// RFC-081 D2: at most this many project (or file) paths are listed, then *"and N more"*.
+const QUIT_DIALOG_LISTED_PATHS: usize = 5;
+
+/// The listing the quit dialog uses for projects and for files: an optional prefix, at most five
+/// paths each escaped and bounded as the project close shows one (`bounded_quoted_path`), then
+/// *"and N more"*.
+fn quit_dialog_path_lines(
+    catalog: &Catalog,
+    paths: &[std::path::PathBuf],
+    with_prefix: bool,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if with_prefix && !paths.is_empty() {
+        lines.push(catalog.get("quit-dialog-projects-prefix"));
+    }
+    for path in paths.iter().take(QUIT_DIALOG_LISTED_PATHS) {
+        lines.push(
+            bounded_quoted_path(&path.display().to_string())
+                .as_str()
+                .to_owned(),
+        );
+    }
+    if paths.len() > QUIT_DIALOG_LISTED_PATHS {
+        let more = u32::try_from(paths.len() - QUIT_DIALOG_LISTED_PATHS).unwrap_or(u32::MAX);
+        lines.push(catalog.get_with_args(
+            "quit-dialog-more",
+            &CatalogArgs::new().number("count", more),
+        ));
+    }
+    lines
+}
+
+/// RFC-081 D2: the question's lines, **one per kind that is present, in the order the strings were
+/// given**; a kind with a count of 0 is absent. *"All terminals close"* shows whenever any terminal
+/// is open, counted or not, so an idle terminal that was not counted is not read as one that
+/// survives. The unsaved-file line follows `persist_unsaved_buffers`, and is never both.
+fn quit_dialog_question_lines(
+    catalog: &Catalog,
+    question: &tekstide_core::quit::QuitQuestion,
+    recovery_on: bool,
+) -> Vec<String> {
+    let counted = |key: &str, count: u32| {
+        catalog.get_with_args(key, &CatalogArgs::new().number("count", count))
+    };
+    let mut lines = Vec::new();
+    if question.busy_terminals > 0 {
+        lines.push(counted(
+            "quit-dialog-busy-terminals",
+            question.busy_terminals,
+        ));
+    }
+    if question.agent_runs > 0 {
+        lines.push(counted("quit-dialog-agent-runs", question.agent_runs));
+    }
+    if question.any_terminal_open {
+        lines.push(catalog.get("quit-dialog-everything-ends"));
+    }
+    if question.unsaved_files > 0 {
+        let key = if recovery_on {
+            "quit-dialog-unsaved-kept"
+        } else {
+            "quit-dialog-unsaved-lost"
+        };
+        lines.push(counted(key, question.unsaved_files));
+    }
+    if question.pending_approvals > 0 {
+        lines.push(counted(
+            "quit-dialog-pending-approvals",
+            question.pending_approvals,
+        ));
+    }
+    if question.review_ready_changes > 0 {
+        lines.push(counted(
+            "quit-dialog-review-ready",
+            question.review_ready_changes,
+        ));
+    }
+    if question.projects_not_checked > 0 {
+        lines.push(counted(
+            "quit-dialog-not-checked",
+            question.projects_not_checked,
+        ));
+    }
+    let paths: Vec<std::path::PathBuf> = question
+        .projects
+        .iter()
+        .map(|project| project.canonical_path.clone())
+        .collect();
+    lines.extend(quit_dialog_path_lines(catalog, &paths, true));
+    lines.push(catalog.get("quit-dialog-kept"));
+    lines
+}
+
+fn quit_dialog_view<'a>(state: &'a State, modal: &'a QuitModal) -> Element<'a, Message> {
+    let heading = |content: String| -> Element<'a, Message> {
+        text(content).size(state.theme.font_size_heading()).into()
+    };
+    let body = |content: String| -> Element<'a, Message> {
+        text(content).size(state.theme.font_size_body()).into()
+    };
+    let hint = |key: &str| -> Element<'a, Message> {
+        text(state.catalog.get(key))
+            .size(state.theme.font_size_status())
+            .into()
+    };
+    // `Quit` dispatches its own click message; `Cancel` dispatches `ModalDismiss`, the literal
+    // message `Escape` sends, so a click and a key cannot decide differently.
+    let button_line = |focused: bool, label_key: &str, on_press: Message| -> Element<'a, Message> {
+        let marker = if focused { "> " } else { "  " };
+        crate::theme::button(
+            state.theme,
+            text(format!("{marker}{}", state.catalog.get(label_key)))
+                .size(state.theme.font_size_body()),
+        )
+        .on_press(on_press)
+        .into()
+    };
+
+    match &modal.phase {
+        QuitPhase::Asking {
+            question,
+            recovery_on,
+            focus,
+        } => {
+            let mut lines = vec![heading(state.catalog.get("quit-dialog-title"))];
+            lines.extend(
+                quit_dialog_question_lines(&state.catalog, question, *recovery_on)
+                    .into_iter()
+                    .map(body),
+            );
+            let footer = vec![
+                button_line(
+                    *focus == QuitButton::Quit,
+                    "quit-dialog-quit",
+                    Message::QuitDialogQuitPressed,
+                ),
+                button_line(
+                    *focus == QuitButton::Cancel,
+                    "quit-dialog-cancel",
+                    Message::ModalDismiss,
+                ),
+                hint("quit-dialog-hint"),
+            ];
+            let footer_len = footer.len();
+            lines.extend(footer);
+            modal_dialog_box_split(state, lines, footer_len)
+        }
+        QuitPhase::RecoveryFailed { files, focus } => {
+            let count = u32::try_from(files.len()).unwrap_or(u32::MAX);
+            let mut lines = vec![
+                heading(state.catalog.get("quit-dialog-recovery-failed-title")),
+                body(state.catalog.get_with_args(
+                    "quit-dialog-recovery-failed-body",
+                    &CatalogArgs::new().number("count", count),
+                )),
+            ];
+            lines.extend(
+                quit_dialog_path_lines(&state.catalog, files, false)
+                    .into_iter()
+                    .map(body),
+            );
+            let footer = vec![
+                button_line(
+                    *focus == QuitButton::Quit,
+                    "quit-dialog-recovery-failed-quit",
+                    Message::QuitDialogQuitPressed,
+                ),
+                button_line(
+                    *focus == QuitButton::Cancel,
+                    "quit-dialog-recovery-failed-cancel",
+                    Message::ModalDismiss,
+                ),
+                hint("quit-dialog-hint"),
+            ];
+            let footer_len = footer.len();
+            lines.extend(footer);
+            modal_dialog_box_split(state, lines, footer_len)
+        }
+        QuitPhase::Quitting { .. } => modal_dialog_box_split(
+            state,
+            vec![heading(state.catalog.get("quit-dialog-quitting"))],
+            0,
+        ),
+        QuitPhase::NotConfirmed { projects } => {
+            let mut lines = vec![
+                heading(state.catalog.get("quit-dialog-not-confirmed-title")),
+                body(state.catalog.get("quit-dialog-not-confirmed-body")),
+            ];
+            lines.extend(
+                quit_dialog_path_lines(&state.catalog, projects, true)
+                    .into_iter()
+                    .map(body),
+            );
+            let footer = vec![
+                button_line(
+                    true,
+                    "quit-dialog-not-confirmed-quit",
+                    Message::QuitDialogQuitPressed,
+                ),
+                hint("quit-dialog-not-confirmed-hint"),
+            ];
+            let footer_len = footer.len();
+            lines.extend(footer);
+            modal_dialog_box_split(state, lines, footer_len)
+        }
+    }
 }
 
 fn external_change_modal_view<'a>(

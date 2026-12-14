@@ -1009,8 +1009,10 @@ fn no_modal_is_built_without_a_pinned_footer() {
         source
             .matches("modal_dialog_box_split(state, lines, ")
             .count(),
-        9,
-        "the nine Vec-built modals each name how many trailing lines are actions"
+        12,
+        "the twelve Vec-built modals each name how many trailing lines are actions (RFC-081's quit \
+         dialog added three: the question, the failed recovery write, and the unconfirmed sweep; \
+         its *Quitting…* state has no action, and passes its one line inline)"
     );
 }
 
@@ -25832,4 +25834,670 @@ fn purging_a_trusted_projects_records_demotes_it_once_trust_is_reverified() {
 
 fn modal_carries_the_trust_notice(state: &State, modal: &AuditPurgeModal) -> bool {
     audit_view::purge_dialog_trust_notice(&state.catalog, modal).is_some()
+}
+
+// ---- RFC-081 slice B: asking before quitting (the window close) ----
+
+/// The sweeps these tests stand in with. The real one is never reachable from a test build
+/// (`default_quit_sweep_runner`); a test that wants to see the sweep run sets this one, and reads
+/// how many times it ran. The sweep runs on its own thread, so the count is shared, and the tests
+/// that read it take [`QUIT_SWEEP_SERIAL`] so that no two of them count at once.
+static QUIT_SWEEP_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static QUIT_SWEEP_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn counting_sweep() -> tekstide_core::runtime::terminal::ExitSweepDetail {
+    QUIT_SWEEP_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    tekstide_core::runtime::terminal::ExitSweepDetail::new(0, Vec::new(), false)
+}
+
+/// Holds [`QUIT_SWEEP_SERIAL`] and starts the count at 0.
+fn counting_quit_sweeps() -> std::sync::MutexGuard<'static, ()> {
+    let guard = QUIT_SWEEP_SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    QUIT_SWEEP_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
+    guard
+}
+
+fn quit_sweeps_started() -> usize {
+    QUIT_SWEEP_CALLS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// The sweep runs on its own thread: waits for it to have run `count` times.
+fn wait_for_quit_sweeps(count: usize) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while quit_sweeps_started() < count && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(quit_sweeps_started(), count);
+}
+
+fn request_the_window_close(state: &mut State) {
+    let _ = super::update(
+        state,
+        Message::WindowCloseRequested(iced::window::Id::unique()),
+    );
+}
+
+fn quit_phase_of(state: &State) -> &super::QuitPhase {
+    match &state.modal {
+        Some(ModalContent::Quit(modal)) => &modal.phase,
+        other => panic!("the quit dialog must hold the modal slot: {other:?}"),
+    }
+}
+
+fn quit_is_quitting(state: &State) -> bool {
+    matches!(
+        &state.modal,
+        Some(ModalContent::Quit(modal)) if matches!(modal.phase, super::QuitPhase::Quitting { .. })
+    )
+}
+
+/// An open project with one document that has unsaved changes, so a quit asks.
+fn state_with_unsaved_changes(label: &str) -> State {
+    let (mut state, _dir) = state_with_an_open_document(label, "first\n");
+    type_character(&mut state, '!');
+    assert_eq!(active_document_text(&state), "!first\n");
+    state.quit_sweep_runner = counting_sweep;
+    state
+}
+
+fn confirmed_sweep_result() -> Option<tekstide_core::runtime::terminal::ExitSweepDetail> {
+    Some(tekstide_core::runtime::terminal::ExitSweepDetail::new(
+        1,
+        Vec::new(),
+        false,
+    ))
+}
+
+/// Adds a real, running shell to the active project, as a pane the quit can read.
+fn add_a_real_terminal(state: &mut State, label: &str) -> (tekstide_core::domain::TerminalId, i32) {
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project_id()
+        .cloned()
+        .expect("test precondition: a project is open");
+    let (pane, session) = crate::surface::terminal::TerminalPane::launch(
+        project_id,
+        "quit-test pane",
+        fresh_project_dir(&format!("{label}-pane")),
+        PathBuf::from("/bin/sh"),
+        tekstide_core::project::root::SymlinkPolicy::FailClosed,
+    )
+    .expect("launch a real shell for a quit test");
+    let terminal_id = session.id.clone();
+    state
+        .app_shell
+        .state_mut()
+        .attach_terminal_session(session)
+        .expect("registering a session on its own project must succeed");
+    let session_id = pane
+        .session_id()
+        .expect("a just-launched pane has a session");
+    state.terminal_panes.push(pane);
+    (terminal_id, session_id)
+}
+
+fn process_is_alive(pid: i32) -> bool {
+    // Signal 0 sends nothing; `kill` only reports whether the process exists.
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// RFC-081 D1: with nothing to lose the window closes without a question: D4 starts at once, and
+/// the exit waits for the sweep to report.
+#[test]
+fn a_close_request_with_nothing_to_lose_skips_the_question_and_runs_the_one_sweep() {
+    let _serial = counting_quit_sweeps();
+    let (mut state, _dir) = state_with_an_open_document("quit-nothing", "first\n");
+    state.quit_sweep_runner = counting_sweep;
+
+    request_the_window_close(&mut state);
+
+    assert!(
+        quit_is_quitting(&state),
+        "no question: straight to Quitting"
+    );
+    wait_for_quit_sweeps(1);
+    assert!(!state.exit_issued, "the exit waits for the sweep's answer");
+    let _ = super::update(
+        &mut state,
+        Message::QuitSweepFinished(confirmed_sweep_result()),
+    );
+    assert!(state.exit_issued, "a confirmed sweep exits");
+}
+
+/// RFC-081 D1, decision 1: unsaved files ask, and focus starts on Cancel.
+#[test]
+fn a_close_request_with_unsaved_changes_asks_with_focus_on_cancel() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-asks");
+
+    request_the_window_close(&mut state);
+
+    match quit_phase_of(&state) {
+        super::QuitPhase::Asking {
+            question, focus, ..
+        } => {
+            assert_eq!(question.unsaved_files, 1);
+            assert_eq!(*focus, super::QuitButton::Cancel, "the safe default");
+        }
+        other => panic!("a dirty buffer must ask: {other:?}"),
+    }
+    assert!(!state.exit_issued);
+    assert_eq!(quit_sweeps_started(), 0, "nothing ends before the answer");
+}
+
+/// D2: `Enter` on the focused **Cancel**, and `Escape` from anywhere, cancel: nothing ends and
+/// nothing is written.
+#[test]
+fn enter_on_cancel_and_escape_both_cancel_the_question() {
+    let _serial = counting_quit_sweeps();
+    for escape in [false, true] {
+        let mut state = state_with_unsaved_changes("quit-cancel");
+        request_the_window_close(&mut state);
+        if escape {
+            let _ = super::update(&mut state, Message::ModalFocusNext);
+            let _ = super::update(&mut state, Message::ModalDismiss);
+        } else {
+            let _ = super::update(&mut state, Message::ModalActivate);
+        }
+        assert!(state.modal.is_none(), "cancel restores the empty slot");
+        assert!(!state.exit_issued);
+        assert_eq!(quit_sweeps_started(), 0);
+        let records = tekstide_core::recovery::read_project_recovery_records(
+            &super::resolve_agent_run_state_dir().unwrap(),
+            state
+                .app_shell
+                .state()
+                .active_project()
+                .unwrap()
+                .id()
+                .as_str(),
+        );
+        assert!(records.is_empty(), "cancel writes nothing");
+    }
+}
+
+/// D6: *Cancel restores exactly what was there*, including a modal that was open before the
+/// close request.
+#[test]
+fn cancel_puts_back_the_modal_that_was_open_before_the_close_request() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-restore");
+    state.modal = Some(ModalContent::Help);
+
+    request_the_window_close(&mut state);
+    assert!(matches!(
+        quit_phase_of(&state),
+        super::QuitPhase::Asking { .. }
+    ));
+    let _ = super::update(&mut state, Message::ModalDismiss);
+
+    assert!(
+        matches!(state.modal, Some(ModalContent::Help)),
+        "the help modal must be back: {:?}",
+        state.modal
+    );
+}
+
+/// D4's order, through the real update loop: a document edited after the last tick is in its
+/// recovery record after **Quit**. Ablation: skip step 1, and there is no record.
+#[test]
+fn quit_writes_the_recovery_record_of_text_typed_after_the_last_tick() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-writes-recovery");
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .id()
+        .clone();
+    assert!(
+        tekstide_core::recovery::read_project_recovery_records(
+            &super::resolve_agent_run_state_dir().unwrap(),
+            project_id.as_str(),
+        )
+        .is_empty(),
+        "precondition: no tick has run, so no record exists"
+    );
+
+    request_the_window_close(&mut state);
+    let _ = super::update(&mut state, Message::ModalFocusNext);
+    let _ = super::update(&mut state, Message::ModalActivate);
+
+    let records = tekstide_core::recovery::read_project_recovery_records(
+        &super::resolve_agent_run_state_dir().unwrap(),
+        project_id.as_str(),
+    );
+    assert_eq!(records.len(), 1, "the dirty document's record is written");
+    assert_eq!(records[0].1.text, "!first\n", "with the text as it is now");
+    assert!(quit_is_quitting(&state));
+    wait_for_quit_sweeps(1);
+}
+
+/// A click on **Quit** is the same decision as `Tab` then `Enter`.
+#[test]
+fn a_click_on_quit_runs_the_same_decision_as_tab_then_enter() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-click");
+    request_the_window_close(&mut state);
+
+    let _ = super::update(&mut state, Message::QuitDialogQuitPressed);
+
+    assert!(quit_is_quitting(&state));
+    wait_for_quit_sweeps(1);
+}
+
+/// D6: a second close request while the dialog is open, and one during *Quitting…*, change
+/// nothing. Ablation: let the second request exit.
+#[test]
+fn a_second_close_request_changes_nothing_while_asking_and_while_quitting() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-second-request");
+    request_the_window_close(&mut state);
+    let asking = format!("{:?}", state.modal);
+
+    request_the_window_close(&mut state);
+
+    assert_eq!(format!("{:?}", state.modal), asking, "nothing changes");
+    assert!(!state.exit_issued);
+    assert_eq!(quit_sweeps_started(), 0);
+
+    let _ = super::update(&mut state, Message::QuitDialogQuitPressed);
+    wait_for_quit_sweeps(1);
+    let quitting = format!("{:?}", state.modal);
+
+    request_the_window_close(&mut state);
+
+    assert_eq!(format!("{:?}", state.modal), quitting, "nothing changes");
+    assert!(!state.exit_issued, "a second request must not exit");
+    assert_eq!(
+        quit_sweeps_started(),
+        1,
+        "and must not start a second sweep"
+    );
+}
+
+/// D6: during *Quitting…* `Enter`, `Escape` and `Tab` do nothing, and a result that arrives when
+/// the window is not quitting changes nothing.
+#[test]
+fn nothing_is_accepted_while_quitting_and_a_stray_result_changes_nothing() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-quitting-input");
+    request_the_window_close(&mut state);
+    let _ = super::update(&mut state, Message::QuitDialogQuitPressed);
+    wait_for_quit_sweeps(1);
+
+    for message in [
+        Message::ModalActivate,
+        Message::ModalDismiss,
+        Message::ModalFocusNext,
+        Message::ModalFocusPrevious,
+    ] {
+        let _ = super::update(&mut state, message);
+        assert!(quit_is_quitting(&state));
+        assert!(!state.exit_issued);
+    }
+
+    let mut idle = state_with_unsaved_changes("quit-stray-result");
+    let _ = super::update(
+        &mut idle,
+        Message::QuitSweepFinished(confirmed_sweep_result()),
+    );
+    assert!(!idle.exit_issued, "no sweep was running");
+    assert!(idle.modal.is_none());
+}
+
+/// D5, first case: a recovery record that cannot be written stops before any terminal ends, says
+/// which file, and **Cancel** goes back with every terminal alive. Ablation: sweep before the write.
+#[test]
+fn a_recovery_write_that_fails_stops_before_any_terminal_ends_and_cancel_keeps_them() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-recovery-fails");
+    let (_terminal, session_id) = add_a_real_terminal(&mut state, "quit-recovery-fails");
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .id()
+        .clone();
+    // A regular file where the project's records directory belongs: nothing can be written there.
+    let records_dir = recovery_records_dir_for(&project_id);
+    std::fs::create_dir_all(records_dir.parent().unwrap()).unwrap();
+    std::fs::write(&records_dir, b"not a directory").unwrap();
+
+    request_the_window_close(&mut state);
+    let _ = super::update(&mut state, Message::QuitDialogQuitPressed);
+
+    match quit_phase_of(&state) {
+        super::QuitPhase::RecoveryFailed { files, focus } => {
+            assert_eq!(files.len(), 1);
+            assert!(files[0].ends_with("file.txt"), "{files:?}");
+            assert_eq!(*focus, super::QuitButton::Cancel, "Cancel is focused");
+        }
+        other => panic!("a failed write must say so: {other:?}"),
+    }
+    assert_eq!(quit_sweeps_started(), 0, "nothing has ended yet");
+    assert!(process_is_alive(session_id), "the terminal is alive");
+
+    let _ = super::update(&mut state, Message::ModalActivate);
+
+    assert!(state.modal.is_none(), "Cancel goes back");
+    assert_eq!(quit_sweeps_started(), 0);
+    assert!(
+        process_is_alive(session_id),
+        "and every terminal is still alive"
+    );
+    assert!(!state.exit_issued);
+}
+
+/// D5: **Quit anyway** after a failed write goes on to the one sweep.
+#[test]
+fn quit_anyway_after_a_failed_recovery_write_runs_the_sweep() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-anyway");
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .id()
+        .clone();
+    let records_dir = recovery_records_dir_for(&project_id);
+    std::fs::create_dir_all(records_dir.parent().unwrap()).unwrap();
+    std::fs::write(&records_dir, b"not a directory").unwrap();
+    request_the_window_close(&mut state);
+    let _ = super::update(&mut state, Message::QuitDialogQuitPressed);
+    assert!(matches!(
+        quit_phase_of(&state),
+        super::QuitPhase::RecoveryFailed { .. }
+    ));
+
+    let _ = super::update(&mut state, Message::QuitDialogQuitPressed);
+
+    assert!(quit_is_quitting(&state));
+    wait_for_quit_sweeps(1);
+}
+
+/// D5, second case: a session the sweep could not confirm keeps the window open with the line and
+/// the project, and **Quit** (or `Escape`) closes it. Ablation: exit regardless.
+#[test]
+fn a_session_the_sweep_could_not_confirm_keeps_the_window_open_and_names_its_project() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-not-confirmed");
+    let (_terminal, session_id) = add_a_real_terminal(&mut state, "quit-not-confirmed");
+    let project_path = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .canonical_root_path()
+        .clone();
+    request_the_window_close(&mut state);
+    let _ = super::update(&mut state, Message::QuitDialogQuitPressed);
+    wait_for_quit_sweeps(1);
+
+    let unconfirmed =
+        tekstide_core::runtime::terminal::ExitSweepDetail::new(1, vec![session_id], false);
+    let _ = super::update(&mut state, Message::QuitSweepFinished(Some(unconfirmed)));
+
+    assert!(!state.exit_issued, "the window stays open with the line");
+    match quit_phase_of(&state) {
+        super::QuitPhase::NotConfirmed { projects } => {
+            assert_eq!(projects, &vec![project_path.clone()]);
+        }
+        other => panic!("an unconfirmed session must say so: {other:?}"),
+    }
+
+    let mut escape = state_with_unsaved_changes("quit-not-confirmed-escape");
+    let (_terminal, escape_session) = add_a_real_terminal(&mut escape, "quit-not-confirmed-escape");
+    request_the_window_close(&mut escape);
+    let _ = super::update(&mut escape, Message::QuitDialogQuitPressed);
+    let _ = super::update(
+        &mut escape,
+        Message::QuitSweepFinished(Some(
+            tekstide_core::runtime::terminal::ExitSweepDetail::new(1, vec![escape_session], false),
+        )),
+    );
+    let _ = super::update(&mut escape, Message::ModalDismiss);
+    assert!(escape.exit_issued, "Escape closes the one-button dialog");
+
+    let _ = super::update(&mut state, Message::ModalActivate);
+    assert!(state.exit_issued, "Enter closes it too");
+}
+
+/// When the sweep could not tell which sessions, or did not answer at all, every project that had
+/// a terminal is named: a failure to read only adds to what is said.
+#[test]
+fn a_sweep_that_could_not_say_which_sessions_names_every_project_with_a_terminal() {
+    let _serial = counting_quit_sweeps();
+    let answers: [Option<tekstide_core::runtime::terminal::ExitSweepDetail>; 2] = [
+        None,
+        Some(tekstide_core::runtime::terminal::ExitSweepDetail::new(
+            0,
+            Vec::new(),
+            true,
+        )),
+    ];
+    for answer in answers {
+        let mut state = state_with_unsaved_changes("quit-unknown-sessions");
+        add_a_real_terminal(&mut state, "quit-unknown-sessions");
+        let project_path = state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .canonical_root_path()
+            .clone();
+        request_the_window_close(&mut state);
+        let _ = super::update(&mut state, Message::QuitDialogQuitPressed);
+        wait_for_quit_sweeps(1);
+        QUIT_SWEEP_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
+
+        let _ = super::update(&mut state, Message::QuitSweepFinished(answer));
+
+        match quit_phase_of(&state) {
+            super::QuitPhase::NotConfirmed { projects } => {
+                assert_eq!(projects, &vec![project_path]);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(!state.exit_issued);
+    }
+}
+
+/// D1 against a real session: a terminal with only its idle shell does not ask, and one running a
+/// command does, counted once.
+#[test]
+fn an_idle_terminal_does_not_ask_and_a_running_command_does() {
+    let _serial = counting_quit_sweeps();
+    let (mut state, _dir) = state_with_an_open_document("quit-real-terminal", "first\n");
+    state.quit_sweep_runner = counting_sweep;
+    let (terminal_id, _session_id) = add_a_real_terminal(&mut state, "quit-real-terminal");
+
+    request_the_window_close(&mut state);
+    assert!(quit_is_quitting(&state), "an idle shell asks nothing");
+    wait_for_quit_sweeps(1);
+
+    let mut busy = state_with_an_open_document("quit-real-terminal-busy", "first\n").0;
+    busy.quit_sweep_runner = counting_sweep;
+    let (busy_id, _busy_session) = add_a_real_terminal(&mut busy, "quit-real-terminal-busy");
+    let pane = busy
+        .terminal_panes
+        .iter_mut()
+        .find(|pane| pane.terminal_id() == &busy_id)
+        .unwrap();
+    pane.write_input(b"sleep 309\n");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut busy_terminals = 0;
+    while std::time::Instant::now() < deadline && busy_terminals == 0 {
+        busy_terminals = super::quit_readings(&busy)
+            .iter()
+            .flat_map(|reading| reading.terminals.iter())
+            .filter(|activity| {
+                **activity == tekstide_core::runtime::terminal::TerminalActivity::RunningSomething
+            })
+            .count();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(busy_terminals, 1, "the running command is read as busy");
+    request_the_window_close(&mut busy);
+    match quit_phase_of(&busy) {
+        super::QuitPhase::Asking { question, .. } => {
+            assert_eq!(question.busy_terminals, 1);
+            assert!(question.any_terminal_open);
+        }
+        other => panic!("a running command must ask: {other:?}"),
+    }
+    let _ = terminal_id;
+}
+
+/// D1: a terminal the project lists as active and that has no pane cannot be read, and counts as
+/// running something.
+#[test]
+fn an_active_terminal_with_no_pane_counts_as_running_something() {
+    let _serial = counting_quit_sweeps();
+    let (mut state, _dir) = state_with_an_open_document("quit-no-pane", "first\n");
+    state.quit_sweep_runner = counting_sweep;
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .id()
+        .clone();
+    let session = tekstide_core::domain::TerminalSession::new(
+        project_id,
+        tekstide_core::domain::TerminalKind::Plain,
+        "orphan".to_owned(),
+        PathBuf::from("."),
+        "orphan".to_owned(),
+    );
+    state
+        .app_shell
+        .state_mut()
+        .attach_terminal_session(session)
+        .expect("registering a session on its own project must succeed");
+
+    request_the_window_close(&mut state);
+
+    match quit_phase_of(&state) {
+        super::QuitPhase::Asking { question, .. } => assert_eq!(question.busy_terminals, 1),
+        other => panic!("an unreadable terminal must ask: {other:?}"),
+    }
+}
+
+/// D2, headless: the lines for a fixed question. One line per kind present, in the given order;
+/// the unsaved-file line follows recovery and is never both; a kind with a count of 0 is absent.
+#[test]
+fn the_question_lines_follow_the_given_order_and_the_recovery_setting() {
+    let catalog = state_with(ApplicationShell::new()).catalog;
+    let question = tekstide_core::quit::QuitQuestion {
+        busy_terminals: 2,
+        agent_runs: 1,
+        unsaved_files: 3,
+        pending_approvals: 1,
+        review_ready_changes: 2,
+        projects_not_checked: 1,
+        any_terminal_open: true,
+        projects: vec![tekstide_core::quit::QuitProject {
+            project_id: tekstide_core::project::ProjectId::new_uuid(),
+            canonical_path: PathBuf::from("/work/one"),
+        }],
+    };
+
+    // Fluent isolates each number it places, and a path is isolated too: compare the words.
+    let words = |lines: Vec<String>| -> Vec<String> {
+        lines
+            .into_iter()
+            .map(|line| line.replace(['\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'], ""))
+            .collect()
+    };
+    let on = words(super::quit_dialog_question_lines(&catalog, &question, true));
+    let order = [
+        "2 terminals are running something.",
+        "1 agent run is in progress.",
+        "All terminals close",
+        "3 files have unsaved changes. They are not saved to disk. Tekstide keeps them",
+        "1 approval is waiting",
+        "2 changes are waiting for review.",
+        "1 project could not be checked",
+        "In:",
+        "/work/one",
+        "Transcripts and audit records are kept.",
+    ];
+    let mut at = 0;
+    for needle in order {
+        let found = on[at..]
+            .iter()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("{needle:?} missing or out of order in {on:?}"));
+        at += found + 1;
+    }
+    assert!(!on.iter().any(|line| line.contains("will be lost")));
+
+    let off = words(super::quit_dialog_question_lines(
+        &catalog, &question, false,
+    ));
+    assert!(off.iter().any(|line| {
+        line.contains("3 files have unsaved changes. They are not saved, and they will be lost.")
+    }));
+    assert!(!off.iter().any(|line| line.contains("not saved to disk")));
+
+    let none = tekstide_core::quit::QuitQuestion {
+        unsaved_files: 1,
+        ..tekstide_core::quit::QuitQuestion::default()
+    };
+    let lines = words(super::quit_dialog_question_lines(&catalog, &none, true));
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("terminal") || line.contains("agent run")),
+        "kinds with a count of 0 are absent: {lines:?}"
+    );
+}
+
+/// D2, headless: at most five paths, then *"and N more"*, each escaped and bounded; a bidi
+/// override reaches the screen only as an escape.
+#[test]
+fn the_dialog_lists_at_most_five_paths_then_says_how_many_more_and_escapes_them() {
+    let catalog = state_with(ApplicationShell::new()).catalog;
+    let paths: Vec<PathBuf> = (0..7)
+        .map(|index| PathBuf::from(format!("/work/p{index}")))
+        .collect();
+    let words = |lines: Vec<String>| -> Vec<String> {
+        lines
+            .into_iter()
+            .map(|line| line.replace(['\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'], ""))
+            .collect()
+    };
+    let lines = words(super::quit_dialog_path_lines(&catalog, &paths, true));
+    assert_eq!(
+        lines.len(),
+        1 + 5 + 1,
+        "prefix, five paths, and the rest: {lines:?}"
+    );
+    assert!(lines[6].contains("and 2 more"), "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.contains("/work/p5") && !line.contains("/work/p6"))
+    );
+
+    let exactly_five = super::quit_dialog_path_lines(&catalog, &paths[..5], true);
+    assert_eq!(exactly_five.len(), 1 + 5, "no 'more' line at five");
+
+    let hostile = vec![PathBuf::from("/work/\u{202e}evil")];
+    let lines = super::quit_dialog_path_lines(&catalog, &hostile, true);
+    assert!(
+        lines.iter().all(|line| !line.contains('\u{202e}')),
+        "a bidi override must not reach the dialog raw: {lines:?}"
+    );
 }
