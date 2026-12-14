@@ -551,6 +551,42 @@ alarms, which D5 exists to report. The decision in the RFC stands.
    conclusion.** This one went red for a week before anyone saw it. The register's dated note
    (`rfcs/handoffs/dependency-advisories.md`, 2026-12-15) records why.
 
+**745, round 2 (ordered in review 745, 2026-12-15). Before slice C.** Round 1 (`3d9004b3`) is
+accepted. `serde_json` is at 1.0.157 and `serde` at 1.0.230, and none of the three advisories was
+reachable in any shipped build: `raw_value` is off, no `RawValue` is used, and no type has `bool`
+map keys. **No patch release is needed for them.** Do these in one commit, reported as a dated
+round-2 heading in `745-…md`.
+
+1. **Take your proposal:** `cargo update -p ab_glyph -p owned_ttf_parser`, which moves exactly
+   0.2.32 → 0.2.33 and 0.25.1 → 0.25.3.
+   - A fix exists, and it is two crates. Carrying a yanked version when a fix exists is the
+     register rotting by choice.
+   - **Gate:**
+     - the full suites of both crates;
+     - CI on both platforms;
+     - a manual `advisories.yml` run, **green**.
+   - `ab_glyph` draws the window title through `sctk-adwaita`, which a compositor without
+     server-side decorations uses. If you can show that title in a nested session without such
+     decorations, capture it. If not, say so.
+2. **Bound the two state files that are read whole** (your sites 4 and 5). Sites 3 and 7 already
+   bound their files before parsing, so these two are the exceptions.
+   - `recent-projects.json` (and its `.bak`), and `interface-scale.json`, get a size bound checked
+     before the read.
+   - **Choose each bound from what the file can legitimately hold,** with a wide margin, and state
+     the reasoning. A file over its bound is handled exactly as an unreadable one already is:
+     - the recent list goes through its existing recovery path (moved aside, then restored from
+       the backup);
+     - the scale falls back to its defaults, with its diagnostic.
+   - **Tests:** an oversized file takes that path, and one just under the bound loads.
+   - **Ablation:** remove the bound, and the oversized test goes red.
+3. **Bound the reference adapter's frame (site 2)** at the channel's own 8 MiB, before it
+   allocates.
+   - It is not shipped, but it is the example adapter authors copy. An unbounded allocation from a
+     length the peer sends must not be the pattern it teaches.
+   - **Test** that an over-length frame is refused, and **ablate** it.
+4. **Not ordered:** the channel parses a frame before it checks the run token. The frame is bounded
+   at 8 MiB and by the depth limit, and the peer's uid is checked first. Recorded, and left.
+
 ## Slice C: `Cmd+Q` (RFC D7)
 
 **First the spike, as a review request of its own, with nothing built.** It must give:
