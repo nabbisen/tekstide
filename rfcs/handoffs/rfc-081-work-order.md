@@ -487,6 +487,35 @@ remain, in this order. Each is its own commit, reported as a dated round-2 headi
    - If it can, capture the quit dialog with an unsaved file, both with recovery on (*"kept"*) and
      with recovery off (*"lost"*). Those lines decide whether a user loses work.
 
+**Slice B, round 3 (ordered in review 744 round 2, 2026-12-14).** Round 2 (`e4a35522`, `0d5cf99a`,
+`2defd9b4`) is accepted. The deadline is decided in the RFC (*The exit sweep's deadline becomes
+3 s*). Do this before slice C. One commit for the change, and the measurement re-run.
+
+1. **`EXIT_SWEEP_DEADLINE` becomes `Duration::from_secs(3)`.**
+   - Its doc comment says *"as `Drop`'s own"*. Replace that with the reason: one sweep ends every
+     terminal at once, and the measurement in review 744 round 2 showed a busy Mac needs more than
+     1 s for ten.
+   - Change nothing else: not the grace, and not `Drop`'s deadline.
+2. **Re-run your measurement at the new deadline**, both shapes, 100 trials each, on Linux and in
+   the macOS measurement job.
+   - **Add one reading, for every session that is not confirmed:** poll its job every 10 ms for up
+     to 10 s after the sweep returns, and record when it died, or its `ps` state if it did not.
+   - That is what tells a false alarm (the job was ending) from a true one (it was still alive).
+   - **Report:**
+     - trials with an unconfirmed session;
+     - the time distribution;
+     - for each unconfirmed session, the time to death, or the state.
+   - If an unconfirmed session's job dies soon after the sweep in more than 1 trial in 100, stop
+     and report before going on.
+3. **Any test or comment that states the bound** (1.2 s, or *"about 1.3 s"*) is corrected to the
+   new figure. Grep for them, and name each one.
+
+**Noted, not ordered:**
+- **At 150% in a 760×560 window, the editor's last line is cut off.** That is the main window's
+  layout, not this slice, and it goes to the owner's list.
+- **The dialog's first screen stops at *"In:"*.** It stays as ruled in round 1: the scroll hint says
+  there is more, and the default is *Cancel*.
+
 ## Slice C: `Cmd+Q` (RFC D7)
 
 **First the spike, as a review request of its own, with nothing built.** It must give:

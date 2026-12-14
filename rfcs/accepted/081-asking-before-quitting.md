@@ -410,3 +410,24 @@ the same shell.**
 - **The rejected alternative.** A settle delay at launch would make the reading depend on timing.
 - **The platforms differ in one case,** and in the safe direction: on Linux, `exec bash` from `sh`
   asks.
+
+**The exit sweep's deadline becomes 3 s (decided 2026-12-14, review 744 round 2).** D4 step 2 says
+*"one shared 1 s deadline … bounded at about 1.3 s"*. The measurement disproved that bound for the
+case it was written for.
+- **The measurement.** The real exit sweep, over ten terminals whose jobs ignore `HUP`, on the macOS
+  runner, 100 trials per run.
+  - In 37 and 39 of 100 trials, a session was not confirmed.
+  - The sweep's median time was 1.21 s: the deadline, not the jobs, ended it.
+  - 999 of each 1000 jobs were dead within 3 s of the sweep returning.
+- **What the 1 s deadline would cost.** On a busy Mac, D5's *"Some processes may still be running"*
+  would appear for sessions that were about to end. The message would be true when shown, and it
+  would teach users to ignore it.
+- **Unaffected:** Linux (0 of 100, at most 0.48 s), and idle shells on both platforms (0 of 200, at
+  most 0.78 s).
+- **Decided:** `EXIT_SWEEP_DEADLINE` becomes 3 s, with the 200 ms grace unchanged, so a quit is
+  bounded at about 3.2 s.
+  - The bound is reached only when something refuses to end. *Quitting…* is on screen meanwhile.
+  - It is one constant for every exit route, as before: the window close, `Cmd+Q` and the signals.
+  - The per-pane `Drop` deadline is unchanged.
+- **Kept only if the re-measurement at 3 s shows that an unconfirmed session is one still alive
+  afterwards,** not one that was ending.
