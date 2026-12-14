@@ -516,6 +516,41 @@ remain, in this order. Each is its own commit, reported as a dated round-2 headi
 - **The dialog's first screen stops at *"In:"*.** It stays as ruled in round 1: the scroll hint says
   there is more, and the default is *Cancel*.
 
+**Slice B: done, 2026-12-15.** Round 3 (`ed2ba845`) is accepted. At 3 s, Linux showed 0 of 1000
+unconfirmed sessions and macOS 2 of 1000. Both macOS jobs were still alive 10 s later, in `U<`: true
+alarms, which D5 exists to report. The decision in the RFC stands.
+
+**745: `serde_json`'s three advisories and the yanked crates (ordered in review 744 round 3,
+2026-12-15). Before slice C.** The scheduled advisories run has failed since 2026-12-07
+(`49414006822` and the run before it).
+- **The advisories.** `serde_json` 1.0.151 carries RUSTSEC-2026-0649, -0650 and -0659, fixed in
+  1.0.157. `owned_ttf_parser`, `serde`, `serde_core` and `serde_derive` are at yanked versions.
+- **Why it matters here.** Tekstide parses JSON it did not write:
+  - adapter frames on the approval channel, from a process an AI agent runs;
+  - and files under the user's state directory: recent projects, recovery records, run records,
+    the interface scale, and audit recovery.
+
+  RUSTSEC-2026-0650 is *"Parsing Value from untrusted input can overflow stack"*. A stack overflow
+  aborts the process, and an abort skips the exit sweep.
+
+1. **Update:** `cargo update -p serde_json`, plus each yanked crate, by name.
+   - Show the `Cargo.lock` diff, and name every package whose version moved.
+   - If anything beyond those crates and their own requirements moves, stop and report.
+   - No `deny.toml` ignore: a vulnerability is fixed, never carried.
+2. **Reachability, for the record and the changelog.** For each advisory, say whether our code
+   reaches the affected path, and how. Use the parse sites by `grep serde_json::from_` (seven files
+   outside tests), traced to the call-graph root: which input each one reads, and who can write it.
+   - Do we use `RawValue`? (My grep finds none.)
+   - Do we parse untrusted JSON into `Value` anywhere?
+   - Is the adapter frame's size or nesting bounded before parsing?
+3. **Gate:**
+   - `cargo deny --locked check advisories` clean, locally and in a manual run of `advisories.yml`;
+   - the full suites of both crates;
+   - CI on both platforms.
+4. **From now on, every review request names the latest scheduled `advisories` run and its
+   conclusion.** This one went red for a week before anyone saw it. The register's dated note
+   (`rfcs/handoffs/dependency-advisories.md`, 2026-12-15) records why.
+
 ## Slice C: `Cmd+Q` (RFC D7)
 
 **First the spike, as a review request of its own, with nothing built.** It must give:

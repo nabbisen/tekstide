@@ -336,3 +336,20 @@ condition for a config file is met this way: `crates/tekstide/tests/dependency_p
 | `async-executor@1.14.0` | `async-executor`, yanked |
 
 A yanked entry names a version, so a different yanked version of the same crate is a new finding.
+
+## 2026-12-15 -- the scheduled run was red for a week, and nobody looked
+
+**What happened.** The weekly `advisories.yml` run failed on 2026-12-07 at `a021d4c2`: RUSTSEC-2026-0649
+and -0650 in `serde_json` 1.0.151. It failed again on 2026-12-14 at `ed2ba845`, with RUSTSEC-2026-0659
+and four yanked crates added. The dev team found it on 2026-12-15, by looking at it while doing
+something else.
+
+**Why nobody saw it.** The per-push gate runs `cargo deny check licenses bans sources` and leaves out
+advisories on purpose, so that a push stays deterministic. That choice is right, but it means the
+one job that watches advisories reports where nobody looks. **The same shape as 2026-09-12:** the
+scan existed, and nothing made anyone read it.
+
+**What changes.** Every review request now names the latest scheduled `advisories` run and its
+conclusion. A red run is the first item of that request's report, not a note at its end. The fix
+itself is ordered as item 745 in `rfc-081-work-order.md`. This register gets its row only if
+something has to be carried, and a vulnerability never is.
