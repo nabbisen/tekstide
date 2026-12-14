@@ -87,6 +87,7 @@ impl TerminalRuntime {
                 pty.into_master(),
                 transcript_writer,
                 transcript_capture_mode,
+                true,
             ),
         );
 
@@ -163,6 +164,7 @@ impl TerminalRuntime {
                 pty.into_master(),
                 transcript_writer,
                 transcript_capture_mode,
+                false,
             ),
         );
 
@@ -478,6 +480,15 @@ pub(super) struct RunningTerminal {
     /// rather than read as having departed. Empty until the first
     /// enumeration; a no-op on Linux, which has no analogous gap.
     pub(super) recalled_session_members: Vec<libc::pid_t>,
+    /// RFC-081 D1, review 738: whether this terminal was launched as an interactive shell, the
+    /// only kind that can be "idle". An adapter (an AI CLI) is never idle: it is the agent run.
+    pub(super) idle_shell_eligible: bool,
+    /// RFC-081, review 738: the executable of the program this terminal launched, read as soon
+    /// as the spawn returned (the `exec` has happened by then). It is compared with the session
+    /// leader's executable later, so a shell that was replaced by `exec sleep 300` is seen to be
+    /// running something. `None` for an adapter, and when it could not be read, which counts as
+    /// running something. Never `comm`: a name a process sets for itself.
+    pub(super) launched_executable: Option<std::path::PathBuf>,
 }
 
 impl RunningTerminal {
@@ -490,9 +501,15 @@ impl RunningTerminal {
         master: fs::File,
         transcript_writer: Option<BoundedTranscriptWriter>,
         transcript_capture_mode: Option<TranscriptCaptureMode>,
+        idle_shell_eligible: bool,
     ) -> Self {
         let process_group_id = child.id() as libc::pid_t;
         super::exit::register_live_session(process_group_id);
+        let launched_executable = if idle_shell_eligible {
+            process_executable(process_group_id)
+        } else {
+            None
+        };
         Self {
             project_id,
             process_group_id,
@@ -501,6 +518,8 @@ impl RunningTerminal {
             transcript_writer,
             transcript_capture_mode,
             recalled_session_members: Vec::new(),
+            idle_shell_eligible,
+            launched_executable,
         }
     }
 
@@ -2833,6 +2852,33 @@ thread_local! {
     /// stopping coverage -- the right failure direction, not a silent gap.
     static TEST_FORCE_ENUMERATION_FAILURE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+}
+
+/// RFC-081, review 738: the executable a process is running, or `None` if it cannot be read (the
+/// process is gone, or the reading is refused). `/proc/<pid>/exe` on Linux. It is the program's
+/// path, not `comm`: `comm` is a name the process sets for itself.
+#[cfg(target_os = "linux")]
+pub(super) fn process_executable(pid: libc::pid_t) -> Option<std::path::PathBuf> {
+    std::fs::read_link(proc_root().join(pid.to_string()).join("exe")).ok()
+}
+
+/// RFC-081, review 738: `proc_pidpath` on macOS (`libproc`, declared in the vendored `libc`
+/// crate's Apple module), the same call RFC-028 D5's enumeration already lives next to.
+#[cfg(target_os = "macos")]
+pub(super) fn process_executable(pid: libc::pid_t) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: `buffer` is valid for `buffer.len()` bytes, and `proc_pidpath` writes at most
+    // `buffersize` bytes into it.
+    let length =
+        unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+    if length <= 0 {
+        return None;
+    }
+    buffer.truncate(length as usize);
+    Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(
+        buffer,
+    )))
 }
 
 #[cfg(not(test))]
