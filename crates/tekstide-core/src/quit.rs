@@ -37,6 +37,18 @@ pub struct ProjectQuitReading {
     pub active_agent_runs: u32,
 }
 
+/// What one project holds that a quit counts, before any terminal is read. The shell reads each of
+/// `unowned_terminals` (`TerminalRuntime::terminal_activity`) to make a [`ProjectQuitReading`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct QuitInventory {
+    /// Every active terminal, idle or not, owned by an agent run or not.
+    pub open_terminals: u32,
+    /// The active terminals no active agent run owns, which are the ones to read.
+    pub unowned_terminals: Vec<crate::domain::TerminalId>,
+    /// Agent runs in progress.
+    pub active_agent_runs: u32,
+}
+
 /// What the dialog is asked to say, by kind, across all projects.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct QuitQuestion {

@@ -24,6 +24,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::domain::TerminalId;
+
+use super::launch::TerminalRuntime;
 use super::termination::{
     confirm_session_empty, session_id_may_be_signalled, signal_candidates, sweep_session,
 };
@@ -93,6 +96,37 @@ pub struct ExitSweepReport {
     pub registry_unavailable: bool,
 }
 
+/// What one exit sweep did, and **which sessions** it did not confirm. RFC-081 D5's second case
+/// names the projects whose sessions were not confirmed, so a count is not enough there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitSweepDetail {
+    pub report: ExitSweepReport,
+    /// The ids of the sessions not confirmed empty when the sweep ended (the same ones whose line
+    /// went to `stderr`). Empty when the registry's lock could not be taken: nothing was swept
+    /// then, which `report.registry_unavailable` says.
+    pub unconfirmed_sessions: Vec<libc::pid_t>,
+}
+
+impl ExitSweepDetail {
+    /// A result made from its parts, for a caller that stands in for the sweep: the application's
+    /// own tests, which must never run the real one (it ends every live terminal in the process).
+    /// `unconfirmed` is the number of ids given.
+    pub fn new(
+        sessions: usize,
+        unconfirmed_sessions: Vec<libc::pid_t>,
+        registry_unavailable: bool,
+    ) -> Self {
+        Self {
+            report: ExitSweepReport {
+                sessions,
+                unconfirmed: unconfirmed_sessions.len(),
+                registry_unavailable,
+            },
+            unconfirmed_sessions,
+        }
+    }
+}
+
 /// `Write` to `stderr`, ignoring failure: the process is ending, there is nowhere else to say it,
 /// and `eprintln!` would panic if `stderr` were closed.
 fn say(line: &str) {
@@ -136,18 +170,27 @@ struct SweptSession {
 ///
 /// It never panics on a session that cannot be read: such a session is reported as unconfirmed.
 pub fn sweep_all_live_sessions(deadline: Instant) -> ExitSweepReport {
+    sweep_all_live_sessions_detailed(deadline).report
+}
+
+/// [`sweep_all_live_sessions`], reporting **which** sessions it did not confirm as well as how many.
+/// The sweep is the same one; only the report is richer. RFC-081 D5.
+pub fn sweep_all_live_sessions_detailed(deadline: Instant) -> ExitSweepDetail {
     let Some(ids) = snapshot_live_sessions(REGISTRY_LOCK_BOUND) else {
         say(
             "tekstide: exit containment could not take the list of live terminal sessions within \
              100 ms; no session was swept",
         );
-        return ExitSweepReport {
-            sessions: 0,
-            unconfirmed: 0,
-            registry_unavailable: true,
+        return ExitSweepDetail {
+            report: ExitSweepReport {
+                sessions: 0,
+                unconfirmed: 0,
+                registry_unavailable: true,
+            },
+            unconfirmed_sessions: Vec::new(),
         };
     };
-    sweep_sessions(ids, deadline)
+    sweep_sessions_detailed(ids, deadline)
 }
 
 /// [`sweep_all_live_sessions`] with the bound the exit routes use: a 200 ms grace, then a 1 s
@@ -159,9 +202,20 @@ pub fn sweep_all_live_sessions_for_exit() -> ExitSweepReport {
     sweep_all_live_sessions(Instant::now() + EXIT_HANGUP_GRACE + EXIT_SWEEP_DEADLINE)
 }
 
+/// [`sweep_all_live_sessions_for_exit`], reporting which sessions it did not confirm. It is the one
+/// the application's window close calls (RFC-081 D4 step 2), off the UI thread.
+pub fn sweep_all_live_sessions_for_exit_detailed() -> ExitSweepDetail {
+    sweep_all_live_sessions_detailed(Instant::now() + EXIT_HANGUP_GRACE + EXIT_SWEEP_DEADLINE)
+}
+
 /// The sweep over the sessions it is given. Separate from the registry, so that a test can sweep
 /// its own sessions without touching the ones other tests in the same process hold.
+#[cfg(test)]
 pub(super) fn sweep_sessions(ids: Vec<libc::pid_t>, deadline: Instant) -> ExitSweepReport {
+    sweep_sessions_detailed(ids, deadline).report
+}
+
+pub(super) fn sweep_sessions_detailed(ids: Vec<libc::pid_t>, deadline: Instant) -> ExitSweepDetail {
     let mut sessions: Vec<SweptSession> = ids
         .into_iter()
         .map(|id| SweptSession {
@@ -171,10 +225,13 @@ pub(super) fn sweep_sessions(ids: Vec<libc::pid_t>, deadline: Instant) -> ExitSw
         })
         .collect();
     if sessions.is_empty() {
-        return ExitSweepReport {
-            sessions: 0,
-            unconfirmed: 0,
-            registry_unavailable: false,
+        return ExitSweepDetail {
+            report: ExitSweepReport {
+                sessions: 0,
+                unconfirmed: 0,
+                registry_unavailable: false,
+            },
+            unconfirmed_sessions: Vec::new(),
         };
     }
 
@@ -205,19 +262,33 @@ pub(super) fn sweep_sessions(ids: Vec<libc::pid_t>, deadline: Instant) -> ExitSw
     }
 
     // 4. One line for each session not confirmed.
-    let mut unconfirmed = 0;
+    let mut unconfirmed_sessions = Vec::new();
     for session in sessions.iter().filter(|session| !session.confirmed) {
-        unconfirmed += 1;
+        unconfirmed_sessions.push(session.id);
         say(&format!(
             "tekstide: exit containment: terminal session {} was not confirmed empty when the \
              exit sweep ended; processes may remain",
             session.id
         ));
     }
-    ExitSweepReport {
-        sessions: sessions.len(),
-        unconfirmed,
-        registry_unavailable: false,
+    ExitSweepDetail {
+        report: ExitSweepReport {
+            sessions: sessions.len(),
+            unconfirmed: unconfirmed_sessions.len(),
+            registry_unavailable: false,
+        },
+        unconfirmed_sessions,
+    }
+}
+
+impl TerminalRuntime {
+    /// The id this terminal's session is reported by in an [`ExitSweepDetail`]: its leader's pid.
+    /// `None` for a terminal this runtime does not have. RFC-081 D5 maps the ids a sweep did not
+    /// confirm back to the projects they belong to with it.
+    pub fn live_session_id(&self, terminal_id: &TerminalId) -> Option<libc::pid_t> {
+        self.sessions
+            .get(terminal_id)
+            .map(|running| running.process_group_id)
     }
 }
 

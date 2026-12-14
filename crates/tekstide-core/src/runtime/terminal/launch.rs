@@ -2900,8 +2900,12 @@ fn proc_root() -> &'static std::path::Path {
 #[cfg(test)]
 #[cfg(target_os = "linux")]
 fn proc_root() -> std::path::PathBuf {
+    // `try_with`: the `atexit` sweep runs after the exiting thread's thread-locals are gone, and
+    // there the answer is the real `/proc`, as it is outside a test.
     TEST_PROC_ROOT
-        .with(|cell| cell.borrow().clone())
+        .try_with(|cell| cell.borrow().clone())
+        .ok()
+        .flatten()
         .unwrap_or_else(|| std::path::PathBuf::from("/proc"))
 }
 

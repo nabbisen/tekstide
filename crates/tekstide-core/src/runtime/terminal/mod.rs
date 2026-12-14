@@ -11,8 +11,9 @@ mod types;
 
 pub use activity::TerminalActivity;
 pub use exit::{
-    ExitContainmentInstallError, ExitSweepReport, install_exit_containment,
-    sweep_all_live_sessions, sweep_all_live_sessions_for_exit,
+    ExitContainmentInstallError, ExitSweepDetail, ExitSweepReport, install_exit_containment,
+    sweep_all_live_sessions, sweep_all_live_sessions_detailed, sweep_all_live_sessions_for_exit,
+    sweep_all_live_sessions_for_exit_detailed,
 };
 pub use launch::{
     TerminalLaunchError, TerminalLaunchProject, TerminalRuntime, TerminalRuntimeError,

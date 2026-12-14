@@ -132,6 +132,87 @@ fn the_exit_sweep_gives_every_session_one_pass_even_when_the_deadline_has_passed
     assert_eq!(report.unconfirmed, 2, "{report:?}");
 }
 
+/// RFC-081 D4 and D8: ten terminals whose jobs ignore `HUP` are swept **together**: one shared
+/// grace and one shared deadline, so the quit is bounded at about 1.3 s however many panes resist,
+/// and not once per pane. Each pane on its own spends its whole grace waiting for a job that ignores
+/// the hang-up, so ten in a row cost about ten graces, 2 s and more. Ablation: sweep each session
+/// with its own grace, and this is red.
+#[test]
+fn ten_sessions_with_jobs_that_ignore_hup_are_swept_together_not_one_after_another() {
+    let shells: Vec<_> = (0..10)
+        .map(|index| shell_with_a_hup_immune_job(&format!("exit-ten-{index}")))
+        .collect();
+    let ids: Vec<libc::pid_t> = shells.iter().map(|shell| shell.3).collect();
+    let _cleanup: Vec<KillIfAlive> = shells.iter().map(|shell| KillIfAlive(shell.4)).collect();
+    let jobs: Vec<libc::pid_t> = shells.iter().map(|shell| shell.4).collect();
+
+    let started = Instant::now();
+    let detail = exit::sweep_sessions_detailed(ids, Instant::now() + Duration::from_millis(1200));
+    let took = started.elapsed();
+
+    let all_dead = jobs
+        .iter()
+        .all(|job| is_dead_within(*job, Duration::from_secs(2)));
+    drop(shells);
+    assert!(all_dead, "every job must be dead after the sweep");
+    assert_eq!(detail.report.sessions, 10);
+    assert_eq!(detail.report.unconfirmed, 0, "{detail:?}");
+    assert!(
+        took < Duration::from_millis(1500),
+        "ten sessions must share one grace and one deadline: took {took:?}"
+    );
+}
+
+/// RFC-081 D5: the detailed sweep says **which** sessions it did not confirm, not only how many,
+/// so the window close can name their projects. A deadline that has passed stops each session
+/// after its one pass, so both are unconfirmed here, and both are named.
+#[test]
+fn the_detailed_exit_sweep_names_the_sessions_it_could_not_confirm() {
+    let (_root_a, runtime_a, _handle_a, session_a, job_a) =
+        shell_with_a_hup_immune_job("exit-detail-a");
+    let (_root_b, runtime_b, _handle_b, session_b, job_b) =
+        shell_with_a_hup_immune_job("exit-detail-b");
+    let _cleanup = (KillIfAlive(job_a), KillIfAlive(job_b));
+
+    let detail = exit::sweep_sessions_detailed(vec![session_a, session_b], Instant::now());
+
+    drop((runtime_a, runtime_b));
+    assert_eq!(detail.report.unconfirmed, 2, "{detail:?}");
+    let mut named = detail.unconfirmed_sessions.clone();
+    named.sort_unstable();
+    let mut expected = vec![session_a, session_b];
+    expected.sort_unstable();
+    assert_eq!(named, expected, "{detail:?}");
+}
+
+/// The other half: sessions that were confirmed are not named, so a clean sweep names none.
+#[test]
+fn the_detailed_exit_sweep_names_nobody_when_every_session_is_confirmed() {
+    let (_root, runtime, _handle, session_id, job) = shell_with_a_hup_immune_job("exit-detail-ok");
+    let _cleanup = KillIfAlive(job);
+
+    let detail =
+        exit::sweep_sessions_detailed(vec![session_id], Instant::now() + Duration::from_secs(3));
+
+    drop(runtime);
+    assert_eq!(detail.report.unconfirmed, 0, "{detail:?}");
+    assert!(detail.unconfirmed_sessions.is_empty(), "{detail:?}");
+}
+
+/// The id a terminal is reported by is the id it registered with the exit sweep, which is how a
+/// shell maps an unconfirmed session back to its terminal.
+#[test]
+fn a_terminals_live_session_id_is_the_one_the_sweep_reports_it_by() {
+    let (_root, runtime, handle, session_id, job) = shell_with_a_hup_immune_job("exit-session-id");
+    let _cleanup = KillIfAlive(job);
+
+    assert_eq!(
+        runtime.live_session_id(&handle.terminal_id),
+        Some(session_id)
+    );
+    assert_eq!(runtime.live_session_id(&TerminalId::new_uuid()), None);
+}
+
 /// D6 step 1: the leader is asked with `SIGHUP` first. A shell that exits on it is not killed.
 #[test]
 fn the_exit_sweep_asks_with_sighup_before_it_kills() {

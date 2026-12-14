@@ -2344,6 +2344,37 @@ impl ProjectSession {
         self.runtime_summary.close_resources.review_ready_changes = review_ready_changes;
     }
 
+    /// RFC-081 D1: what a quit counts in this project, apart from `assess_close`'s counts. The
+    /// terminals to read are the active ones **no active agent run owns**: a run's own terminal is
+    /// counted as the run, once. Restored runs are records of an earlier session with no process,
+    /// and are not counted.
+    pub fn quit_inventory(&self) -> crate::quit::QuitInventory {
+        let active_runs: Vec<&AgentRun> = self
+            .agent_runs
+            .iter()
+            .filter(|run| agent_run_status_is_active(run.status))
+            .collect();
+        let active_terminals: Vec<&TerminalSession> = self
+            .terminal_sessions
+            .iter()
+            .filter(|terminal| terminal_status_is_active(terminal.status()))
+            .collect();
+        let unowned_terminals = active_terminals
+            .iter()
+            .filter(|terminal| {
+                !active_runs
+                    .iter()
+                    .any(|run| run.terminal_id.as_ref() == Some(&terminal.id))
+            })
+            .map(|terminal| terminal.id.clone())
+            .collect();
+        crate::quit::QuitInventory {
+            open_terminals: len_as_u32(active_terminals.len()),
+            unowned_terminals,
+            active_agent_runs: len_as_u32(active_runs.len()),
+        }
+    }
+
     fn agent_run_has_terminal_with_status(
         &self,
         run: &AgentRun,
