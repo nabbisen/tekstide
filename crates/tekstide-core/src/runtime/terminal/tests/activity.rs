@@ -107,6 +107,39 @@ fn a_replaced_executable_is_the_same_program_and_a_different_one_is_not() {
     );
 }
 
+/// macOS's `/bin/sh` replaces itself with `/bin/bash` under the same pid, so a terminal launched as
+/// `/bin/sh` is read as `/bin/bash` soon after (found by the macOS runner, which read every idle
+/// shell as busy). That is the same shell; any other program, and any other launched shell, is not.
+#[test]
+fn the_macos_sh_stub_and_the_shell_it_selects_are_one_program() {
+    let sh = Path::new("/bin/sh");
+    let bash = Path::new("/bin/bash");
+    let sleep = Path::new("/bin/sleep");
+    assert_eq!(
+        decide_terminal_activity(&reading(Some(&[LEADER]), Some(sh), Some(bash))),
+        IdleShell
+    );
+    assert_eq!(
+        decide_terminal_activity(&reading(Some(&[LEADER]), Some(sh), Some(sleep))),
+        RunningSomething,
+        "`exec sleep` is still another program"
+    );
+    assert_eq!(
+        decide_terminal_activity(&reading(Some(&[LEADER]), Some(bash), Some(sh))),
+        RunningSomething,
+        "only the launched `/bin/sh` is allowed to become the selected shell, not the reverse"
+    );
+    assert_eq!(
+        decide_terminal_activity(&reading(
+            Some(&[LEADER]),
+            Some(Path::new("/bin/zsh")),
+            Some(bash)
+        )),
+        RunningSomething,
+        "a shell launched as zsh that became bash was replaced by `exec`"
+    );
+}
+
 /// One real terminal, with `/bin/sh`. Field order is drop order: the runtime ends the session
 /// before the directory goes.
 struct LiveShell {

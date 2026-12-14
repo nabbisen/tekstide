@@ -77,7 +77,28 @@ pub(super) fn decide_terminal_activity(reading: &ActivityReading<'_>) -> Termina
 /// shell's package does while shells are open: the process is the same, so the suffix is not a
 /// difference. Nothing else is normalised: two different paths are two different programs.
 fn same_executable(launched: &Path, current: &Path) -> bool {
-    strip_deleted_suffix(launched) == strip_deleted_suffix(current)
+    let launched = strip_deleted_suffix(launched);
+    let current = strip_deleted_suffix(current);
+    launched == current || (launched == b"/bin/sh" && is_select_stub_target(current))
+}
+
+/// macOS's `/bin/sh` is a stub: it replaces itself, under the same pid, with the shell the system
+/// has selected for `sh`, which is `/bin/bash` by default. A terminal launched as `/bin/sh` is
+/// read as `/bin/sh` at the moment it starts and as `/bin/bash` a few milliseconds later, and it is
+/// the same shell. Without this, every idle terminal on macOS would read as running something and
+/// every quit would ask, which is the question nobody reads (RFC-039 §1). Only the program the
+/// product launches, `/bin/sh`, gets this: a shell replaced by `exec sleep` is still another
+/// program, and so is a shell the user started some other way.
+fn is_select_stub_target(current: &[u8]) -> bool {
+    [
+        &b"/bin/bash"[..],
+        b"/bin/dash",
+        b"/bin/zsh",
+        b"/bin/ksh",
+        b"/bin/tcsh",
+        b"/bin/csh",
+    ]
+    .contains(&current)
 }
 
 fn strip_deleted_suffix(path: &Path) -> &[u8] {
