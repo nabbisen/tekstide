@@ -122,7 +122,7 @@ pub(crate) use session::assemble_terminal_launch_spec;
 pub use session::{
     AgentAdapterApprovalError, ProjectAgentActiveFileLaunchError, ProjectAgentLaunchError,
     ProjectAgentRuntimeLaunchError, ProjectApprovalError, ProjectChangeSetError, ProjectSession,
-    ProjectTerminalError, ProjectTranscriptError, ProjectTranscriptPurgeSummary,
+    ProjectTerminalError, ProjectTranscriptError, ProjectTranscriptPurgeSummary, QuitInventory,
     RunAnnotationError, RunRecordPersistSummary, RunRecordWrite, RunRecordsSetAside,
     TranscriptLoadSummary, TranscriptRetentionCleanup, agent_run_status_is_active,
     terminal_status_is_active,

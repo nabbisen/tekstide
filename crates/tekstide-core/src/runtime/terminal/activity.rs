@@ -107,3 +107,24 @@ impl TerminalRuntime {
         })
     }
 }
+
+#[cfg(test)]
+impl TerminalRuntime {
+    /// What the reading found, in words, for a test's failure message: the inputs of
+    /// [`decide_terminal_activity`], so that a platform where a real shell does not read as idle
+    /// says why instead of only that.
+    pub(super) fn terminal_activity_diagnostic(&self, terminal_id: &TerminalId) -> String {
+        let Some(running) = self.sessions.get(terminal_id) else {
+            return "no such terminal".to_owned();
+        };
+        let leader = running.process_group_id;
+        let mut recalled = Vec::new();
+        let members = processes_in_session(leader, &mut recalled);
+        format!(
+            "eligible={} leader={leader} members={members:?} launched_exe={:?} leader_exe={:?}",
+            running.idle_shell_eligible,
+            running.launched_executable,
+            process_executable(leader),
+        )
+    }
+}

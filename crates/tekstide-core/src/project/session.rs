@@ -44,6 +44,21 @@ use crate::workspace::{
     ProjectActiveFileLaunchAssessment, ProjectContentError, ProjectContentWorkspace, SaveAllOutcome,
 };
 
+/// What one project holds that a quit counts, before any terminal is read (RFC-081 D1). Defined
+/// here, with the project that produces it, so that the quit predicate (`quit`) depends on the
+/// project and the project does not depend on the quit: a cycle between the two is a regression
+/// the capability graph gate refuses. The shell reads each of `unowned_terminals`
+/// (`TerminalRuntime::terminal_activity`) to make a `quit::ProjectQuitReading`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct QuitInventory {
+    /// Every active terminal, idle or not, owned by an agent run or not.
+    pub open_terminals: u32,
+    /// The active terminals no active agent run owns, which are the ones to read.
+    pub unowned_terminals: Vec<TerminalId>,
+    /// Agent runs in progress.
+    pub active_agent_runs: u32,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectSession {
     id: ProjectId,
@@ -2348,7 +2363,7 @@ impl ProjectSession {
     /// terminals to read are the active ones **no active agent run owns**: a run's own terminal is
     /// counted as the run, once. Restored runs are records of an earlier session with no process,
     /// and are not counted.
-    pub fn quit_inventory(&self) -> crate::quit::QuitInventory {
+    pub fn quit_inventory(&self) -> QuitInventory {
         let active_runs: Vec<&AgentRun> = self
             .agent_runs
             .iter()
@@ -2368,7 +2383,7 @@ impl ProjectSession {
             })
             .map(|terminal| terminal.id.clone())
             .collect();
-        crate::quit::QuitInventory {
+        QuitInventory {
             open_terminals: len_as_u32(active_terminals.len()),
             unowned_terminals,
             active_agent_runs: len_as_u32(active_runs.len()),

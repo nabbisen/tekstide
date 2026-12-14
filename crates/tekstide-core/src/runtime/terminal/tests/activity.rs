@@ -145,6 +145,11 @@ impl LiveShell {
             .expect("input should write to the PTY");
     }
 
+    /// What the reading found, in words, for a failure message.
+    fn diagnostic(&self) -> String {
+        self.runtime.terminal_activity_diagnostic(&self.id)
+    }
+
     /// Polls for `expected`, for a command typed a moment ago has not always started yet. Returns
     /// the last reading, so a failure says what it was.
     fn activity_becomes(
@@ -166,7 +171,7 @@ impl LiveShell {
 #[test]
 fn a_real_idle_shell_reads_as_idle() {
     let shell = live_shell("activity-idle");
-    assert_eq!(shell.activity(), IdleShell);
+    assert_eq!(shell.activity(), IdleShell, "{}", shell.diagnostic());
 }
 
 #[test]
@@ -189,7 +194,10 @@ fn a_real_backgrounded_job_reads_as_running_something() {
 #[test]
 fn a_real_stopped_job_reads_as_running_something() {
     let mut shell = live_shell("activity-stopped");
-    shell.type_in(b"sleep 306 & kill -STOP $!; echo BGPID=$!\n");
+    // One command to a line: macOS's `sh` reads `$!;` as a history event (`event not found`).
+    shell.type_in(b"sleep 306 &\n");
+    shell.type_in(b"kill -STOP $!\n");
+    shell.type_in(b"echo BGPID=$!\n");
     let pid = read_until_parsed(&mut shell.runtime, &shell.handle, parse_bgpid)
         .expect("the stopped job's pid should be reported");
     assert!(crate::runtime::terminal::process_is_alive(pid));
@@ -201,7 +209,12 @@ fn a_real_stopped_job_reads_as_running_something() {
 #[test]
 fn a_real_shell_replaced_by_exec_reads_as_running_something() {
     let mut shell = live_shell("activity-exec");
-    assert_eq!(shell.activity(), IdleShell, "precondition: idle before");
+    assert_eq!(
+        shell.activity(),
+        IdleShell,
+        "precondition: idle before; {}",
+        shell.diagnostic()
+    );
     shell.type_in(b"exec sleep 307\n");
     assert_eq!(shell.activity_becomes(RunningSomething), RunningSomething);
 }
