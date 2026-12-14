@@ -340,6 +340,23 @@ jobs:
             runtime::terminal::tests::is_gone_or_going_reads_an_unreaped_zombie_and_then_the_same_pid_reaped \
             -- --exact --nocapture
 
+      - name: exit sweep deadline measurement (--nocapture)
+        # RFC-081 slice B, round 2 (review 744): how long the real exit sweep takes over ten
+        # sessions, and in how many trials it does not confirm one, with the production
+        # constants (200 ms grace + 1 s deadline) and nothing changed. 100 trials with jobs
+        # that ignore HUP and 100 with idle shells. The test is `#[ignore]`d and asserts only
+        # that the sweep saw exactly its own ten sessions; it must run alone (the sweep takes
+        # the process-wide registry), so it gets its own step and `--exact --ignored`, and the
+        # numbers are in this log (the libproc-visibility step's rule). The step's own timeout
+        # is below the job's 30 minutes, so a hang fails the step and keeps the log.
+        if: always()
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          TMPDIR="$CI_TMPDIR" cargo test -p tekstide-core --lib \
+            runtime::terminal::tests::exit_deadline::the_real_exit_sweep_over_ten_sessions \
+            -- --exact --ignored --nocapture
+
       - name: explorer breadth-ratio measurement (--nocapture)
         # Review 690: same rule as libproc-visibility/kern-proc-session
         # above -- a measurement that is only visible when some other

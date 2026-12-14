@@ -3337,4 +3337,5 @@ fn a_drop_runs_the_sweep_that_repeats() {
 }
 
 mod activity;
+mod exit_deadline;
 mod exit_routes;
