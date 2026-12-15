@@ -55,6 +55,12 @@ declare_class!(
     /// The Quit item's target. One action, `requestQuit:`, and nothing else.
     pub struct QuitTarget;
 
+    // SAFETY (`unsafe impl ClassType`): the rules `declare_class!` states for it, each kept here.
+    // `Super` is `NSObject`, a real superclass with no ivar of its own that we could shadow.
+    // `MainThreadOnly` is right because the object is created, retargeted onto the item and sent
+    // its action on the main thread only (Apple, `NSMenuItem.target`: the target is the object the
+    // item sends its action to; AppKit sends menu actions from the main thread's event loop).
+    // `NAME` is registered once per process and no other class uses it.
     unsafe impl ClassType for QuitTarget {
         type Super = NSObject;
         type Mutability = mutability::MainThreadOnly;
@@ -65,8 +71,15 @@ declare_class!(
         type Ivars = Fallback;
     }
 
+    // SAFETY (`unsafe impl NSObjectProtocol`): the class's superclass is `NSObject`, which
+    // conforms to the protocol.
     unsafe impl NSObjectProtocol for QuitTarget {}
 
+    // SAFETY (`unsafe impl QuitTarget`, the method block): `requestQuit:` is declared with one
+    // object parameter and no return value, the shape of an action method (Apple,
+    // `NSMenuItem.action`: "The menu item's action-method selector"; the archived *Enabling Menu
+    // Items* guide: an item whose target implements its action is enabled). AppKit passes the
+    // item, or nil, as the sender, which `Option<&AnyObject>` accepts.
     unsafe impl QuitTarget {
         #[method(requestQuit:)]
         fn request_quit(&self, _sender: Option<&AnyObject>) {

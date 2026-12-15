@@ -216,6 +216,8 @@ mod macos {
         let before = quit_item_and_menu(mtm, sel!(terminate:)).unwrap_or_else(|| {
             fail("winit's default menu has no item with the action terminate: (a winit upgrade?)")
         });
+        // SAFETY: a plain getter on a live item (Apple, `NSMenuItem.keyEquivalent`: "The menu
+        // item's unmodified key equivalent").
         let key = unsafe { before.0.keyEquivalent() }.to_string();
         if key != "q" {
             fail(&format!(
