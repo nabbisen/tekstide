@@ -357,6 +357,22 @@ jobs:
             runtime::terminal::tests::exit_deadline::the_real_exit_sweep_over_ten_sessions \
             -- --exact --ignored --nocapture
 
+      - name: quit menu diagnostic (--nocapture)
+        # RFC-081 D7, review 746: what the runner shows of the `Cmd+Q` retarget, printed and
+        # changing nothing in the product. E1: the Quit item's `isEnabled` after `menu.update()`
+        # in three window states (a key window, the window minimised, no window) and three
+        # configurations (`terminate:` with no target, `performClose:` with no target, Tekstide's
+        # own target). E2: the item pressed by its action and by a synthesised `Cmd+Q` through
+        # the main menu. E2e: the product's own fallback, `terminate:`, in a child. E3: the quit
+        # Apple event sent to a real process with RFC-080's observer registered. The same
+        # program with no argument is the CI guard, run by the suite step above. The step's own
+        # timeout is below the job's 30 minutes, so a hang fails the step and keeps the log.
+        if: always()
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          TMPDIR="$CI_TMPDIR" cargo test -p tekstide --test quit_menu_runner -- --diagnostic
+
       - name: explorer breadth-ratio measurement (--nocapture)
         # Review 690: same rule as libproc-visibility/kern-proc-session
         # above -- a measurement that is only visible when some other

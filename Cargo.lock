@@ -3077,6 +3077,7 @@ dependencies = [
  "fluent-bundle",
  "iced",
  "iced_futures",
+ "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "rusqlite",
@@ -3085,6 +3086,7 @@ dependencies = [
  "toml",
  "unic-langid",
  "vte",
+ "winit",
 ]
 
 [[package]]

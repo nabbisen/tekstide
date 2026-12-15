@@ -39,8 +39,24 @@ vte                         = { workspace = true }
 # the same bindings. Both families are in the lockfile already.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2             = { version = "0.5.1", default-features = false }
-objc2-app-kit      = { version = "0.2.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+# RFC-081 D7, review 746: `objc2` itself, for `sel!` and `declare_class!` (Tekstide's own menu target),
+# and the menu and window bindings. 0.5.2 is the version `winit` 0.30.13 uses; already in the lockfile.
+objc2              = { version = "0.5.2", default-features = false, features = ["std"] }
+objc2-app-kit      = { version = "0.2.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSMenu", "NSMenuItem", "NSWindow"] }
 objc2-foundation   = { version = "0.2.2", default-features = false, features = ["std", "block2", "NSNotification", "NSOperation", "NSString", "NSObject", "NSThread"] }
+
+# RFC-081 D7, review 746: the macOS test `quit_menu_runner` builds `winit`'s real default menu (it
+# drives `winit` directly) and uses a few more AppKit bindings. `winit` 0.30.13 and `objc2-app-kit`
+# 0.2.2 are already in the lockfile; these only add edges and features.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+winit         = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+objc2-app-kit = { version = "0.2.2", default-features = false, features = ["NSEvent", "NSGraphicsContext", "NSRunningApplication", "libc"] }
+
+[[test]]
+# `quit_menu_runner`: the same reason, and two modes (the CI guard; `--diagnostic`).
+name    = "quit_menu_runner"
+path    = "tests/quit_menu_runner.rs"
+harness = false
 
 [[test]]
 # `NSApplication.shared` needs the real main thread, which libtest's worker threads are not.
