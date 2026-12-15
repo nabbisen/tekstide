@@ -676,6 +676,29 @@ accepted. Report the round as a dated heading in `747-…md`.
      That does not depend on how many windows exist.
    - **The `osascript` form.**
 
+**The owner's rules for Rust work were updated (2026-12-16):**
+`.git-exclude/rules/project-instructions-rust.md`, *Local Machine Resource Rules*. Read them before
+the next round. They apply to every order in this file, and **where an order and the rules differ,
+the rules win.** Checked against what is open:
+- **Locally, run only what the change touches:**
+  - `cargo fmt --check`;
+  - `clippy` on the changed crates;
+  - the tests of the changed crates.
+
+  CI is the full matrix. Slice C round 2 touches `tekstide` only, so that is the local scope.
+- **Ablations:** the guard script and `ablate.sh` already keep the rules. `ablate.sh` refuses the
+  whole workspace, and builds with pausing on.
+- **Every heavy pass reports its duration and its peak temperature.** 747 gave peaks without
+  durations. From the next round, give both, for each step.
+- **Stop what stalls:** a run at 0% CPU, or at three times its expected time, is stopped and its
+  cause found.
+- **Nothing is left behind after a task:**
+  - nothing running in the background;
+  - no extra worktree;
+  - no comparison `target/` directory.
+
+  Checked today: none is left.
+
 ## Slice D: the text
 
 Mine, after B and C are accepted: the page (*Working with projects*, *Quitting Tekstide*), which
