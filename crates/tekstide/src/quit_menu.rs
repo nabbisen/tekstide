@@ -168,6 +168,9 @@ pub fn install(mtm: MainThreadMarker, fallback: Fallback) -> Result<Installed, I
     // `weak var target: AnyObject? { get set }`). The target implements `requestQuit:` and is kept
     // alive in `TARGET`, because `target` is weak. An item whose set target implements its action
     // is enabled (Apple, *Enabling Menu Items*), so the key always runs this action.
-    let _ = (&item, target);
+    unsafe {
+        item.setAction(Some(request_quit_selector()));
+        item.setTarget(Some(target));
+    }
     Ok(Installed::Retargeted)
 }
