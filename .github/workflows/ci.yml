@@ -512,6 +512,15 @@ jobs:
             kill "$TEKSTIDE_PID" 2>/dev/null || true
             exit 1
           fi
+          # RFC-081 D7, review 746: the real app retargets `winit`'s Quit item once its window
+          # exists. It prints one line when it has; seeing it here is the end-to-end proof that
+          # `Cmd+Q` asks in the shipped binary, short of pressing the key.
+          if ! grep -q "TEKSTIDE_QUIT_MENU_RETARGETED" capture-evidence/launch.log; then
+            echo "the app did not retarget the Quit item (TEKSTIDE_QUIT_MENU_RETARGETED not seen):"
+            cat capture-evidence/launch.log
+            kill "$TEKSTIDE_PID" 2>/dev/null || true
+            exit 1
+          fi
           screencapture -x capture-evidence/macos-cold-start.png
           kill "$TEKSTIDE_PID" 2>/dev/null || true
           wait "$TEKSTIDE_PID" 2>/dev/null || true

@@ -13,6 +13,10 @@ pub mod i18n;
 pub mod input;
 pub mod keyboard_help;
 pub mod measurement;
+// RFC-081 D7: the quit request a macOS menu item can make. Portable, so it is tested everywhere.
+#[cfg(target_os = "macos")]
+mod quit_menu;
+mod quit_request;
 mod shell;
 mod surface;
 mod theme;

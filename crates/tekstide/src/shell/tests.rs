@@ -25992,6 +25992,161 @@ fn a_close_request_with_unsaved_changes_asks_with_focus_on_cancel() {
     assert_eq!(quit_sweeps_started(), 0, "nothing ends before the answer");
 }
 
+/// RFC-081 D7 (review 746): the macOS `Cmd+Q` request is the same question as the window's close
+/// button, answered by the same code: a dirty buffer asks, with focus on Cancel.
+#[test]
+fn a_quit_request_asks_exactly_as_the_close_request_does() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-request-asks");
+
+    let _ = super::update(&mut state, Message::QuitRequested);
+
+    match quit_phase_of(&state) {
+        super::QuitPhase::Asking {
+            question, focus, ..
+        } => {
+            assert_eq!(question.unsaved_files, 1);
+            assert_eq!(*focus, super::QuitButton::Cancel, "the safe default");
+        }
+        other => panic!("a quit request with a dirty buffer must ask: {other:?}"),
+    }
+    assert!(!state.exit_issued);
+    assert_eq!(quit_sweeps_started(), 0, "nothing ends before the answer");
+}
+
+/// D6 holds for this route too: a second request while the question is open changes nothing.
+#[test]
+fn a_quit_request_while_the_question_is_open_changes_nothing() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-request-twice");
+    request_the_window_close(&mut state);
+    let before = format!("{:?}", state.modal);
+
+    let task = super::update(&mut state, Message::QuitRequested);
+
+    assert_eq!(format!("{:?}", state.modal), before);
+    assert_eq!(
+        task.units(),
+        0,
+        "a second request does nothing, not even bring the window"
+    );
+}
+
+/// With nothing to lose, the request goes straight to the quit's steps, as the close does.
+#[test]
+fn a_quit_request_with_nothing_to_lose_runs_the_one_sweep() {
+    let _serial = counting_quit_sweeps();
+    let (mut state, _dir) = state_with_an_open_document("quit-request-nothing", "first\n");
+    state.quit_sweep_runner = counting_sweep;
+
+    let _ = super::update(&mut state, Message::QuitRequested);
+
+    assert!(quit_is_quitting(&state));
+    wait_for_quit_sweeps(1);
+}
+
+/// RFC-081 D7 (review 746), every platform: when the question opens, the window is restored
+/// (`window::minimize(id, false)`) and brought forward (`window::gain_focus(id)`): two tasks. A
+/// `Task` can be counted but not read from here, so this pins that both are produced, and the
+/// capture shows what a compositor does with them.
+#[test]
+fn the_question_brings_the_window_forward_when_it_opens() {
+    let _serial = counting_quit_sweeps();
+    for message in [
+        Message::QuitRequested,
+        Message::WindowCloseRequested(iced::window::Id::unique()),
+    ] {
+        let mut state = state_with_unsaved_changes("quit-brings-forward");
+        state.window_id = Some(iced::window::Id::unique());
+
+        let task = super::update(&mut state, message);
+
+        assert!(matches!(
+            quit_phase_of(&state),
+            super::QuitPhase::Asking { .. }
+        ));
+        assert_eq!(task.units(), 2, "restore the window, then focus it");
+    }
+}
+
+/// With no window id learned yet there is nothing to bring forward, and nothing goes wrong.
+#[test]
+fn without_a_window_id_the_question_still_opens_and_brings_nothing() {
+    let _serial = counting_quit_sweeps();
+    let mut state = state_with_unsaved_changes("quit-no-window-id");
+    assert!(state.window_id.is_none());
+
+    let task = super::update(&mut state, Message::QuitRequested);
+
+    assert!(matches!(
+        quit_phase_of(&state),
+        super::QuitPhase::Asking { .. }
+    ));
+    assert_eq!(task.units(), 0);
+}
+
+/// `quit_request`'s sender is a process-wide static and libtest runs tests in parallel: every test
+/// that opens the channel holds this for its whole length, and starts from a closed channel.
+fn exclusive_quit_request_channel() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *crate::quit_request::SENDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    guard
+}
+
+/// RFC-081 D7: a request is delivered only while somebody listens, and the sender is replaced by
+/// the next subscription.
+#[test]
+fn a_quit_request_is_delivered_only_while_somebody_listens() {
+    use crate::quit_request::{Delivery, open, request};
+    let _exclusive = exclusive_quit_request_channel();
+    assert_eq!(
+        request(),
+        Delivery::ShellCannotTakeIt,
+        "nobody has opened it"
+    );
+
+    let mut receiver = open();
+    assert_eq!(request(), Delivery::Delivered);
+    assert_eq!(request(), Delivery::Delivered);
+    assert!(receiver.try_recv().is_ok());
+    assert!(receiver.try_recv().is_ok());
+    assert!(receiver.try_recv().is_err(), "nothing else was sent");
+
+    // The shell is ending: the receiver is gone, so the request cannot be taken.
+    drop(receiver);
+    assert_eq!(request(), Delivery::ShellCannotTakeIt);
+
+    // A later subscription replaces the dead channel.
+    let mut again = open();
+    assert_eq!(request(), Delivery::Delivered);
+    assert!(again.try_recv().is_ok());
+}
+
+/// The shell's subscription is what makes a request deliverable: the stream turns the menu
+/// item's request into `Message::QuitRequested`, and while it runs the request is `Delivered`.
+#[test]
+fn the_quit_request_stream_turns_a_menu_request_into_the_message() {
+    use iced::futures::StreamExt;
+    let _exclusive = exclusive_quit_request_channel();
+    let mut stream = Box::pin(super::quit_request_stream());
+
+    assert_eq!(
+        crate::quit_request::request(),
+        crate::quit_request::Delivery::Delivered
+    );
+    let message = iced::futures::executor::block_on(stream.next());
+
+    assert!(
+        matches!(message, Some(Message::QuitRequested)),
+        "{message:?}"
+    );
+}
+
 /// D2: `Enter` on the focused **Cancel**, and `Escape` from anywhere, cancel: nothing ends and
 /// nothing is written.
 #[test]

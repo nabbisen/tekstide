@@ -2010,6 +2010,10 @@ pub enum Message {
     /// RFC-081 D1: the window's close button (or the window manager's close) was used. Without
     /// `exit_on_close_request(false)` this would end the app; with it, this decides.
     WindowCloseRequested(iced::window::Id),
+    /// RFC-081 D7 (review 746): `Cmd+Q` on macOS. The Quit item's action of Tekstide's own
+    /// (`quit_menu`) handed the shell a quit request through `quit_request`. It is **the same
+    /// question** the window's close button asks, answered by the same code.
+    QuitRequested,
     /// RFC-081 D2, D5: a click on **Quit** (or **Quit anyway**): sets focus to it, then runs the
     /// decision `Enter` runs.
     QuitDialogQuitPressed,
@@ -2676,6 +2680,7 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         | Message::ProjectAttentionRequested
         | Message::WindowOpened(_)
         | Message::WindowCloseRequested(_)
+        | Message::QuitRequested
         | Message::QuitSweepFinished(_)
         | Message::FirstFramePresented => None,
     }
@@ -3402,7 +3407,9 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
         }
         // RFC-081: the window close, as a decision of its own. Each returns: the quit's steps
         // end in a `Task` (the sweep, then the exit).
-        Message::WindowCloseRequested(_) => return begin_quit_request(state),
+        Message::WindowCloseRequested(_) | Message::QuitRequested => {
+            return begin_quit_request(state);
+        }
         Message::QuitDialogQuitPressed => {
             if let Some(ModalContent::Quit(modal)) = state.modal.as_mut() {
                 modal.focus_quit();
@@ -3663,6 +3670,9 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
         }
         Message::WindowOpened(window_id) => {
             state.window_id = Some(window_id);
+            // RFC-081 D7: `winit` has built its default menu before any event reaches here.
+            #[cfg(target_os = "macos")]
+            install_quit_menu();
         }
         Message::FirstFramePresented => {
             // Review 650 round 3: a one-line, always-on readiness signal a CI step can wait
@@ -8677,6 +8687,15 @@ fn terminal_wake_subscriptions(
         .collect()
 }
 
+/// RFC-081 D7: the stream of quit requests a menu item makes. `Subscription::run` identifies it by
+/// the function, so `iced` keeps one across every rebuild of `subscription`. Opening the channel is
+/// what makes [`crate::quit_request::request`] report `Delivered`; if this stream is not running,
+/// or has ended, the request is not delivered and the menu item falls back to `terminate:`.
+fn quit_request_stream() -> impl iced::futures::Stream<Item = Message> + use<> {
+    use iced::futures::StreamExt;
+    crate::quit_request::open().map(|()| Message::QuitRequested)
+}
+
 /// One pane's own wake subscription, keyed by its `TerminalId` so
 /// `iced` recognises the same pane across `subscription()` rebuilds and
 /// reuses the already-running bridging thread rather than spawning a
@@ -9448,6 +9467,9 @@ pub fn subscription(state: &State) -> Subscription<Message> {
     // nothing else, so it is listened for **in every mode**, a measurement run included: a window
     // that cannot be closed is a worse bug than one that asks.
     let close_requests = iced::window::close_requests().map(Message::WindowCloseRequested);
+    // RFC-081 D7: the macOS `Cmd+Q` request, listened for in every mode for the same reason. On
+    // every other platform nothing sends on it, and listening costs one idle task.
+    let quit_requests = Subscription::run(quit_request_stream);
     // Checked first, ahead of modal/non-modal routing entirely: a
     // measurement run is a special, bounded, self-terminating mode (see
     // `measurement`'s module doc), never part of ordinary interactive
@@ -9467,6 +9489,7 @@ pub fn subscription(state: &State) -> Subscription<Message> {
         let measurement_routing = Subscription::batch([
             measurement_subscription(measurement.criterion()),
             close_requests,
+            quit_requests,
         ]);
         return if state.terminal_panes.is_empty() {
             measurement_routing
@@ -9488,7 +9511,7 @@ pub fn subscription(state: &State) -> Subscription<Message> {
         input::SubscriptionMode::Modal => modal_subscription(),
     };
 
-    let mut subscriptions: Vec<Subscription<Message>> = vec![close_requests];
+    let mut subscriptions: Vec<Subscription<Message>> = vec![close_requests, quit_requests];
 
     // RFC-058 D9: learned once; stops being offered the moment
     // `Message::WindowOpened` sets it, the same "checked but usually
@@ -17629,9 +17652,40 @@ fn begin_quit_request(state: &mut State) -> Task<Message> {
                 },
                 restore,
             }));
-            Task::none()
+            bring_window_forward(state)
         }
         tekstide_core::quit::QuitAssessment::NothingWouldBeLost => run_quit_steps(state, restore),
+    }
+}
+
+/// RFC-081 D7 (review 746), on every platform: when the question opens, the window is restored and
+/// brought forward. `Cmd+Q` with the window minimised, or a taskbar's *Close* on a minimised window,
+/// would otherwise open the question where nobody can see it: a quit that seems to do nothing.
+///
+/// Best effort, like `ProjectAttentionRequested`: a compositor may refuse focus (`winit` documents
+/// `gain_focus` as unsupported on Wayland), and with no window id learned yet this does nothing.
+fn bring_window_forward(state: &State) -> Task<Message> {
+    match state.window_id {
+        Some(window_id) => Task::batch([
+            iced::window::minimize(window_id, false),
+            iced::window::gain_focus(window_id),
+        ]),
+        None => Task::none(),
+    }
+}
+
+/// RFC-081 D7: retargets `winit`'s Quit item, once the window exists. If it cannot, `Cmd+Q` stays
+/// what it was (`terminate:`, no question), which is the safe state, and says so on stderr.
+#[cfg(target_os = "macos")]
+fn install_quit_menu() {
+    let Some(mtm) = objc2_foundation::MainThreadMarker::new() else {
+        eprintln!("tekstide: Cmd+Q was not changed: the update did not run on the main thread");
+        return;
+    };
+    match crate::quit_menu::install(mtm, crate::quit_menu::terminate) {
+        // One readiness line, like `TEKSTIDE_FIRST_FRAME_PRESENTED`: a CI step waits for it.
+        Ok(_) => eprintln!("TEKSTIDE_QUIT_MENU_RETARGETED"),
+        Err(error) => eprintln!("tekstide: Cmd+Q was not changed: {error:?}"),
     }
 }
 
