@@ -519,3 +519,80 @@ fn reference_adapter_binary_never_executes_the_argv_it_proposes() {
         );
     }
 }
+
+/// Runs the real adapter against a stand-in server that reads its proposal and
+/// answers with `frame` exactly as given: the real channel never states a
+/// length over its own limit, so it cannot be used to send one.
+fn run_against_a_server_answering(label: &str, frame: Vec<u8>) -> Output {
+    use std::io::{Read, Write};
+
+    let base = unique_temp_dir(label);
+    std::fs::create_dir_all(&base).expect("create temp socket dir");
+    let socket_path = base.join("s");
+    let listener = std::os::unix::net::UnixListener::bind(&socket_path).expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking accept");
+
+    let child = spawn_adapter(Some(&socket_path), Some("any-token"), &["git", "status"]);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(std::time::Instant::now() < deadline, "no connection");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => panic!("accept failed: {error}"),
+        }
+    };
+    stream.set_nonblocking(false).expect("blocking stream");
+    let mut len = [0_u8; 4];
+    stream.read_exact(&mut len).expect("proposal length");
+    let mut proposal = vec![0_u8; u32::from_be_bytes(len) as usize];
+    stream.read_exact(&mut proposal).expect("proposal body");
+    // The adapter may stop reading and exit part-way through.
+    let _ = stream.write_all(&frame);
+    drop(stream);
+
+    let output = finish(child);
+    let _ = std::fs::remove_dir_all(&base);
+    output
+}
+
+/// The channel's own frame limit, written out: this pins the value the adapter
+/// mirrors by hand.
+const EIGHT_MIB: usize = 8 * 1024 * 1024;
+
+#[test]
+fn a_real_adapter_process_refuses_a_decision_frame_over_the_limit() {
+    let _real_process_slot = RealProcessLimiter::acquire();
+    let length = u32::try_from(EIGHT_MIB + 1).unwrap();
+
+    let output = run_against_a_server_answering("over-limit", length.to_be_bytes().to_vec());
+
+    assert_eq!(output.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("decision frame of 8388609 bytes exceeds the limit"),
+        "the adapter should refuse the stated length, not try to read it: {stderr}"
+    );
+}
+
+#[test]
+fn a_real_adapter_process_reads_a_decision_frame_of_exactly_the_limit() {
+    let _real_process_slot = RealProcessLimiter::acquire();
+    let mut body =
+        br#"{"protocol_version":1,"proposal_id":"p","outcome":"approved_once"}"#.to_vec();
+    body.resize(EIGHT_MIB, b' ');
+    let mut frame = u32::try_from(EIGHT_MIB).unwrap().to_be_bytes().to_vec();
+    frame.extend_from_slice(&body);
+
+    let output = run_against_a_server_answering("at-limit", frame);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -191,3 +191,22 @@ fn the_reset_value_round_trips_through_save_and_load() {
     assert_eq!(load_interface_scale(&dir), INTERFACE_SCALE_RESET);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 745 round 2: a saved step padded with blank space is the same valid JSON at
+/// any length, so only its size can be why it is refused.
+#[test]
+fn a_file_over_the_size_bound_reports_the_reset_value() {
+    let dir = scratch_dir("oversized");
+    save_interface_scale(&dir, INTERFACE_SCALE_STEPS[3]).expect("the write should succeed");
+    let file = interface_scale_file(&dir);
+    let mut content = std::fs::read(&file).unwrap();
+
+    content.resize(INTERFACE_SCALE_MAX_BYTES as usize, b' ');
+    std::fs::write(&file, &content).unwrap();
+    assert_eq!(load_interface_scale(&dir), INTERFACE_SCALE_STEPS[3]);
+
+    content.push(b' ');
+    std::fs::write(&file, &content).unwrap();
+    assert_eq!(load_interface_scale(&dir), INTERFACE_SCALE_RESET);
+    let _ = std::fs::remove_dir_all(&dir);
+}

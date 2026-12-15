@@ -1,7 +1,7 @@
 use super::{
     AppStatePathProvider, RecentProject, RecentProjectAvailability, RecentProjectLoadOutcome,
     RecentProjectSave, RecentProjectState, RecentProjectStore, Timestamp,
-    assess_recent_project_availability,
+    assess_recent_project_availability, store::RECENT_STATE_MAX_BYTES,
 };
 use crate::domain::{ProjectId, WorkspaceTrust};
 use std::ffi::OsString;
@@ -489,6 +489,92 @@ fn a_readable_live_file_loads_and_reports_nothing_moved() {
     assert_eq!(loaded.state, saved);
     assert_eq!(loaded.outcome, RecentProjectLoadOutcome::Loaded);
     assert_eq!(loaded.outcome.moved_to(), None);
+}
+
+// --- 745 round 2: a state file over its bound is an unreadable one ----------
+
+/// `state`, followed by enough blank space to make the file `len` bytes: still
+/// the same valid JSON, so only its size can be why it is refused.
+fn write_padded(path: &std::path::Path, state: &RecentProjectState, len: u64) {
+    let mut content = state.to_json().into_bytes();
+    assert!(content.len() as u64 <= len);
+    content.resize(len as usize, b' ');
+    fs::write(path, content).unwrap();
+}
+
+#[test]
+fn a_live_file_of_exactly_the_bound_loads() {
+    let (_sandbox, state_dir, mut store) = store_with_backup("at-the-bound");
+    let state = state_with_one_project();
+    write_padded(
+        &state_dir.join("recent-projects.json"),
+        &state,
+        RECENT_STATE_MAX_BYTES,
+    );
+
+    let loaded = store.load_or_recover();
+
+    assert_eq!(loaded.outcome, RecentProjectLoadOutcome::Loaded);
+    assert_eq!(loaded.state, state);
+}
+
+#[test]
+fn an_oversized_live_file_is_moved_aside_and_the_backup_restores_the_list() {
+    let (_sandbox, state_dir, mut store) = store_with_backup("oversized-live");
+    let live = state_dir.join("recent-projects.json");
+    write_padded(&live, &state_with_one_project(), RECENT_STATE_MAX_BYTES + 1);
+    let backup_state = RecentProjectState {
+        state_version: 1,
+        projects: vec![another_project()],
+    };
+    write_padded(&store.backup_file(), &backup_state, RECENT_STATE_MAX_BYTES);
+
+    let loaded = store.load_or_recover();
+
+    let RecentProjectLoadOutcome::Recovered { moved_to, message } = loaded.outcome else {
+        panic!("expected a recovery, got {:?}", loaded.outcome);
+    };
+    assert!(message.contains("file is larger than"), "{message}");
+    assert_eq!(
+        fs::metadata(moved_to.expect("moved aside")).unwrap().len(),
+        RECENT_STATE_MAX_BYTES + 1
+    );
+    assert!(!live.exists());
+    assert_eq!(loaded.state, backup_state);
+}
+
+#[test]
+fn an_oversized_backup_is_a_reset() {
+    let (_sandbox, state_dir, mut store) = store_with_backup("oversized-backup");
+    fs::write(state_dir.join("recent-projects.json"), b"not json").unwrap();
+    write_padded(
+        &store.backup_file(),
+        &state_with_one_project(),
+        RECENT_STATE_MAX_BYTES + 1,
+    );
+
+    let loaded = store.load_or_recover();
+
+    assert!(matches!(
+        loaded.outcome,
+        RecentProjectLoadOutcome::Reset { .. }
+    ));
+    assert_eq!(loaded.state, RecentProjectState::default());
+}
+
+#[test]
+fn save_project_entry_withholds_rather_than_replacing_an_oversized_file() {
+    let (_sandbox, state_dir, store) = store_with_backup("oversized-entry-save");
+    let live = state_dir.join("recent-projects.json");
+    write_padded(&live, &state_with_one_project(), RECENT_STATE_MAX_BYTES + 1);
+
+    let saved = store.save_project_entry(another_project()).unwrap();
+
+    assert_eq!(saved, RecentProjectSave::Withheld);
+    assert_eq!(
+        fs::metadata(&live).unwrap().len(),
+        RECENT_STATE_MAX_BYTES + 1
+    );
 }
 
 #[test]

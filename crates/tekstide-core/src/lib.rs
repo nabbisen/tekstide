@@ -2,6 +2,7 @@ pub mod agent;
 pub mod app;
 pub mod approval;
 pub mod audit;
+mod bounded_read;
 pub mod change_detection;
 pub mod close;
 pub mod command;

@@ -99,6 +99,12 @@ const DEFAULT_PROPOSAL_ARGV: &[&str] = &["echo", "tekstide-reference-adapter-def
 /// socket read to have no bound at all.
 const DECISION_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The largest frame this program will read. The peer states a frame's length
+/// before sending it, so it is checked before anything is allocated for it:
+/// copy this check along with the framing. The value is the channel's own
+/// limit (`approval::channel`).
+const MAX_DECISION_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Serialize)]
 struct ProposalWire {
     protocol_version: u32,
@@ -248,6 +254,11 @@ fn read_frame(stream: &mut UnixStream) -> Result<Vec<u8>, String> {
         .read_exact(&mut len_bytes)
         .map_err(|error| format!("read decision length prefix failed: {error}"))?;
     let len = u32::from_be_bytes(len_bytes) as usize;
+    if len > MAX_DECISION_FRAME_BYTES {
+        return Err(format!(
+            "decision frame of {len} bytes exceeds the limit of {MAX_DECISION_FRAME_BYTES}"
+        ));
+    }
     let mut buffer = vec![0_u8; len];
     stream
         .read_exact(&mut buffer)

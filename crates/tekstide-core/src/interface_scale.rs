@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::bounded_read::read_to_string_bounded;
+
 /// Smallest to largest, in index order -- `Ctrl+Alt+1` through
 /// `Ctrl+Alt+5` each set the scale to exactly `INTERFACE_SCALE_STEPS[n -
 /// 1]`, never a value between two steps or past either end. Chosen to
@@ -61,6 +63,11 @@ impl Default for InterfaceScaleState {
     }
 }
 
+/// 745 round 2: the most `interface-scale.json` may hold and still be read.
+/// What [`save_interface_scale`] writes is two numbers, under 100 bytes. A
+/// larger file is treated as an unreadable one.
+const INTERFACE_SCALE_MAX_BYTES: u64 = 4 * 1024;
+
 /// `<state_dir>/interface-scale.json` -- `state_dir` is whatever
 /// `tekstide_core::project::recent::AppStatePathProvider::state_dir`
 /// already resolved for this host, the same directory
@@ -73,8 +80,8 @@ pub fn interface_scale_file(state_dir: &Path) -> PathBuf {
 
 /// Loads the persisted scale, or [`INTERFACE_SCALE_RESET`] on **any**
 /// problem at all -- a missing file (the ordinary case: nobody has
-/// scaled the interface yet), one that cannot be read, one that does not
-/// parse, one written by a future, incompatible version, or one whose
+/// scaled the interface yet), one that cannot be read or is over the size
+/// bound, one that does not parse, one written by a future, incompatible version, or one whose
 /// `scale` is not exactly a member of [`INTERFACE_SCALE_STEPS`] (a
 /// corrupt or hand-edited current-version file -- PR-076-C2's own fix:
 /// every other writer already only ever stores one of the five steps or
@@ -98,7 +105,9 @@ pub fn interface_scale_file(state_dir: &Path) -> PathBuf {
 /// tests the predicate's own correctness instead, since no real file
 /// can reach it with one).
 pub fn load_interface_scale(state_dir: &Path) -> f32 {
-    let Ok(contents) = fs::read_to_string(interface_scale_file(state_dir)) else {
+    let Ok(contents) =
+        read_to_string_bounded(&interface_scale_file(state_dir), INTERFACE_SCALE_MAX_BYTES)
+    else {
         return INTERFACE_SCALE_RESET;
     };
     let Ok(state) = serde_json::from_str::<InterfaceScaleState>(&contents) else {

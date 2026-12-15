@@ -5,6 +5,15 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use super::{RecentProject, RecentProjectState};
+use crate::bounded_read::read_to_string_bounded;
+
+/// 745 round 2: the most `recent-projects.json`, or its backup, may hold and
+/// still be read. One entry is an id, a name, two paths, two timestamps and two
+/// flags: about 500 bytes with ordinary paths, and under 9 KiB with two
+/// 4096-byte paths. This holds tens of thousands of ordinary entries, or well
+/// over a thousand of the longest, in a list that grows by one per project the
+/// user has ever opened. A larger file is treated as an unreadable one.
+pub(super) const RECENT_STATE_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppStatePathProvider {
@@ -244,7 +253,7 @@ impl RecentProjectStore {
     /// `verify_restored_trust` re-checks every restored trusted project against
     /// the audit store, and that check is unchanged by this RFC.
     pub fn load_or_recover(&mut self) -> RecentProjectLoad {
-        let message = match fs::read_to_string(&self.state_file) {
+        let message = match read_to_string_bounded(&self.state_file, RECENT_STATE_MAX_BYTES) {
             Ok(content) => match RecentProjectState::from_json(&content) {
                 Ok(state) => {
                     self.backup_allowed = true;
@@ -293,7 +302,7 @@ impl RecentProjectStore {
     /// §3: whole file or nothing. Missing, unreadable and unparseable are the
     /// same answer — there is no backup to recover from.
     fn read_backup(&self) -> Option<RecentProjectState> {
-        let content = fs::read_to_string(self.backup_file()).ok()?;
+        let content = read_to_string_bounded(&self.backup_file(), RECENT_STATE_MAX_BYTES).ok()?;
         RecentProjectState::from_json(&content).ok()
     }
 
@@ -368,7 +377,7 @@ impl RecentProjectStore {
             return Ok(RecentProjectSave::Withheld);
         }
 
-        let mut state = match fs::read_to_string(&self.state_file) {
+        let mut state = match read_to_string_bounded(&self.state_file, RECENT_STATE_MAX_BYTES) {
             Ok(content) => match RecentProjectState::from_json(&content) {
                 Ok(state) => state,
                 Err(_) => return Ok(RecentProjectSave::Withheld),
