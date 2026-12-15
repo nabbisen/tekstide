@@ -10,8 +10,10 @@
 //!   red**, which is the RFC's guard.
 //! - **`--diagnostic`: what the runner shows, printed, changing nothing in the product.** E1 the
 //!   item's `isEnabled` after `menu.update()` in three window states and three configurations; E2
-//!   pressing it, by its action and by a synthesised `Cmd+Q` key event; E3 the quit Apple event
-//!   sent to a real process that has RFC-080's observer registered.
+//!   pressing it, by its action and by a synthesised `Cmd+Q` key event; E3 a quit requested by
+//!   another process (`NSRunningApplication.terminate()`) of a real process that has RFC-080's
+//!   observer registered. It claims no more than that a normal quit requested by another process
+//!   runs the sweep, not that this is what the Dock sends.
 //!
 //! **What this does not show:** no real `Cmd+Q` key press and no real Dock click can be made on a
 //! runner, and logout cannot be. The synthesised key event goes through `NSMenu`'s own
@@ -403,7 +405,7 @@ mod macos {
         // notification, and does the observer run?
         e2e_real_terminate();
 
-        // E3: the quit Apple event to a real process with RFC-080's observer registered.
+        // E3: a quit requested by another process, of a real process with RFC-080's observer.
         for method in ["running-application", "system-events"] {
             e3(method);
         }
@@ -470,7 +472,7 @@ mod macos {
         }
     }
 
-    // ---- E3: the quit Apple event -----------------------------------------------------------
+    // ---- E3: a quit requested by another process --------------------------------------------
 
     /// Used by the child only.
     fn ps_state(pid: u32) -> Option<String> {

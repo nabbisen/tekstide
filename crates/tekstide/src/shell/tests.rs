@@ -26065,7 +26065,11 @@ fn the_question_brings_the_window_forward_when_it_opens() {
             quit_phase_of(&state),
             super::QuitPhase::Asking { .. }
         ));
-        assert_eq!(task.units(), 2, "restore the window, then focus it");
+        assert_eq!(
+            task.units(),
+            3,
+            "restore the window, focus it, and ask for attention"
+        );
     }
 }
 
@@ -26083,6 +26087,58 @@ fn without_a_window_id_the_question_still_opens_and_brings_nothing() {
         super::QuitPhase::Asking { .. }
     ));
     assert_eq!(task.units(), 0);
+}
+
+/// Review 747: the attention request raised when the question opened is taken back when it closes,
+/// by **Cancel** and by `Escape`: a taskbar flag left after Cancel would claim that something still
+/// waits. `Task` can be counted and not read, so this pins that exactly one task, the withdrawal, is
+/// produced with a window id and none without; the capture shows what a compositor does with it.
+#[test]
+fn cancelling_the_question_withdraws_the_attention_request() {
+    let _serial = counting_quit_sweeps();
+    for with_window in [true, false] {
+        for escape in [false, true] {
+            let mut state = state_with_unsaved_changes("quit-withdraws-on-cancel");
+            if with_window {
+                state.window_id = Some(iced::window::Id::unique());
+            }
+            request_the_window_close(&mut state);
+            let task = if escape {
+                let _ = super::update(&mut state, Message::ModalFocusNext);
+                super::update(&mut state, Message::ModalDismiss)
+            } else {
+                super::update(&mut state, Message::ModalActivate)
+            };
+            assert!(state.modal.is_none(), "cancel restores the empty slot");
+            assert_eq!(
+                task.units(),
+                usize::from(with_window),
+                "with a window id, Cancel (escape: {escape}) takes the request back; without, nothing"
+            );
+        }
+    }
+}
+
+/// Review 747: pressing *Quit* closes the question too, so it also takes the request back, ahead of
+/// the steps of quitting. The same state with and without a window id differs by exactly that task.
+#[test]
+fn quitting_withdraws_the_attention_request_as_well() {
+    let _serial = counting_quit_sweeps();
+    let mut units = Vec::new();
+    for with_window in [false, true] {
+        let mut state = state_with_unsaved_changes("quit-withdraws-on-quit");
+        if with_window {
+            state.window_id = Some(iced::window::Id::unique());
+        }
+        request_the_window_close(&mut state);
+        let task = super::update(&mut state, Message::QuitDialogQuitPressed);
+        units.push(task.units());
+    }
+    assert_eq!(
+        units[1],
+        units[0] + 1,
+        "the steps are the same; the withdrawal is the one task more"
+    );
 }
 
 /// `quit_request`'s sender is a process-wide static and libtest runs tests in parallel: every test

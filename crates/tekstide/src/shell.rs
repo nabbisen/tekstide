@@ -17658,18 +17658,36 @@ fn begin_quit_request(state: &mut State) -> Task<Message> {
     }
 }
 
-/// RFC-081 D7 (review 746), on every platform: when the question opens, the window is restored and
-/// brought forward. `Cmd+Q` with the window minimised, or a taskbar's *Close* on a minimised window,
-/// would otherwise open the question where nobody can see it: a quit that seems to do nothing.
+/// RFC-081 D7 (review 746, review 747), on every platform: when the question opens, the window is
+/// restored, brought forward, and asks for the user's attention. `Cmd+Q` with the window minimised,
+/// or a taskbar's *Close* on a minimised window, would otherwise open the question where nobody can
+/// see it: a quit that seems to do nothing.
 ///
-/// Best effort, like `ProjectAttentionRequested`: a compositor may refuse focus (`winit` documents
-/// `gain_focus` as unsupported on Wayland), and with no window id learned yet this does nothing.
+/// Three calls, because no one of them works everywhere: a compositor may refuse focus (`winit`
+/// documents `gain_focus` as unsupported on Wayland), and that is where `request_user_attention`
+/// does work (RFC-058 D9, as `ProjectAttentionRequested`). Best effort: with no window id learned
+/// yet this does nothing. [`withdraw_window_attention`] takes the request back when the question
+/// closes.
 fn bring_window_forward(state: &State) -> Task<Message> {
     match state.window_id {
         Some(window_id) => Task::batch([
             iced::window::minimize(window_id, false),
             iced::window::gain_focus(window_id),
+            iced::window::request_user_attention(
+                window_id,
+                Some(iced::window::UserAttention::Informational),
+            ),
         ]),
+        None => Task::none(),
+    }
+}
+
+/// RFC-081 D7 (review 747): the quit question's attention request is withdrawn when the question
+/// leaves the screen, by **Cancel**, `Escape`, or the steps of quitting. A taskbar flag left after
+/// Cancel would claim that something still waits.
+fn withdraw_window_attention(state: &State) -> Task<Message> {
+    match state.window_id {
+        Some(window_id) => iced::window::request_user_attention(window_id, None),
         None => Task::none(),
     }
 }
@@ -17823,19 +17841,21 @@ fn perform_quit_action(state: &mut State, action: QuitAction) -> Task<Message> {
                 state.modal = modal.restore.map(|restored| *restored);
             }
             evaluate_promotion(state);
-            Task::none()
+            withdraw_window_attention(state)
         }
         QuitAction::Quit => {
             let Some(ModalContent::Quit(modal)) = state.modal.take() else {
                 return Task::none();
             };
-            run_quit_steps(state, modal.restore)
+            let withdrawal = withdraw_window_attention(state);
+            Task::batch([withdrawal, run_quit_steps(state, modal.restore)])
         }
         QuitAction::QuitAnyway => {
             let Some(ModalContent::Quit(modal)) = state.modal.take() else {
                 return Task::none();
             };
-            start_quit_sweep(state, modal.restore)
+            let withdrawal = withdraw_window_attention(state);
+            Task::batch([withdrawal, start_quit_sweep(state, modal.restore)])
         }
     }
 }
