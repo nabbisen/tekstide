@@ -615,6 +615,43 @@ test: the Quit item's action produces a close request, and the fallback produces
 in `Cargo.lock`, no new package in the lockfile. A new feature flag on an existing package is
 allowed.
 
+**Slice C, ruled in review 746 (2026-12-15): build T2, beginning with the runner diagnostic.** The
+design is decided in the RFC (*Decided in review 746*). This is one request, `747-…md`, with
+everything below.
+
+1. **First, the diagnostic on the macOS runner** (your section E). It is `#[ignore]`d and run in its
+   own measurement step. It prints, and changes nothing in the product. New AppKit calls are allowed
+   in it.
+   - **E1.** Build `winit`'s real default menu, then find the `terminate:` item. Print `isEnabled`
+     after `menu.update()`, **with `nil` target and with T2's target**, in three states: a key
+     window, the window minimised, and no window.
+   - **E2.** With T2's target, send the item's action. The quit request arrives, with a window and
+     without one. With no receiver, the fallback is taken (through a seam, so the test process is
+     not terminated).
+   - **E3.** Send the quit Apple event (`osascript … to quit`) to a process with RFC-080's observer
+     registered, and print whether the sweep ran.
+   - **If E1 shows T2's item disabled in any state, or E2 does not deliver, stop and report.**
+     Otherwise go on to item 2.
+2. **Build T2.**
+   - Found by action; our target kept in a `static`; the request into the shell through a channel
+     that is subscribed in every mode, as `close_requests` is.
+   - `terminate:` when the shell cannot take it.
+   - Retarget after launch, once `winit` has built the menu.
+3. **The window comes forward when the question opens,** on every platform:
+   - `window::minimize(id, false)` and `window::gain_focus(id)`, then the dialog.
+   - Report what each platform does with them, including a compositor refusing focus.
+   - **Test** at the level that can show it. **Capture** on Linux in a nested compositor: the window
+     minimised, a close request, and the window shown with the question.
+4. **The CI guard, on the macOS runner:** the Quit item's action produces a quit request, and the
+   fallback produces `terminate:`.
+   - **Ablation:** leave the item untouched, and the guard goes red.
+   - **Ablation:** drop the fallback, and its test goes red.
+5. **Dependencies,** as you resolved them: `objc2` 0.5.2 into `tekstide`'s own macOS dependencies,
+   and the `objc2-app-kit` features `NSMenu`, `NSMenuItem` and `NSWindow`. One `Cargo.lock` line, no
+   new package. Show the diff.
+6. **Every `unsafe` block gets a `SAFETY:` comment** naming the AppKit rule it relies on, and the
+   Apple page it is quoted from.
+
 ## Slice D: the text
 
 Mine, after B and C are accepted: the page (*Working with projects*, *Quitting Tekstide*), which

@@ -43,7 +43,8 @@ question.
 - **`Cmd+Q` on macOS** is `-[NSApplication terminate:]`. RFC-080 covers it with an observer of
   `willTerminateNotification`, which runs the sweep but cannot ask: by then the app is terminating.
   Asking needs `applicationShouldTerminate:`, which is on `winit`'s own delegate.
-- **Signals** (`SIGTERM`, `SIGINT`, `SIGHUP`) run the sweep and cannot ask. Logout is a signal.
+- **Signals** (`SIGTERM`, `SIGINT`, `SIGHUP`) run the sweep and cannot ask. On Linux, logout ends
+  the session with a signal. On macOS it does not: see *Decided in review 746*.
 - **What a project close refuses over** (`tekstide-core/src/close.rs`, `assess_close`):
   `RunningProcess`, `DirtyFile`, `PendingApproval`, `ReviewReadyChange`, and the provider states
   that mean the counts are not known. RFC-066 D4: any new surface reads this result, never a second
@@ -431,3 +432,52 @@ case it was written for.
   - The per-pane `Drop` deadline is unchanged.
 - **Kept only if the re-measurement at 3 s shows that an unconfirmed session is one still alive
   afterwards,** not one that was ending.
+
+## Decided in review 746 (2026-12-15, by the reviewer): how D7 is built
+
+The spike (review 746) read Apple's pages and `winit` 0.30.13's source. It found two defects in
+D7's literal design, and both decide how it is built.
+
+**1. `performClose:` would sound the alert on every `Cmd+Q`.** Apple's page for
+`-[NSWindow performClose:]` says: *"If the window doesn't have a close button or can't close (for
+example, if the delegate replies [false] to a [windowShouldClose:] message), the system emits the
+alert sound."* `winit`'s delegate always replies `false`, and queues a close request instead. So the
+question would open together with the system's error sound, every time. A sound that means *"that
+failed"* on an action that worked is something a user can misread. That rules out every
+`performClose:` design.
+
+**2. A menu item with no target is disabled when nothing in the responder chain answers it, and a
+disabled item's key does nothing.** Apple: *"its keyboard equivalent is also disabled."* So with
+D7's literal `nil` target, `Cmd+Q` could do nothing at all, for example with the window minimised.
+That breaks D7's own rule that `Cmd+Q` must never do nothing. **A fallback cannot be a property of
+the item,** because a disabled item never runs. It must be chosen when the key is pressed, by code
+that always runs.
+
+**Decided: the spike's option T2.**
+- The Quit item, found by its action `terminate:`, gets **Tekstide's own target object**. It has one
+  action, and the object is kept alive in a `static`, because `target` is weak.
+- When the key is pressed, the action hands the shell a quit request directly, through a channel
+  into `iced`'s runtime. That is the same request the close button makes. **If the shell cannot take
+  it, the action calls `terminate:`,** which is RFC-080's sweep with no question.
+- An item whose set target implements the action is enabled, so `Cmd+Q` always runs our code. No
+  alert sounds, and nothing of `winit`'s delegate is touched.
+
+**Added, for every platform: when the question opens, the window is restored and brought forward.**
+`Cmd+Q` with the window minimised, or a taskbar's *Close* on a minimised window on Linux, would
+otherwise open the question where nobody can see it. That is a quit that seems to do nothing.
+`iced` 0.14 has `window::minimize(id, false)` and `window::gain_focus(id)`. A compositor may refuse
+focus, and the build reports what each platform does.
+
+**The Dock's *Quit* and logout.**
+- D7 does not touch either. It changes one item's target, so neither route is any worse than
+  before.
+- **The Dock's *Quit*** sends the quit Apple event. The build sends that same event to a real
+  process on the macOS runner, and shows whether RFC-080's observer runs.
+- **Logout cannot be shown on a runner.** On macOS, logout asks each application to quit with the
+  same kind of Apple event; it is not a signal. Line 46 is corrected to say so.
+- **What is claimed: "unchanged by D7; the Dock's route shown on the runner; logout not shown".**
+  The page says no more than that.
+
+**Spike condition 3 is met in substance.** No macOS was available, so the window states could not
+be produced. That is why the build begins with a diagnostic on the runner, which settles them before
+anything is relied on.
