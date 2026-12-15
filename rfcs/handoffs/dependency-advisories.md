@@ -353,3 +353,12 @@ scan existed, and nothing made anyone read it.
 conclusion. A red run is the first item of that request's report, not a note at its end. The fix
 itself is ordered as item 745 in `rfc-081-work-order.md`. This register gets its row only if
 something has to be carried, and a vulnerability never is.
+
+**Resolved, 2026-12-15 (745).**
+- `serde_json` 1.0.157; `serde`, `serde_core` and `serde_derive` 1.0.230; `ab_glyph` 0.2.33;
+  `owned_ttf_parser` 0.25.3.
+- **None of the three advisories was reachable in any released build.** `raw_value` was off, no
+  `RawValue` was used, and no type has a `bool`-keyed map. RUSTSEC-2026-0650 was reproduced only
+  with the feature on.
+- The manual run `49432078460` at `0fe236de` is green. **No row is added.** The next scheduled run
+  is the confirmation.

@@ -135,6 +135,30 @@ the terminal's session, and closing ends everything in that session.
 - The dialog now says *"Backgrounded jobs end too, including jobs run with nohup or disown."* Tests
   on Linux and macOS now show that such a job is ended by a close.
 
+### Changed — Tekstide's own state files are read only up to a size
+
+The recent-projects list and its backup are read only up to 16 MiB, and the interface scale file
+only up to 4 KiB. Each must also be a regular file. These files are written only by your own user
+account, but an AI agent that Tekstide started runs as that account too. Before, an oversized file,
+or a named pipe in its place, could stop Tekstide from starting.
+
+- **An oversized file is handled like a damaged one.** The recent-projects list is moved aside and
+  restored from its backup. The interface scale falls back to the default.
+- **The limits are far above anything Tekstide writes:** about 500 bytes per project, and under 100
+  bytes for the scale.
+- **`tekstide-core`'s reference adapter** now refuses a decision frame over 8 MiB before it allocates
+  anything, as the approval channel itself already did.
+
+### Dependencies — `serde_json` updated for three advisories; four withdrawn versions replaced
+
+- **`serde_json` 1.0.151 → 1.0.157**, for RUSTSEC-2026-0649, -0650 and -0659. **None of them could be
+  reached in any released Tekstide.** Two need `serde_json`'s `raw_value` feature, which nothing in
+  Tekstide turns on. The third needs a kind of map Tekstide never reads. Checked by running the
+  advisory's own input against the version we shipped. The update means a future dependency that
+  turned the feature on could not expose us.
+- **Withdrawn ("yanked") versions replaced:** `serde`, `serde_core` and `serde_derive` 1.0.229 →
+  1.0.230; `ab_glyph` 0.2.32 → 0.2.33; `owned_ttf_parser` 0.25.1 → 0.25.3.
+
 ### For `tekstide-core` users: ending the process is opt-in
 
 `tekstide-core` adds `install_exit_containment()`, `sweep_all_live_sessions()`,

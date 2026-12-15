@@ -587,6 +587,14 @@ round-2 heading in `745-…md`.
 4. **Not ordered:** the channel parses a frame before it checks the run token. The frame is bounded
    at 8 MiB and by the depth limit, and the peer's uid is checked first. Recorded, and left.
 
+**745: done, 2026-12-15.** Round 2 (`0fe236de`) is accepted. The manual `advisories.yml` run
+`49432078460` is green.
+- **Known limit, recorded, not ordered:** the recent-projects writer has no bound. A list over
+  16 MiB, about 30,000 projects, would be saved and then reset at the next start. Nothing realistic
+  reaches it.
+- **Yours, when convenient, in its own commit:** `launch-scratch-gui.sh` exits silently when `HOME`
+  has no `.local/`.
+
 ## Slice C: `Cmd+Q` (RFC D7)
 
 **First the spike, as a review request of its own, with nothing built.** It must give:
