@@ -3670,9 +3670,7 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
         }
         Message::WindowOpened(window_id) => {
             state.window_id = Some(window_id);
-            // RFC-081 D7: `winit` has built its default menu before any event reaches here.
-            #[cfg(target_os = "macos")]
-            install_quit_menu();
+            // ablated: no install_quit_menu() call
         }
         Message::FirstFramePresented => {
             // Review 650 round 3: a one-line, always-on readiness signal a CI step can wait
