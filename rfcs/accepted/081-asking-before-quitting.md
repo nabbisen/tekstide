@@ -481,3 +481,35 @@ focus, and the build reports what each platform does.
 **Spike condition 3 is met in substance.** No macOS was available, so the window states could not
 be produced. That is why the build begins with a diagnostic on the runner, which settles them before
 anything is relied on.
+
+## Decided in review 747 (2026-12-16, by the reviewer): what the build showed
+
+**Measured on the macOS runner** (CI run `49530233545`):
+- **The literal design's defect was real.** With `performClose:` and no target, the Quit item is
+  disabled when the window is minimised and when there is no key window.
+- **T2's item is enabled in all three states.** In each of them the quit request arrives, both from
+  the item's action and from a synthesised `Cmd+Q` handed to the main menu. With nobody listening,
+  the fallback `terminate:` runs, and RFC-080's observer fires.
+
+**The guard is two checks, and neither covers the other.**
+- The runner test retargets the menu itself, so it cannot see a product that never does.
+- The real-app launch step requires the app's own `TEKSTIDE_QUIT_MENU_RETARGETED` line.
+- Each was shown red by its own ablation on the runner.
+
+**The Dock's *Quit*.** A child process with RFC-080's observer was asked to quit by
+`NSRunningApplication.terminate()`. The sweep ran. `osascript … to quit` did not reach the child on
+the runner, and nothing is claimed from it. **What is claimed is no more than that:** a normal
+quit requested by another process runs the sweep. That the Dock sends the same request is claimed
+only if Apple's page is quoted.
+
+**The window when the question opens, on Wayland.** `gain_focus` does nothing there, so the question
+can open in a window that is not focused. Seen in a nested `niri`. A question nobody notices is a
+quit that seems to do nothing. So:
+- **Decided:** the question also asks for the user's attention, as RFC-058 D9 already does
+  (`request_user_attention`, `Informational`). On Wayland that is the call that works.
+- **When the question closes,** by **Cancel** or by quitting, the request is withdrawn
+  (`request_user_attention(id, None)`). A flag must not outlive the question it was raised for.
+
+**Accepted dependency edge:** `winit` 0.30.13 as a macOS **dev**-dependency of `tekstide`.
+- It is already in the lockfile, and no package is added.
+- The guard must build `winit`'s real menu. A copy of `winit`'s menu code would test the copy.

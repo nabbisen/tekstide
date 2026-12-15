@@ -652,6 +652,30 @@ everything below.
 6. **Every `unsafe` block gets a `SAFETY:` comment** naming the AppKit rule it relies on, and the
    Apple page it is quoted from.
 
+**Slice C, round 2 (ordered in review 747, 2026-12-16).** Round 1 (`c8446c03` … `5c59fd52`) is
+accepted. Report the round as a dated heading in `747-…md`.
+
+1. **The question asks for attention, and withdraws it** (RFC-081, *Decided in review 747*).
+   - `bring_window_forward` adds `request_user_attention(id, Some(Informational))`.
+   - When the quit question closes, its request is withdrawn with `request_user_attention(id,
+     None)`. That covers **Cancel**, `Escape`, and the steps of quitting.
+   - **Tests:** the opening task has three units. Closing the question by Cancel produces the
+     withdrawal. Without a window id, neither does anything.
+   - **Ablation:** drop the withdrawal, and its test goes red.
+   - **Capture** in your nested `niri`, unfocused, as before. Report what `niri msg --json windows`
+     says about the window, including any urgency field, before the request, while the question is
+     open, and after Cancel. If `niri` shows nothing, say so; do not claim more.
+2. **The CI comment overclaims.** `ci.yml` says that seeing `TEKSTIDE_QUIT_MENU_RETARGETED` is
+   *"the end-to-end proof that `Cmd+Q` asks in the shipped binary"*. It shows that the shipped
+   binary retargets the item. Say that.
+3. **E3's wording.** Your request calls `NSRunningApplication.terminate()` *"the documented quit
+   Apple event's path"*. Either quote Apple's page saying so, in the round, or drop the phrase. The
+   RFC claims no more than *"a normal quit requested by another process runs the sweep"*.
+4. **Not ordered:**
+   - **`windows=2`.** T2's item is enabled because its target is set and implements the action.
+     That does not depend on how many windows exist.
+   - **The `osascript` form.**
+
 ## Slice D: the text
 
 Mine, after B and C are accepted: the page (*Working with projects*, *Quitting Tekstide*), which
