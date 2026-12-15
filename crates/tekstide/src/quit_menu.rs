@@ -91,7 +91,7 @@ impl QuitTarget {
 /// What a press of the Quit item does: ask the shell, or fall back.
 pub fn press(fallback: Fallback, mtm: MainThreadMarker) {
     if quit_request::request() == Delivery::ShellCannotTakeIt {
-        let _ = (fallback, mtm);
+        fallback(mtm);
     }
 }
 
