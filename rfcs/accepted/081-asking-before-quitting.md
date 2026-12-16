@@ -549,3 +549,16 @@ review's option O1).
 had live work"*, written when every terminal counted as live work. Since this RFC, an idle shell
 is not live work, but ending it is still something Tekstide did to a process, so it is recorded.
 RFC-039 is done and is not edited. This section is where the reading is recorded.
+
+**Round 2 (2026-12-16): the close dialog uses the quit question's words.** Slice E's build showed
+that a project with one busy terminal and one idle shell asks *"This will end: 2 running
+processes"*.
+- **That line counted terminals, and agent runs with no terminal, and called them processes.** It
+  gives no reason for the question: the idle shell is counted like the busy one.
+- **Decided:** a close that can go ahead says why it asks, with the quit question's own lines from
+  the same predicate. For example: *"1 terminal is running something."* It then says what ends, by
+  what it is: *"This will end: 2 terminals"*.
+- **One predicate, one vocabulary.** The two dialogs now say the same thing about the same
+  terminal.
+- **The blocked dialog is left for now.** Its *"Blocked by: 1 running process, 1 unsaved file"*
+  lists a reason that does not block. That is RFC-066's dialog, and it is on the owner's list.

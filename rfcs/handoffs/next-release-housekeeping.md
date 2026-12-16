@@ -1,0 +1,95 @@
+# Housekeeping at the next release cut
+
+**Asked by the owner on 2026-12-16:** at the next release cut, tidy `ROADMAP.md` and `CHANGELOG.md`,
+and audit the whole documentation, with the dev team's help. This file plans the work. The release
+it belongs to is set in that release's scoping file, which links here.
+
+**The rule for all three:** a reader finds the current state first, and the history after it. Nothing
+true is lost. Nothing stale stays.
+
+## 1. `ROADMAP.md` (270 lines) — mine
+
+**Today:**
+- It opens with the `0.3.0` headless core, then a milestone table up to M14.
+- Its *Corrected* notes are mixed into the plan they correct.
+- The ordered schedule lives in `rfcs/delivery-plan.md`, linked from the middle of the page.
+
+**After:**
+- **Where we are,** first, in a few lines: the latest release, what the next one is for, and the
+  known 1.0 blockers.
+- **What comes next:** the remaining milestones and their state. It still links to the delivery
+  plan, which stays the one place for the ordered schedule; the roadmap does not copy it.
+- **History, last:** the completed milestones, one line each, with their releases. The *Corrected*
+  notes move here, dated, so the plan above them reads cleanly.
+- **Checked:** every version, date and RFC number on the page, against the changelog and `rfcs/`.
+
+## 2. `CHANGELOG.md` (5,148 lines, 48 versions) — mine, with an owner decision
+
+**The format: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).**
+- `Unreleased` is at the top, and the newest version comes first.
+- Each version has an ISO date.
+- Under each version, only the six standard headings: **Added, Changed, Deprecated, Removed, Fixed,
+  Security.**
+- Each change is one bullet, written for a person using Tekstide.
+
+**What makes it long today:**
+- **Each entry is a section of its own** (`### Fixed — …`), with several bullets of explanation,
+  measurements and test evidence. That detail is valuable, but it belongs on the documentation page
+  or in the RFC the entry links to.
+- **A `For tekstide-core users` heading per change.** Under Keep a Changelog, these become bullets
+  under the standard headings, marked `tekstide-core:`.
+
+**Proposed, for the first release written this way:**
+- **The new release's section is written in the format from the start.** Each bullet says what
+  changed and for whom, in one to three lines, and links to the page or RFC for the detail.
+  - **Security entries keep their affected versions,** and what an attacker could do. A security
+    note must stand on its own.
+  - **A statement of what was *not* tested stays in the bullet when the change's claim depends on
+    it.** Moving it to a linked page would let the bullet overclaim.
+- **The detail removed from an entry must already be on the linked page.** I check each one before
+  it is cut.
+
+**The owner decides: the 47 released sections.**
+- **(a) Leave them as they are** (recommended). They are what each release said when it shipped,
+  and the `Corrected` notes in later entries refer to them. The file shrinks from now on, but not
+  backwards.
+- **(b) Condense them to the format too.** It is shorter. But it rewrites a published record, and
+  every later correction that quotes an old entry would need checking.
+- **(c) Move releases before `0.30.0` to `CHANGELOG-archive.md`, unchanged,** and link it from the
+  end of `CHANGELOG.md`. It is shorter, and nothing is rewritten. The book's *Changelog* page would
+  then include both files.
+
+## 3. The documentation audit — the dev team checks, I write
+
+**In scope:**
+- the book's user pages: `docs/src/users/`, six pages, 1,471 lines;
+- `introduction.md`;
+- `contributors/security-decisions.md`;
+- `README.md`, `CONTRIBUTING.md` and `ARCHITECTURE.md` (471 lines).
+
+The book includes the last three, and the roadmap and changelog, from the repository root.
+
+**The dev team's pass, as a review request with nothing changed.** For each page, every statement
+that can be checked against the code: keys, defaults, file paths, string text, version numbers, limits,
+counts, and what a dialog says. For each one:
+- **True:** where it is true (file and line, or a test). Spot-checks only; there is no need to list
+  every sentence.
+- **Stale or wrong:** the line, what is true instead, and the evidence.
+- **Duplicated:** the same fact on two pages. Name both; I choose the one place it lives.
+- **Missing:** behaviour a user meets that no page describes.
+
+**The scope is the code as released,** at the release commit. Only the rules' own local scope
+applies: the docs need no build except the `rfc_docs_invariants` test, which already runs in CI.
+
+**Mine, after their pass:**
+- **The structure.** Each page has one subject. A fact lives in one place, and other pages link to
+  it.
+- **The fixes,** written as text, to the owner's rule that a user cannot misunderstand.
+- Every *"not tested"* statement is kept, or removed only with the test that now covers it.
+
+## Order
+
+1. The dev team's audit pass (3), as soon as the release's scope is frozen, so it reads the code
+   that ships.
+2. My text for the audit, the roadmap and the changelog, in one commit, before the release record.
+3. The release checklist runs as usual. *The Book Against The Changelog* runs on the tidied text.

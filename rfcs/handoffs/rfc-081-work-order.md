@@ -777,6 +777,64 @@ alone;** propose, and I rule.
    today that a close records *"whether the user chose to terminate it or leave it running"*. Do not
    edit them.
 
+**Slice E, round 3 (ordered in review 748, 2026-12-16).** Round 2 (`fa7330dd`) is accepted. Report
+this round as a dated heading in `748-…md`.
+
+1. **The close dialog speaks the quit question's language** (RFC-081, *Decided in review 748, round
+   2*). For a close that can go ahead (`can_close`), the dialog reads:
+
+   > Close this project?
+   > `/the/canonical/path`
+   > 1 terminal is running something.
+   > This will end: 2 terminals
+   > Backgrounded jobs end too, including jobs run with nohup or disown.
+
+   - **The state lines come from the shared question,** `assess_quit` over the one project, which
+     the close already computes.
+     - Busy terminals use the existing message `quit-dialog-busy-terminals`.
+     - Agent runs use `quit-dialog-agent-runs`.
+     - Show each only when its count is non-zero. Same predicate, same words.
+   - **`This will end:` lists what the close ends,** counted as `running_processes` counts today:
+     every active terminal, and agent runs with no terminal of their own. Two new messages, exactly:
+
+     ```
+     project-close-dialog-ends-terminals = { $count ->
+         [one] 1 terminal
+        *[other] { $count } terminals
+     }
+     project-close-dialog-ends-agent-runs = { $count ->
+         [one] 1 agent run
+        *[other] { $count } agent runs
+     }
+     ```
+
+     Joined with `, `, after the existing `project-close-dialog-live-work-prefix`.
+   - **The detail line** (`project-close-dialog-running-process-detail`) shows when at least one
+     terminal ends, as today.
+   - **The blocked dialog (`Blocked by:`) is not changed in this round.**
+2. **The doc comment at `audit/integration.rs:1483-1486`.** Replace the sentence from *"-- this
+   producer is only ever called"* to *"something to terminate."* with this, exactly:
+
+   > -- this producer is called only for a close that ends something: after the user answered the
+   > dialog, or, when nothing in the project needed asking about (RFC-081 review 748: only idle
+   > shells), after the close action itself. `SafeCloseTerminate` names exactly that: a close that
+   > had something to terminate.
+
+   The rest of the comment is unchanged. Your other listed lines are right as they stand.
+3. **Tests at the cheapest level,** the dialog's lines headless. Four cases:
+   - one busy terminal and one idle shell;
+   - one busy terminal alone;
+   - an agent run with no terminal (this also covers your disclosed agent-run row, through the
+     shell);
+   - two busy terminals (the plurals).
+
+   **Ablation:** put back the old `N running processes` text, and the mixed case goes red.
+   **The counts-unknown row needs no new test:** its arm is untouched.
+4. **Capture:** the mixed project's dialog in your nested `niri`, as `2-busy-dialog.png` was.
+5. **In the same commit:** the E3 comment in `ci.yml` (review 747 round 2): *"a quit requested, by
+   another process, of a process with RFC-080's observer registered"*.
+6. **Scope and cost** as in round 2.
+
 ## After this order
 
 - **`applicationShouldTerminate:`,** the finally clean end state for every macOS route, is future
