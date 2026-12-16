@@ -733,6 +733,50 @@ what it would record once that close no longer asks. The terminals still have to
 `request_terminate`, and RFC-039 §4 and RFC-079 govern the record. **Do not decide the record
 alone;** propose, and I rule.
 
+**Slice E, ruled in review 748 (2026-12-16): build O1.** Report it as a dated round-2 heading in
+`748-…md`. The rule is in RFC-081, *Decided in review 748*.
+
+1. **The close reads the shared predicate.** Use the same terminal reading the quit uses, never a
+   second one (RFC-066 D4).
+   - When every terminal is an idle shell, and nothing else would ask or block, the close goes ahead
+     **without the dialog**.
+   - It runs the same sequence a confirmed close runs, including its records, triggered by the
+     press of `×` or `Delete` itself.
+   - A terminal that cannot be read is running something, so the close asks.
+   - A busy terminal, an agent run, and every *Blocked by* reason are unchanged.
+2. **The doc comment on `record_safe_close_authorized`.** Replace its paragraph beginning *"Phase
+   one of two, for the confirmed-and-closing path only"* up to the end of that sentence with this,
+   exactly:
+
+   > Phase one of two, for every close that goes ahead and has a terminal to end: after the user
+   > answered the dialog, or, when nothing in the project needed asking about (RFC-081 review 748:
+   > only idle shells), after the close action itself. `Authorized` records that the user took the
+   > close action in trusted UI. **It does not record whether a question was shown.** `Cancelled`,
+   > a close that was offered and declined, skips this call entirely and goes straight to
+   > [`Self::record_safe_close_decision`].
+
+   If another doc comment or string says or implies that `Authorized` means a dialog was confirmed,
+   list it in the round, with the exact line. Do not reword it; I give the text.
+3. **Tests against the real store, one per row of your section C table.**
+   - The idle-only row asserts the three records, and that no modal opened.
+   - **Ablations:** put the question back, and the idle-only test goes red. Drop the `Authorized`,
+     and it goes red.
+4. **Report, do not change: the dialog's count.** For a project with one busy and one idle
+   terminal, the dialog asks. Paste what *"This will end: …"* says. Both terminals end, and I decide
+   whether that line needs new text.
+5. **Capture** in your nested `niri`:
+   - an idle-shell project closes at once, with no dialog;
+   - a project with `sleep 300` asks;
+   - the audit view shows the idle close's rows.
+6. **Scope and cost, by the rules:**
+   - locally, `tekstide-core` and `tekstide` only if both change;
+   - `cargo test -p tekstide` at `--test-threads=4`;
+   - each step's duration and peak.
+7. **The page and the changelog are mine,** after this round. That covers *Working with projects*,
+   *Closing a project*, and *Local data and privacy*'s *Safe-close decisions* bullet, which says
+   today that a close records *"whether the user chose to terminate it or leave it running"*. Do not
+   edit them.
+
 ## After this order
 
 - **`applicationShouldTerminate:`,** the finally clean end state for every macOS route, is future

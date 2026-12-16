@@ -513,3 +513,39 @@ quit that seems to do nothing. So:
 **Accepted dependency edge:** `winit` 0.30.13 as a macOS **dev**-dependency of `tekstide`.
 - It is already in the lockfile, and no package is added.
 - The guard must build `winit`'s real menu. A copy of `winit`'s menu code would test the copy.
+
+## Decided in review 748 (2026-12-16, by the reviewer): the record of a close that does not ask
+
+Slice E stops the project close from asking when the project's terminals are all idle shells
+(acceptance-time decision 5). Review 748 measured what the audit holds today, against the real store:
+- **a confirmed close of an idle-shell project:** `Authorized`, one `Terminated` per terminal, then
+  `Applied`;
+- **a cancelled one:** `Cancelled`;
+- **a close with no terminal:** nothing.
+
+**Decided: the record follows what the close does to processes, not whether it asked** (the
+review's option O1).
+- **A project close that ends at least one terminal is recorded,** asked or not:
+  - `Authorized`;
+  - one `Terminated` per terminal;
+  - then `Applied`, `Failed` or `NothingToConfirm`, by RFC-079's mapping.
+- **A close that ends nothing records nothing,** as today.
+- **`Authorized` records that the user took the close action in trusted UI.** When the close asked,
+  the action is the answer. When nothing needed asking, it is the press of `×` or `Delete`. **It does
+  not record whether a question was shown,** and no text may say that it does. The audit view's
+  label is *Authorized*, which is true in both cases. No label says *confirmed*.
+- **`Cancelled` is written only for a question that was asked and declined** (RFC-066 D10). A close
+  that did not ask cannot produce it.
+
+**Why not the other two options.**
+- **Recording nothing (O2)** would lose the one durable trace of a terminal whose session could not
+  be confirmed empty: RFC-079's `Failed`. The store refuses a `Failed` without its `Authorized`.
+  Writing both after the fact would describe an authorisation that came after the act.
+- **A new outcome or reason (O3)** costs a schema migration, and a rule for what older builds do with
+  a record they do not know. Its only gain is saying whether a question was shown, and that is not a
+  fact the audit needs.
+
+**RFC-039 §4 is read by this rule.** It asks for the decision to be recorded *"for a project that
+had live work"*, written when every terminal counted as live work. Since this RFC, an idle shell
+is not live work, but ending it is still something Tekstide did to a process, so it is recorded.
+RFC-039 is done and is not edited. This section is where the reading is recorded.
