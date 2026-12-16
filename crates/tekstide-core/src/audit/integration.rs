@@ -616,9 +616,12 @@ impl<'a> AuditCoordinator<'a> {
     /// RFC-031 scoped it out for the exact reason the RFC-039 handoff
     /// names, that the dialog which would call it did not exist.
     ///
-    /// Phase one of two, for the confirmed-and-closing path only --
-    /// `Cancelled` (no live-work operation ever begins) skips this call
-    /// entirely and goes straight to [`Self::record_safe_close_decision`].
+    /// Phase one of two, for every close that goes ahead and has a terminal to end: after the user
+    /// answered the dialog, or, when nothing in the project needed asking about (RFC-081 review 748:
+    /// only idle shells), after the close action itself. `Authorized` records that the user took the
+    /// close action in trusted UI. **It does not record whether a question was shown.** `Cancelled`,
+    /// a close that was offered and declined, skips this call entirely and goes straight to
+    /// [`Self::record_safe_close_decision`].
     /// `AuditStore`'s own append path enforces the two-phase shape at the
     /// schema level for any record carrying an `operation_id`: a second
     /// phase (`Applied`/`Failed`) with no matching `Authorized` record

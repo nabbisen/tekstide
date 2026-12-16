@@ -2773,7 +2773,7 @@ fn activate_current_modal(state: &mut State) {
             record_project_close_blocked_up_front(state, &modal.project_id);
         }
         Some(ModalContent::ProjectClose(modal)) if modal.focus == ProjectCloseButton::Close => {
-            apply_project_close_confirmation(state, &modal);
+            apply_project_close_confirmation(state, modal.project_id.clone());
         }
         Some(ModalContent::ProjectClose(modal)) => {
             record_project_close_cancelled(state, &modal.project_id);
@@ -6303,6 +6303,16 @@ fn attempt_close_project_tab(state: &mut State, project_id: tekstide_core::proje
             finish_project_close_navigation(state);
         }
         tekstide_core::close::CloseAssessment::NeedsConfirmation { reasons } => {
+            // RFC-081 slice E (review 748): when the close is not blocked and the shared predicate
+            // finds nothing to ask about (every terminal an idle shell), it goes ahead without the
+            // dialog. It runs the sequence a confirmed close runs, records included, with the press
+            // of `x` or `Delete` itself as the user's action (`Authorized` says that, and not that
+            // a question was shown). Everything else, a busy terminal, an agent run and every
+            // *Blocked by* reason, opens the dialog as before.
+            if can_close && project_close_has_nothing_to_ask_about(state, &project_id) {
+                apply_project_close_confirmation(state, project_id);
+                return;
+            }
             let canonical_path = project.canonical_root_path().clone();
             state.modal = Some(ModalContent::ProjectClose(ProjectCloseModal {
                 project_id,
@@ -6392,7 +6402,15 @@ fn record_project_close_blocked_up_front(
 /// `Applied`/`Failed` record with no matching `Authorized` for the same `operation_id`, the
 /// same discipline `ManagedProcessLifecycle` already follows), `record_safe_close_decision`
 /// last.
-fn apply_project_close_confirmation(state: &mut State, modal: &ProjectCloseModal) {
+///
+/// **RFC-081 slice E (review 748): it takes the project, not the dialog.** It runs after the user
+/// answered the dialog, or, when the shared predicate found nothing to ask about (only idle shells),
+/// straight after the close action itself. Both are recorded the same way: `Authorized` records that
+/// the user took the close action in trusted UI, and not whether a question was shown.
+fn apply_project_close_confirmation(
+    state: &mut State,
+    project_id: tekstide_core::project::ProjectId,
+) {
     // Review 695 Required 1: cleared unconditionally, first, before any
     // of the work below -- so this notice always describes *this*
     // close, never one from earlier in the session. `status_bar`
@@ -6406,7 +6424,6 @@ fn apply_project_close_confirmation(state: &mut State, modal: &ProjectCloseModal
     // leave a now-false claim standing for the rest of the session.
     state.containment_notice = None;
 
-    let project_id = modal.project_id.clone();
     let operation_id = tekstide_core::domain::AuditOperationId::new_uuid();
     let mut audit_store =
         open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health);
@@ -17603,32 +17620,58 @@ fn quit_readings(state: &State) -> Vec<tekstide_core::quit::ProjectQuitReading> 
         .state()
         .projects()
         .iter()
-        .map(|project| {
-            let inventory = project.quit_inventory();
-            let terminals = inventory
-                .unowned_terminals
-                .iter()
-                .map(|terminal_id| {
-                    state
-                        .terminal_panes
-                        .iter()
-                        .find(|pane| pane.terminal_id() == terminal_id)
-                        .map_or(
-                            tekstide_core::runtime::terminal::TerminalActivity::RunningSomething,
-                            crate::surface::terminal::TerminalPane::activity,
-                        )
-                })
-                .collect();
-            tekstide_core::quit::ProjectQuitReading {
-                project_id: project.id().clone(),
-                canonical_path: project.canonical_root_path().clone(),
-                resources: project.close_resource_summary().clone(),
-                terminals,
-                open_terminals: inventory.open_terminals,
-                active_agent_runs: inventory.active_agent_runs,
-            }
-        })
+        .map(|project| quit_reading_of(state, project))
         .collect()
+}
+
+/// What is known about one open project: the reading [`quit_readings`] takes of each, and the one
+/// the project close takes of its own project (RFC-081 slice E), so that both read each terminal
+/// the same way and never through a second predicate (RFC-066 D4).
+fn quit_reading_of(
+    state: &State,
+    project: &tekstide_core::project::ProjectSession,
+) -> tekstide_core::quit::ProjectQuitReading {
+    let inventory = project.quit_inventory();
+    let terminals = inventory
+        .unowned_terminals
+        .iter()
+        .map(|terminal_id| {
+            state
+                .terminal_panes
+                .iter()
+                .find(|pane| pane.terminal_id() == terminal_id)
+                .map_or(
+                    tekstide_core::runtime::terminal::TerminalActivity::RunningSomething,
+                    crate::surface::terminal::TerminalPane::activity,
+                )
+        })
+        .collect();
+    tekstide_core::quit::ProjectQuitReading {
+        project_id: project.id().clone(),
+        canonical_path: project.canonical_root_path().clone(),
+        resources: project.close_resource_summary().clone(),
+        terminals,
+        open_terminals: inventory.open_terminals,
+        active_agent_runs: inventory.active_agent_runs,
+    }
+}
+
+/// RFC-081 slice E (review 748): whether the shared predicate finds **nothing to ask about** in
+/// this project, so that a close which is not blocked goes ahead without the dialog. It is
+/// [`tekstide_core::quit::assess_quit`] over this one project, the same function the quit asks:
+/// a terminal that cannot be read, a process the readings do not explain, an agent run, an unsaved
+/// file, a pending approval and a review-ready change all make it ask.
+fn project_close_has_nothing_to_ask_about(
+    state: &State,
+    project_id: &tekstide_core::project::ProjectId,
+) -> bool {
+    let Some(project) = state.app_shell.state().project(project_id) else {
+        return false;
+    };
+    matches!(
+        tekstide_core::quit::assess_quit(&[quit_reading_of(state, project)]),
+        tekstide_core::quit::QuitAssessment::NothingWouldBeLost
+    )
 }
 
 /// RFC-081 D1, D4, D6: a close request. **A second one, while the dialog is open or while quitting,

@@ -16322,6 +16322,60 @@ fn state_with_a_real_terminal_on_its_own_project(
     (state, project_id, terminal_id)
 }
 
+/// RFC-081 slice E (review 748): [`state_with_a_real_terminal_on_its_own_project`] with the shell
+/// running a command (`sleep`), read as busy by the same reading the quit asks. **A close of a
+/// project whose only terminal is an idle shell no longer opens the dialog**, so the tests of the
+/// dialog (its default focus, Cancel, Escape, Close, its records) need a terminal that is running
+/// something, which is what still asks. The idle-shell close has tests of its own, below.
+fn state_with_a_busy_terminal_on_its_own_project(
+    label: &str,
+) -> (
+    State,
+    tekstide_core::project::ProjectId,
+    tekstide_core::domain::TerminalId,
+) {
+    let (mut state, project_id, terminal_id) = state_with_a_real_terminal_on_its_own_project(label);
+    make_a_terminal_busy(&mut state, &project_id, &terminal_id);
+    (state, project_id, terminal_id)
+}
+
+/// Writes `sleep 309` into the terminal's shell and waits (up to five seconds) until the shared
+/// reading calls it busy.
+fn make_a_terminal_busy(
+    state: &mut State,
+    project_id: &tekstide_core::project::ProjectId,
+    terminal_id: &tekstide_core::domain::TerminalId,
+) {
+    state
+        .terminal_panes
+        .iter_mut()
+        .find(|pane| pane.terminal_id() == terminal_id)
+        .expect("the terminal has a pane")
+        .write_input(b"sleep 309\n");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let reading = super::quit_reading_of(
+            state,
+            state
+                .app_shell
+                .state()
+                .project(project_id)
+                .expect("the project is open"),
+        );
+        if reading.terminals.iter().any(|activity| {
+            *activity == tekstide_core::runtime::terminal::TerminalActivity::RunningSomething
+        }) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the running command was never read as busy: {:?}",
+            reading.terminals
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// RFC-066 D5: the exact combination the reproduction needs and
 /// [`state_with_a_real_terminal_on_its_own_project`] does not have -- a real spawned
 /// terminal **and** a real unsaved edit on the same project, so a confirmed close is blocked
@@ -16616,7 +16670,7 @@ fn a_close_blocked_only_by_a_running_process_still_offers_the_confirm_button() {
     let _audit_state_dir =
         test_audit_state_dir(&temp_audit_state_dir("close-process-only-can-close"));
     let (mut state, project_id, _terminal_id) =
-        state_with_a_real_terminal_on_its_own_project("close-process-only-can-close");
+        state_with_a_busy_terminal_on_its_own_project("close-process-only-can-close");
 
     let _ = super::update(
         &mut state,
@@ -16718,6 +16772,189 @@ fn closing_an_idle_project_removes_it_with_no_confirmation() {
     );
 }
 
+/// Every audit record of one project, oldest first (the store answers latest first).
+fn audit_records_of_project(
+    state: &State,
+    project_id: &tekstide_core::project::ProjectId,
+) -> Vec<tekstide_core::audit::DurableAuditRecordV1> {
+    let store = open_real_audit_store(&state.app_shell).expect("the real audit store must open");
+    let mut records: Vec<_> = store
+        .query(&tekstide_core::audit::AuditQuery {
+            project_id: Some(project_id.clone()),
+            ..tekstide_core::audit::AuditQuery::latest(50)
+        })
+        .unwrap()
+        .records
+        .into_iter()
+        .map(|sequenced| sequenced.record)
+        .collect();
+    records.reverse();
+    records
+}
+
+/// RFC-081 slice E (review 748), the idle-shell row: a project whose only terminal is an idle shell
+/// closes **without the dialog**, runs the sequence a confirmed close runs, and records it the same
+/// way: `Authorized`, `Terminated` for the terminal, then `Applied`, the two decision records
+/// sharing one `operation_id`. The shell is really ended.
+#[test]
+fn an_idle_shell_closes_the_project_without_a_dialog_and_records_it() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-idle-shell"));
+    let (mut state, project_id, terminal_id) =
+        state_with_a_real_terminal_on_its_own_project("close-idle-shell");
+    let pid = state.terminal_panes[0]
+        .session_id()
+        .expect("a just-launched pane has a session");
+    assert!(process_is_alive(pid), "test precondition: the shell runs");
+
+    let _ = super::update(
+        &mut state,
+        Message::CloseProjectTabPressed(project_id.clone()),
+    );
+
+    assert!(state.modal.is_none(), "an idle shell asks nothing");
+    assert!(
+        state.app_shell.state().project(&project_id).is_none(),
+        "the project is closed"
+    );
+    assert!(
+        state
+            .terminal_panes
+            .iter()
+            .all(|pane| pane.terminal_id() != &terminal_id),
+        "the terminal's pane is gone"
+    );
+    wait_until_process_is_gone(pid);
+
+    let records = audit_records_of_project(&state, &project_id);
+    let shape: Vec<_> = records
+        .iter()
+        .map(|record| (record.family, record.outcome))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            (
+                tekstide_core::audit::AuditEventFamily::SafeCloseDecision,
+                tekstide_core::audit::AuditOutcome::Authorized
+            ),
+            (
+                tekstide_core::audit::AuditEventFamily::PlainTerminalObservation,
+                tekstide_core::audit::AuditOutcome::Terminated
+            ),
+            (
+                tekstide_core::audit::AuditEventFamily::SafeCloseDecision,
+                tekstide_core::audit::AuditOutcome::Applied
+            ),
+        ],
+        "the same three records a confirmed close writes: {records:?}"
+    );
+    assert!(records[0].operation_id.is_some());
+    assert_eq!(records[0].operation_id, records[2].operation_id);
+    assert_eq!(records[1].terminal_id.as_ref(), Some(&terminal_id));
+    assert_eq!(
+        records[0].actor_kind,
+        tekstide_core::audit::AuditActorKind::User
+    );
+    assert_eq!(
+        records[0].action_source,
+        tekstide_core::audit::AuditActionSource::TrustedUi
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|record| record.outcome == tekstide_core::audit::AuditOutcome::Cancelled),
+        "nothing was offered, so nothing was declined"
+    );
+}
+
+/// The same close through the other entry point: `Delete` on a highlighted project tab.
+#[test]
+fn delete_on_a_tab_with_only_an_idle_shell_closes_it_without_a_dialog_and_records_it() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-idle-shell-delete"));
+    let (mut state, project_id, _terminal_id) =
+        state_with_a_real_terminal_on_its_own_project("close-idle-shell-delete");
+    state.focus = FocusZone::TabStrip;
+    // Index 0 is the home tab; index 1 is this project.
+    state.tab_strip_highlight = 1;
+
+    let routed = crate::input::RoutedInput::Surface(crate::input::surface_input_for_test(
+        FocusZone::TabStrip,
+        press(iced::keyboard::Key::Named(
+            iced::keyboard::key::Named::Delete,
+        )),
+    ));
+    let _ = super::update(&mut state, Message::Input(routed));
+
+    assert!(state.modal.is_none());
+    assert!(state.app_shell.state().project(&project_id).is_none());
+    let outcomes: Vec<_> = audit_records_of_project(&state, &project_id)
+        .iter()
+        .map(|record| record.outcome)
+        .collect();
+    assert_eq!(
+        outcomes,
+        vec![
+            tekstide_core::audit::AuditOutcome::Authorized,
+            tekstide_core::audit::AuditOutcome::Terminated,
+            tekstide_core::audit::AuditOutcome::Applied,
+        ]
+    );
+}
+
+/// The mixed row: an idle shell and a busy terminal. The shared predicate asks, nothing is closed or
+/// recorded until the user answers, and neither terminal is touched.
+#[test]
+fn an_idle_shell_beside_a_busy_terminal_still_asks_and_touches_nothing() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-idle-and-busy"));
+    let (mut state, project_id, busy_id) =
+        state_with_a_busy_terminal_on_its_own_project("close-idle-and-busy");
+    let (idle_id, _pid) = add_a_real_terminal(&mut state, "close-idle-and-busy-second");
+
+    let _ = super::update(
+        &mut state,
+        Message::CloseProjectTabPressed(project_id.clone()),
+    );
+
+    match &state.modal {
+        Some(ModalContent::ProjectClose(modal)) => {
+            assert!(modal.can_close, "a running process alone can be confirmed");
+            assert_eq!(modal.focus, ProjectCloseButton::Cancel);
+        }
+        other => panic!("a busy terminal must ask: {other:?}"),
+    }
+    assert!(state.app_shell.state().project(&project_id).is_some());
+    for id in [&busy_id, &idle_id] {
+        assert!(
+            state
+                .terminal_panes
+                .iter()
+                .any(|pane| pane.terminal_id() == id),
+            "neither terminal is touched before the answer"
+        );
+    }
+    assert!(
+        audit_records_of_project(&state, &project_id).is_empty(),
+        "nothing is recorded until the user answers"
+    );
+}
+
+/// The no-terminal row, with its records: it closes directly and **records nothing**, as it always
+/// has (RFC-039 §1; review 748).
+#[test]
+fn a_project_with_no_terminal_still_closes_directly_and_records_nothing() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-no-terminal"));
+    let (mut state, project_id) = state_with_a_real_project("close-no-terminal");
+
+    let _ = super::update(
+        &mut state,
+        Message::CloseProjectTabPressed(project_id.clone()),
+    );
+
+    assert!(state.modal.is_none());
+    assert!(state.app_shell.state().project(&project_id).is_none());
+    assert!(audit_records_of_project(&state, &project_id).is_empty());
+}
+
 /// §1's required split, the confirmation half: a project with a real,
 /// live terminal must not close on the first press -- it opens the
 /// confirmation instead, defaulted to `Cancel` (§4a: closing is
@@ -16725,7 +16962,7 @@ fn closing_an_idle_project_removes_it_with_no_confirmation() {
 #[test]
 fn closing_a_project_with_a_live_terminal_opens_a_confirmation_defaulted_to_cancel() {
     let (mut state, project_id, _terminal_id) =
-        state_with_a_real_terminal_on_its_own_project("close-needs-confirmation");
+        state_with_a_busy_terminal_on_its_own_project("close-needs-confirmation");
 
     let _ = super::update(
         &mut state,
@@ -16762,7 +16999,7 @@ fn closing_a_project_with_a_live_terminal_opens_a_confirmation_defaulted_to_canc
 fn cancelling_the_close_confirmation_leaves_everything_running_and_records_it() {
     let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-cancel"));
     let (mut state, project_id, terminal_id) =
-        state_with_a_real_terminal_on_its_own_project("close-cancel");
+        state_with_a_busy_terminal_on_its_own_project("close-cancel");
     let _ = super::update(
         &mut state,
         Message::CloseProjectTabPressed(project_id.clone()),
@@ -16819,7 +17056,7 @@ fn cancelling_the_close_confirmation_leaves_everything_running_and_records_it() 
 fn escaping_the_close_confirmation_also_records_a_cancelled_decision() {
     let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-escape"));
     let (mut state, project_id, _terminal_id) =
-        state_with_a_real_terminal_on_its_own_project("close-escape");
+        state_with_a_busy_terminal_on_its_own_project("close-escape");
     let _ = super::update(
         &mut state,
         Message::CloseProjectTabPressed(project_id.clone()),
@@ -16858,7 +17095,7 @@ fn escaping_the_close_confirmation_also_records_a_cancelled_decision() {
 fn confirming_the_close_terminates_the_real_process_and_removes_the_project() {
     let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-confirm"));
     let (mut state, project_id, terminal_id) =
-        state_with_a_real_terminal_on_its_own_project("close-confirm");
+        state_with_a_busy_terminal_on_its_own_project("close-confirm");
     let _ = super::update(
         &mut state,
         Message::CloseProjectTabPressed(project_id.clone()),
@@ -16987,7 +17224,7 @@ fn closing_a_project_with_no_live_terminal_records_nothing_to_confirm_not_failed
         focus: ProjectCloseButton::Close,
     };
 
-    super::apply_project_close_confirmation(&mut state, &modal);
+    super::apply_project_close_confirmation(&mut state, modal.project_id.clone());
 
     assert!(
         state.app_shell.state().project(&project_id).is_none(),
@@ -19005,7 +19242,7 @@ fn the_run_detail_falls_back_to_the_generic_sentence_without_a_recorded_reason()
 fn clicking_close_terminates_the_real_process_regardless_of_current_focus() {
     let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-confirm-click"));
     let (mut state, project_id, terminal_id) =
-        state_with_a_real_terminal_on_its_own_project("close-confirm-click");
+        state_with_a_busy_terminal_on_its_own_project("close-confirm-click");
     let _ = super::update(
         &mut state,
         Message::CloseProjectTabPressed(project_id.clone()),
@@ -25937,6 +26174,18 @@ fn add_a_real_terminal(state: &mut State, label: &str) -> (tekstide_core::domain
         .expect("a just-launched pane has a session");
     state.terminal_panes.push(pane);
     (terminal_id, session_id)
+}
+
+/// Waits (up to five seconds) until the process no longer exists.
+fn wait_until_process_is_gone(pid: i32) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while process_is_alive(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "process {pid} still exists after the close"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 fn process_is_alive(pid: i32) -> bool {
