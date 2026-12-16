@@ -54,14 +54,87 @@ pressed. Nothing live is touched, and nothing closes, until every one of those r
 
 ## Quitting Tekstide
 
-**Quitting ends every project's terminals the way closing a project does.** Closing the window,
-`Cmd+Q` on macOS, and the signals `SIGTERM`, `SIGINT` (`Ctrl+C` in the terminal that started
-Tekstide) and `SIGHUP` all run the same sweep over every terminal. Each open terminal adds a little
-to the time quitting takes, and one whose job refuses to end can add about a second.
+**Tekstide asks before it quits, but only when quitting would lose something.** Closing the window,
+or `Cmd+Q` on macOS, opens the question *"Quit Tekstide?"* if any open project has:
 
-Quitting does not ask first, and records nothing in the audit history. If a terminal's session
-cannot be confirmed empty, `Cmd+Q` and the signals leave one line on Tekstide's error output; closing
-the window leaves no trace at all.
+- a terminal running something besides its shell: a command, or a backgrounded or stopped job;
+- an AI agent run in progress;
+- a file with unsaved changes;
+- an approval waiting for your answer;
+- a change waiting for review.
+
+If a project could not be checked, the question opens too, and says that it could not check rather
+than that nothing is there.
+
+**A terminal sitting at its shell's prompt does not ask.** Nothing in it is lost: no command is cut
+off, and the shell keeps its own history.
+- A terminal whose shell was replaced by another program, such as `exec ssh host`, is running
+  something, and asks.
+- A shell running a loop of its own built-in commands starts no other program, so it looks the same
+  as one sitting at its prompt.
+
+### What the question says
+
+It counts what is running or waiting, and says what quitting does to each:
+
+- **every terminal closes,** and everything started from it ends, including backgrounded jobs;
+- **unsaved changes are not saved to disk.**
+  - With recovery on (the default), Tekstide keeps them and offers them back when you reopen the
+    project.
+  - With recovery off (`persist_unsaved_buffers = false`), they are lost.
+- **an approval waiting for your answer is dropped,** and the agent run that asked ends;
+- **a change waiting for review stays on disk,** but Tekstide no longer lists it for review.
+
+It names the projects, at most five and then *"and N more"*, and says that transcripts and audit
+records are kept.
+
+**Quitting is never refused.** Closing a project refuses while an unsaved file, an approval or a
+review is waiting. The quit question names them, and still offers **Quit**. To save your changes as
+files first, choose **Cancel**, save, then quit.
+
+**Focus starts on Cancel,** so a stray `Enter` cannot quit.
+- `Tab`/`Shift+Tab` move between the buttons, `Enter` activates the focused one, and `Escape`
+  always cancels.
+- **Cancel** puts back exactly what was there, including a dialog that was open before.
+
+**When the question opens, Tekstide restores its window and asks to be brought forward.** Some
+desktops, such as those running on Wayland, do not let a program bring itself forward. There the
+window is flagged as needing your attention instead, and may stay behind other windows until you
+switch to it. The flag is taken back when the question closes.
+
+### After Quit
+
+In this order:
+
+1. **The text of every unsaved file is kept for recovery,** if recovery is on, including what you
+   typed a moment ago. Nothing has ended yet. If it cannot be kept, the window says *"Unsaved
+   changes could not be kept"*, with **Cancel** focused and **Quit anyway**.
+2. **Every terminal is ended at once,** by the same sweep a project close runs. The window says
+   *Quitting…* and takes no other input.
+   - This usually takes a moment.
+   - If a job refuses to end, Tekstide stops trying after about 3 seconds, however many terminals
+     there are.
+3. **If a terminal could not be confirmed empty,** the window says *"Some processes may still be
+   running"*, names the project, and offers **Quit**. One line also goes to Tekstide's error output.
+
+Then Tekstide closes.
+
+### What does not ask
+
+These run the same sweep **without the question**:
+
+- **the signals** `SIGTERM`, `SIGINT` (`Ctrl+C` in the terminal that started Tekstide) and `SIGHUP`.
+  A signal cannot be asked about. A terminal that could not be confirmed empty leaves one line on
+  the error output.
+- **On macOS, the Dock's *Quit*.** Tekstide's tests check that a quit requested by another program
+  runs the sweep. The Dock itself has not been tested.
+- **On macOS, `Cmd+Q` before Tekstide's window has opened.** A key that did nothing would be worse
+  than one that does not ask.
+
+**Logging out does not ask either,** on any platform, and Tekstide has not been tested on that
+route.
+
+**Quitting records nothing in the audit history.**
 
 A forced kill (`kill -9`), a crash or a power loss can end Tekstide without the sweep. The terminals
 then get only the hang-up, and a job that ignores it keeps running.

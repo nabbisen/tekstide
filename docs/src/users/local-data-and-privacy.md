@@ -249,7 +249,9 @@ against — written periodically while you type, so there is something to offer 
 itself is driven by the record's presence alone, never by the marker**: quitting a window without
 saving removes the marker along with everything else a clean exit removes, but leaves the records
 behind, and that is the ordinary case this exists for — the marker only ever describes how the
-previous session ended, never whether anything is offered.
+previous session ended, never whether anything is offered. **Quitting through Tekstide's question
+writes every dirty document's record first,** before anything ends, so what you typed just before
+quitting is kept. A signal does not do this.
 
 **It never writes the file you are editing.** This is not autosave. The record lives entirely
 outside your project, at `$XDG_STATE_HOME/tekstide/recovery/` (`~/.local/state/tekstide/recovery/`

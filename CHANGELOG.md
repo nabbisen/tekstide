@@ -84,6 +84,47 @@ and end. Every dialog that scrolls this way says so on its last line.
 - **The folder browser keeps what matters above the list:** the folder `Space` chooses, and the
   message when a folder could not be opened. Before, both could scroll out of sight.
 
+### Changed — quitting asks first when something would be lost (RFC-081)
+
+Closing the window, or `Cmd+Q` on macOS, now asks *"Quit Tekstide?"* when quitting would lose
+something. Before, it quit at once. What asks:
+- a terminal running something besides its shell;
+- an AI agent run;
+- unsaved changes;
+- an approval waiting for an answer;
+- a change waiting for review;
+- a project that could not be checked.
+
+- **A terminal sitting at its shell's prompt does not ask.** Nothing in it is lost, and a question
+  on every quit is one nobody reads.
+- **The question says what quitting does to each,** including that unsaved changes are not saved to
+  disk, and whether Tekstide keeps them for recovery. Focus starts on **Cancel**.
+- **Quitting is never refused.** Unlike closing a project, the question names what would be lost
+  and still offers **Quit**.
+- **What you typed just before quitting is kept.** After **Quit**, every unsaved file's recovery
+  record is written before anything ends. Before, the last two seconds of typing could be lost. If
+  a record cannot be written, the window says so while you can still **Cancel**.
+- **Every terminal is ended together, in about 3.2 s at most.** Before, each terminal whose job
+  refused to end added about 1.2 s, so ten could take about 12 s. The window shows *Quitting…*
+  meanwhile.
+- **A terminal that could not be confirmed empty is named in the window** before it closes:
+  *"Some processes may still be running"*. Before, a window close left no trace of it.
+- **When the question opens, the window is restored and brought forward.** Where the desktop does
+  not allow that, as on Wayland, the window is flagged as needing attention. The flag is taken back
+  when the question closes.
+- **What does not ask:**
+  - the signals `SIGTERM`, `SIGINT` and `SIGHUP`;
+  - on macOS, the Dock's *Quit*, and `Cmd+Q` before the window has opened.
+
+  They run the same sweep, as before. Logging out does not ask either, and has not been tested.
+- **How `Cmd+Q` is tested.**
+  - On macOS, CI builds the real menu and presses its Quit item, by its action and by a simulated
+    key. It checks that the question is requested, and that `Cmd+Q` quits without asking when
+    Tekstide cannot take the question.
+  - It also checks that the built app installs the change.
+  - A real key press on a Mac has not been tested.
+- Quitting still records nothing in the audit history.
+
 ### Fixed — closing a terminal repeats its sweep until nothing is left (RFC-080)
 
 Closing a project, or a terminal whose pane goes away, now repeats its `SIGKILL` pass until two
@@ -100,8 +141,10 @@ ran could survive.
 - **What it still does not claim:** a process that keeps starting a child and exiting, faster than
   the session can be listed, can go unseen, as a detached one does.
 - **The cost:** the second reading adds about 12 to 19 ms per terminal to an ordinary quit (ten idle
-  terminals: 43 to 161 ms on a development machine, 268 to 460 ms on the macOS runner). A terminal
-  whose job refuses to end can add up to about 1.2 s.
+  terminals: 43 to 161 ms on a development machine, 268 to 460 ms on the macOS runner). Closing a
+  project in which a terminal's job refuses to end can take up to about 1.2 s for each such
+  terminal. A quit ends every terminal together, and stops after about 3.2 s, however many refuse
+  (see the RFC-081 entry above).
 
 ### Fixed — quitting now ends what the terminals started (RFC-080)
 
@@ -112,14 +155,18 @@ Tekstide had quit, every time.
 Now closing the window, `Cmd+Q` and those three signals all run the same sweep over every
 terminal.
 
-- **Quitting does not ask first, and records nothing in the audit history.** A session that cannot
-  be confirmed empty is named in one line on the error output after `Cmd+Q` or a signal. After a
-  window close it leaves no trace at all.
+- **Quitting records nothing in the audit history.** A session that cannot be confirmed empty is
+  named in one line on the error output. After a window close, or `Cmd+Q` on macOS, the window says
+  so too (RFC-081, above).
 - **A signal that was ignored when Tekstide started stays ignored.** Under `nohup`, `SIGHUP` does not
   quit Tekstide, so it runs no sweep either.
 - **A forced kill (`kill -9`), a crash or a power loss** can still end Tekstide without the sweep.
-- **`Cmd+Q` is covered by listening for macOS's own *will terminate* notification.** CI posts that
-  notification and checks that the sweep runs. A real `Cmd+Q` on a Mac has not been tested.
+- **On macOS, a quit that does not go through Tekstide's question is covered by listening for
+  macOS's own *will terminate* notification.** That covers the Dock's *Quit*, and `Cmd+Q` before
+  the window has opened.
+  - CI posts that notification and checks that the sweep runs.
+  - It also checks that a quit requested by another process runs it.
+  - The Dock itself has not been tested.
 
 ### Corrected — `nohup` and `disown` do not keep a job running after a close
 
@@ -165,6 +212,17 @@ or a named pipe in its place, could stop Tekstide from starting.
 `sweep_all_live_sessions_for_exit()`, `ExitSweepReport` and `ExitContainmentInstallError`. The
 library installs no process-wide hook by itself: an application calls `install_exit_containment()`
 once, early in `main`. The macOS `Cmd+Q` observer is in the `tekstide` application, not the library.
+
+### For `tekstide-core` users: what a quit would lose (RFC-081)
+
+- **New:** `tekstide_core::quit`, with `assess_quit` and its types. It is the predicate the
+  application's quit question reads.
+- **New:** `TerminalRuntime::terminal_activity`, which tells an idle shell from a terminal running
+  something.
+- **New:** `sweep_all_live_sessions_for_exit_detailed`, which also names the sessions it did not
+  confirm.
+- **Changed:** `sweep_all_live_sessions_for_exit` now waits up to 3 s after its 200 ms grace, not
+  1 s. `Drop`'s own deadline is unchanged.
 
 ### For `tekstide-core` users: a trust grant no longer depends on the audit store
 

@@ -699,7 +699,27 @@ the rules win.** Checked against what is open:
 
   Checked today: none is left.
 
+**Slice C: done, 2026-12-16.** Round 2 (`479c1964`) is accepted.
+- CI `49674334141` is green.
+- `niri`'s `is_urgent` is set while the question is open and the window unfocused.
+- The withdrawal is carried by its unit test and ablation. The capture could not separate it from
+  focus, as the request says.
+
 ## Slice D: the text
+
+**Done, 2026-12-16 (with review 747 round 2).** Written:
+- *Working with projects*, *Quitting Tekstide*;
+- the quit question in the keyboard reference;
+- the recovery write on a quit, in *Local data and privacy*;
+- the `CHANGELOG`: the RFC-081 entry, the RFC-080 entries' quit lines corrected (the 1.2 s line
+  included), and a `tekstide-core` entry.
+
+**Heat, from review 747 round 2:** the test step reached 93.2 °C, under 2 °C from this CPU's
+95 °C maximum. From now on, `cargo test -p tekstide` runs at `--test-threads=4`, and its duration
+and peak are reported.
+
+I ran `rfc_docs_invariants` alone, through the guard: 28 passed. Build 3.0 s, peak 59.5 °C; test
+0.5 s, peak 57.2 °C. If a later check rejects a line of mine, tell me; do not edit it.
 
 Mine, after B and C are accepted: the page (*Working with projects*, *Quitting Tekstide*), which
 routes ask and which do not, and the `CHANGELOG`. The dialog strings are given earlier, in my

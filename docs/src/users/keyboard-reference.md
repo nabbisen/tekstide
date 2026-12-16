@@ -77,6 +77,11 @@ by a page, and `Home`/`End` go to the start and the end. The dialog's last line 
 browser and the recovery offer are the exceptions: those keys do nothing there, so the list cannot
 scroll away from the highlighted row that `Enter` acts on.
 
+**The quit question starts with focus on Cancel,** so a stray `Enter` cannot quit. It appears when
+you close the window, or press `Cmd+Q` on macOS, while quitting would lose something. See
+[Quitting Tekstide](./working-with-projects.md#quitting-tekstide). In *"Some processes may still be
+running"*, the last step of a quit, `Enter` and `Escape` both close Tekstide.
+
 **This table is maintained by hand.** The application generates its own list from the keybinding
 policy, so `tekstide --help` and the Help modal are the authority if this page ever disagrees with
 them.
