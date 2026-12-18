@@ -23,8 +23,9 @@ use super::{
     project_board_audit_lines, project_board_configuration_lines, project_board_lines,
     project_close_dialog_body, project_close_dialog_lines,
     project_close_dialog_names_running_processes, project_close_dialog_path,
-    project_close_dialog_reasons_line, resolve_agent_run_state_dir, status_bar_summary,
-    terminal_paste_refusal_text, terminated_outcome_and_session_confirmation, test_audit_state_dir,
+    project_close_dialog_reasons_line, project_close_dialog_shows_the_jobs_line,
+    resolve_agent_run_state_dir, status_bar_summary, terminal_paste_refusal_text,
+    terminated_outcome_and_session_confirmation, test_audit_state_dir,
     transcript_local_data_summary_for, trust_grant_dialog_body, trusted_ui_state,
     verify_restored_trust_against, zone_style,
 };
@@ -16373,6 +16374,55 @@ fn closing_a_project_with_a_real_agent_run_asks_in_the_quit_questions_words() {
         other => panic!("an agent run must ask: {other:?}"),
     }
     assert!(state.app_shell.state().project(&project_id).is_some());
+}
+
+/// A close dialog for the reading, built the way the close builds it.
+fn close_modal_for(reading: &tekstide_core::quit::ProjectQuitReading) -> super::ProjectCloseModal {
+    let quit = tekstide_core::quit::assess_quit(std::slice::from_ref(reading));
+    let mut modal = project_close_modal_fixture(
+        vec![tekstide_core::close::CloseReason {
+            code: tekstide_core::close::CloseReasonCode::RunningProcess,
+            message: "a running process".to_owned(),
+        }],
+        "/work/project",
+    );
+    modal.words = super::ProjectCloseWords::of(reading, &quit);
+    modal
+}
+
+/// RFC-081 slice E round 4, the detail line about backgrounded jobs: shown when at least one
+/// terminal ends, in the busy case and in the mixed case.
+#[test]
+fn the_jobs_line_shows_when_a_terminal_ends() {
+    assert!(project_close_dialog_shows_the_jobs_line(&close_modal_for(
+        &close_reading(0, 1, 0)
+    )));
+    assert!(project_close_dialog_shows_the_jobs_line(&close_modal_for(
+        &close_reading(1, 1, 0)
+    )));
+    assert!(project_close_dialog_shows_the_jobs_line(&close_modal_for(
+        &close_reading(0, 1, 2)
+    )));
+}
+
+/// A terminal-less agent run has no jobs of that kind: no terminal ends, so the line is not shown
+/// even though the reasons name a running process.
+#[test]
+fn the_jobs_line_is_not_shown_for_a_terminal_less_agent_run() {
+    let modal = close_modal_for(&close_reading(0, 0, 1));
+    assert!(
+        project_close_dialog_names_running_processes(&modal),
+        "test precondition: the old condition (a running-process reason) is true here"
+    );
+    assert!(!project_close_dialog_shows_the_jobs_line(&modal));
+}
+
+/// The blocked dialog keeps the old condition: this round does not change it.
+#[test]
+fn the_blocked_dialog_keeps_the_jobs_line_condition_it_had() {
+    let mut modal = close_modal_for(&close_reading(0, 0, 1));
+    modal.can_close = false;
+    assert!(project_close_dialog_shows_the_jobs_line(&modal));
 }
 
 /// RFC-043 D1 + RFC-034 D4's rule: a close that names a running process

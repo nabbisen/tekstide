@@ -17606,6 +17606,19 @@ fn project_close_dialog_names_running_processes(modal: &ProjectCloseModal) -> bo
         .any(|reason| reason.code == tekstide_core::close::CloseReasonCode::RunningProcess)
 }
 
+/// Whether the dialog shows the line *"Backgrounded jobs end too, including jobs run with nohup or
+/// disown."* RFC-081 slice E round 4 (review 748): **a close that can go ahead shows it only when at
+/// least one terminal ends**, the `This will end:` terminal count above 0. A terminal-less agent run
+/// has no jobs of that kind, and says nothing of them. The blocked dialog is unchanged and keeps
+/// [`project_close_dialog_names_running_processes`].
+fn project_close_dialog_shows_the_jobs_line(modal: &ProjectCloseModal) -> bool {
+    if modal.can_close {
+        modal.words.ending_terminals > 0
+    } else {
+        project_close_dialog_names_running_processes(modal)
+    }
+}
+
 fn project_close_dialog_view<'a>(
     state: &'a State,
     modal: &'a ProjectCloseModal,
@@ -17650,7 +17663,7 @@ fn project_close_dialog_view<'a>(
     // below is ever pressed, not only after in a toast or a changed
     // status line -- see `project_close_dialog_names_running_processes`'s
     // own doc for why this is conditional rather than always shown.
-    if project_close_dialog_names_running_processes(modal) {
+    if project_close_dialog_shows_the_jobs_line(modal) {
         lines.push(
             text(
                 state
