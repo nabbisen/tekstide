@@ -84,6 +84,24 @@ and end. Every dialog that scrolls this way says so on its last line.
 - **The folder browser keeps what matters above the list:** the folder `Space` chooses, and the
   message when a folder could not be opened. Before, both could scroll out of sight.
 
+### Changed — closing a project asks only when it would lose something (RFC-081)
+
+A project whose terminals are all sitting at their shell's prompt now closes at once, with no
+dialog, by the same rule as quitting. Before, any open terminal made it ask.
+
+- **The dialog says why it asks, in the quit question's words:** *"1 terminal is running
+  something."*, then *"This will end: 2 terminals"*. Before, it said *"2 running processes"*, and
+  counted an idle shell like a busy one.
+- **The audit records the close as before,** asked or not:
+  - *Authorized*;
+  - each terminal ended;
+  - then *Applied*, or *Failed* when a session could not be confirmed empty.
+
+  *Authorized* means you closed the project. It does not say whether a question was shown.
+- **A terminal that cannot be read counts as running something,** so a failed reading never skips
+  the question.
+- Unsaved files, pending approvals and review-ready changes still refuse the close, as before.
+
 ### Changed — quitting asks first when something would be lost (RFC-081)
 
 Closing the window, or `Cmd+Q` on macOS, now asks *"Quit Tekstide?"* when quitting would lose

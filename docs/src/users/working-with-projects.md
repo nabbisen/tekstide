@@ -22,11 +22,23 @@ retyping its path.
 
 `×` on its tab, or `Delete` with the tab highlighted.
 
-If nothing is live in it — no terminal, no agent run — it closes immediately, with no dialog. If
-something is, a confirmation names exactly what will end (for example, *"This will end: 1 running
-process"*) and shows the project's **canonical** path, so you know precisely what you are about to
-close. Focus defaults to **Cancel**; `Enter` activates whichever button is focused, `Escape`
-always cancels. Closing is never one accidental keystroke away.
+**It asks only when closing would lose something,** by the same rule as
+[quitting](#quitting-tekstide).
+- **A project with no terminal closes at once.** So does one whose terminals are all sitting at
+  their shell's prompt. Nothing in an idle shell is lost: no command is cut off, and the shell keeps
+  its own history.
+- **If a terminal is running something, or an agent run is in progress, a confirmation opens.** It
+  says why it asks, and what will end. For example: *"1 terminal is running something."*, then
+  *"This will end: 2 terminals"*. It also shows the project's **canonical** path, so you know
+  exactly what you are closing.
+- **A terminal whose session cannot be read counts as running something,** so a failed reading
+  can only add a question, never skip one.
+
+Focus defaults to **Cancel**; `Enter` activates whichever button is focused, and `Escape` always
+cancels. **A close that would end something running is never one accidental keystroke away.**
+
+**Either way, a close that ends a terminal is recorded in the audit history.** See *Safe-close
+decisions* in [Local data and privacy](./local-data-and-privacy.md).
 
 **Closing ends everything those terminals started**, including a job you backgrounded with `&` and
 a job run with `nohup` or `disown` — the dialog says so before you click. Unlike in an ordinary

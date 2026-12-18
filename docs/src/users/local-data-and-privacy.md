@@ -88,11 +88,20 @@ What it records, and what its schema makes impossible:
   feature. **This family's schema has no field for naming one.**
 - **Root-access refusals.** A path operation blocked for escaping the project root, or following
   a symlink out of it, records which of those two reasons applied — never the path itself.
-- **Safe-close decisions.** Closing a project with live work running records whether the user
-  chose to terminate it or leave it running, or that this was itself treated as a destructive
-  action — never which processes, their output, or their command lines. A close that went through
-  with no terminal session to check is recorded as *Nothing to confirm* (since `0.43.0`; earlier
-  releases recorded it as *Failed*, and those rows keep that word).
+- **Safe-close decisions.** **A project close that ends a terminal or an agent run is recorded,
+  whether or not it asked first.**
+  - *Authorized* records that you closed the project. It does not say whether a question was
+    shown.
+  - Each terminal it ends then gets its own *Terminated* row.
+  - Last comes the result:
+    - *Applied*;
+    - *Failed*, when a terminal's session could not be confirmed empty;
+    - *Nothing to confirm*, when there was no session to check (since `0.43.0`; earlier releases
+      recorded it as *Failed*, and those rows keep that word).
+
+  When a close asked and you cancelled, it records *Cancelled*. When it was refused, it records
+  *Blocked*. A close that ends nothing records nothing. **No row names a process, its output or its
+  command line.**
 - **Audit store recovery.** A session that repaired its own audit store after an interruption
   records that a recovery completed — never what was found broken or what was discarded.
 - **Terminal sessions.** Each launch records a `Started` event; if the session later exits —

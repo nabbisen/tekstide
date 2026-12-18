@@ -835,6 +835,22 @@ this round as a dated heading in `748-…md`.
    another process, of a process with RFC-080's observer registered"*.
 6. **Scope and cost** as in round 2.
 
+**Slice E, round 4 (ordered in review 748, 2026-12-19): one condition.** Round 3 (`eed1195f`) is
+accepted.
+
+1. **The detail line shows only when at least one terminal ends:** the `This will end:` terminal
+   count is above 0. A terminal-less agent run must not say *"Backgrounded jobs end too, including
+   jobs run with nohup or disown."*: it has no jobs of that kind. The order's words, *"shows when at
+   least one terminal ends"*, were the rule. *"As today"* was my mistake, because today's condition
+   is not that.
+   - **Test:** the terminal-less agent-run case has no detail line, and the busy case keeps it.
+   - **Ablation:** the old condition makes the agent-run case red.
+2. **Your disclosure 3's defensive branch stays.** No close can reach it, and a test pins it.
+3. **Scope:** `tekstide` only, at four test threads. Report duration and peak, as in round 3.
+
+**The page, the privacy bullet and the changelog for slice E are written** (review 748 round 3).
+After round 4, RFC-081 is complete, and it moves to `done/` with the release that ships it.
+
 ## After this order
 
 - **`applicationShouldTerminate:`,** the finally clean end state for every macOS route, is future
