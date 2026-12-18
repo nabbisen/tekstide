@@ -452,7 +452,50 @@ pub(crate) struct ProjectCloseModal {
     reasons: Vec<tekstide_core::close::CloseReason>,
     canonical_path: std::path::PathBuf,
     can_close: bool,
+    /// RFC-081 slice E round 3: the counts the dialog of a close that can go ahead speaks in,
+    /// captured with the reasons at open time.
+    words: ProjectCloseWords,
     focus: ProjectCloseButton,
+}
+
+/// RFC-081 slice E round 3 (review 748, round 2): **the close dialog uses the quit question's lines
+/// and words.** Why it asks comes from the shared predicate, `assess_quit` over this one project;
+/// what it ends is counted as `running_processes` counts, so that the dialog says what ends by what
+/// it is (terminals, agent runs) and not as "processes".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ProjectCloseWords {
+    /// Terminals running something besides an idle shell (`QuitQuestion::busy_terminals`).
+    busy_terminals: u32,
+    /// Agent runs in progress (`QuitQuestion::agent_runs`).
+    agent_runs: u32,
+    /// Every active terminal, idle or not: all of them end.
+    ending_terminals: u32,
+    /// Agent runs with no terminal of their own, which `running_processes` counts beside the
+    /// terminals.
+    ending_agent_runs: u32,
+}
+
+impl ProjectCloseWords {
+    fn of(
+        reading: &tekstide_core::quit::ProjectQuitReading,
+        assessment: &tekstide_core::quit::QuitAssessment,
+    ) -> Self {
+        let (busy_terminals, agent_runs) = match assessment {
+            tekstide_core::quit::QuitAssessment::Ask(question) => {
+                (question.busy_terminals, question.agent_runs)
+            }
+            tekstide_core::quit::QuitAssessment::NothingWouldBeLost => (0, 0),
+        };
+        Self {
+            busy_terminals,
+            agent_runs,
+            ending_terminals: reading.open_terminals,
+            ending_agent_runs: reading
+                .resources
+                .running_processes
+                .saturating_sub(reading.open_terminals),
+        }
+    }
 }
 
 /// RFC-081 D2 and D5: the quit dialog's buttons. Two of its dialogs have both (the question, and
@@ -6309,7 +6352,16 @@ fn attempt_close_project_tab(state: &mut State, project_id: tekstide_core::proje
             // of `x` or `Delete` itself as the user's action (`Authorized` says that, and not that
             // a question was shown). Everything else, a busy terminal, an agent run and every
             // *Blocked by* reason, opens the dialog as before.
-            if can_close && project_close_has_nothing_to_ask_about(state, &project_id) {
+            // The shared predicate is `assess_quit` over this one project, read once: it decides
+            // whether to ask, and the dialog speaks in what it found (round 3).
+            let reading = quit_reading_of(state, project);
+            let quit = tekstide_core::quit::assess_quit(std::slice::from_ref(&reading));
+            if can_close
+                && matches!(
+                    quit,
+                    tekstide_core::quit::QuitAssessment::NothingWouldBeLost
+                )
+            {
                 apply_project_close_confirmation(state, project_id);
                 return;
             }
@@ -6319,6 +6371,7 @@ fn attempt_close_project_tab(state: &mut State, project_id: tekstide_core::proje
                 reasons,
                 canonical_path,
                 can_close,
+                words: ProjectCloseWords::of(&reading, &quit),
                 // §4a: closing is destructive and irreversible; the safe
                 // default is not closing, the same "Cancel by default"
                 // reasoning `open_transcript_purge_dialog` already
@@ -17489,6 +17542,56 @@ fn project_close_dialog_reasons_line(catalog: &Catalog, modal: &ProjectCloseModa
     format!("{} {joined}", catalog.get(prefix_key))
 }
 
+/// The lines under the path in the close dialog (RFC-081 slice E round 3, review 748 round 2).
+///
+/// **A close that can go ahead** says why it asks, in the quit question's own lines from the same
+/// predicate (`quit-dialog-busy-terminals`, `quit-dialog-agent-runs`; each only when its count is
+/// not 0), then what ends, by what it is: *"This will end: 2 terminals"*.
+///
+/// **The blocked dialog is unchanged** (it lists `assess_close`'s reasons under *"Blocked by:"*;
+/// RFC-066's dialog, on the owner's list). So is a close that can go ahead and has no terminal or
+/// agent run to name, which keeps the reasons line rather than say *"This will end:"* with nothing
+/// after it.
+fn project_close_dialog_lines(catalog: &Catalog, modal: &ProjectCloseModal) -> Vec<String> {
+    if !modal.can_close {
+        return vec![project_close_dialog_reasons_line(catalog, modal)];
+    }
+    let counted = |key: &str, count: u32| {
+        catalog.get_with_args(key, &CatalogArgs::new().number("count", count))
+    };
+    let words = &modal.words;
+    let mut lines = Vec::new();
+    if words.busy_terminals > 0 {
+        lines.push(counted("quit-dialog-busy-terminals", words.busy_terminals));
+    }
+    if words.agent_runs > 0 {
+        lines.push(counted("quit-dialog-agent-runs", words.agent_runs));
+    }
+    let mut ends = Vec::new();
+    if words.ending_terminals > 0 {
+        ends.push(counted(
+            "project-close-dialog-ends-terminals",
+            words.ending_terminals,
+        ));
+    }
+    if words.ending_agent_runs > 0 {
+        ends.push(counted(
+            "project-close-dialog-ends-agent-runs",
+            words.ending_agent_runs,
+        ));
+    }
+    if ends.is_empty() {
+        lines.push(project_close_dialog_reasons_line(catalog, modal));
+    } else {
+        lines.push(format!(
+            "{} {}",
+            catalog.get("project-close-dialog-live-work-prefix"),
+            ends.join(", ")
+        ));
+    }
+    lines
+}
+
 /// RFC-043 D1 + RFC-034 D4's rule ("say it before the click, while the
 /// control is live," not only after in a confirmation modal or as an
 /// explanation for withdrawn controls): whether this close names at
@@ -17537,10 +17640,12 @@ fn project_close_dialog_view<'a>(
         text(project_close_dialog_body(&state.catalog, modal))
             .size(state.theme.font_size_body())
             .into(),
-        text(project_close_dialog_reasons_line(&state.catalog, modal))
-            .size(state.theme.font_size_body())
-            .into(),
     ];
+    lines.extend(
+        project_close_dialog_lines(&state.catalog, modal)
+            .into_iter()
+            .map(|line| text(line).size(state.theme.font_size_body()).into()),
+    );
     // RFC-043 D1 + RFC-034 D4: named here, before the `Close` button
     // below is ever pressed, not only after in a toast or a changed
     // status line -- see `project_close_dialog_names_running_processes`'s
@@ -17654,24 +17759,6 @@ fn quit_reading_of(
         open_terminals: inventory.open_terminals,
         active_agent_runs: inventory.active_agent_runs,
     }
-}
-
-/// RFC-081 slice E (review 748): whether the shared predicate finds **nothing to ask about** in
-/// this project, so that a close which is not blocked goes ahead without the dialog. It is
-/// [`tekstide_core::quit::assess_quit`] over this one project, the same function the quit asks:
-/// a terminal that cannot be read, a process the readings do not explain, an agent run, an unsaved
-/// file, a pending approval and a review-ready change all make it ask.
-fn project_close_has_nothing_to_ask_about(
-    state: &State,
-    project_id: &tekstide_core::project::ProjectId,
-) -> bool {
-    let Some(project) = state.app_shell.state().project(project_id) else {
-        return false;
-    };
-    matches!(
-        tekstide_core::quit::assess_quit(&[quit_reading_of(state, project)]),
-        tekstide_core::quit::QuitAssessment::NothingWouldBeLost
-    )
 }
 
 /// RFC-081 D1, D4, D6: a close request. **A second one, while the dialog is open or while quitting,

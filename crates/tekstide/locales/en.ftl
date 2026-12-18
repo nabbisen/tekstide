@@ -1438,6 +1438,18 @@ project-close-dialog-body = { $path }
 # catalog-driven text, the same disclosed limitation
 # `surface::board`'s own `trust_label`/`availability_label` already have.
 project-close-dialog-live-work-prefix = This will end:
+# RFC-081 slice E round 3 (review 748, round 2): what the close ends, by what it is, after the prefix
+# above and joined with ", ". The same count `assess_close` calls running processes: every active
+# terminal, and agent runs with no terminal of their own. Why the close asks is said in the quit
+# question's own lines (`quit-dialog-busy-terminals`, `quit-dialog-agent-runs`).
+project-close-dialog-ends-terminals = { $count ->
+    [one] 1 terminal
+   *[other] { $count } terminals
+}
+project-close-dialog-ends-agent-runs = { $count ->
+    [one] 1 agent run
+   *[other] { $count } agent runs
+}
 # RFC-066 D3, review 503's required fix: the blocked-up-front counterpart to the prefix
 # above. These reasons are why the close cannot happen, not a consequence of it proceeding
 # -- reusing "This will end:" here asserted the opposite of `project-close-dialog-blocked-

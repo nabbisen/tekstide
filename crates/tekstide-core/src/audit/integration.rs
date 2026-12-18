@@ -1480,10 +1480,10 @@ fn transcript_purge_record(
 }
 
 /// `action_kind` is always `SafeCloseTerminate`, not a choice between it
-/// and `SafeCloseAbandon` -- this producer is only ever called on the
-/// confirmation path (a project with live terminals or an active agent
-/// run), and `SafeCloseTerminate` names exactly that: a close that had
-/// something to terminate. `subject_kind`/`subject_ref` stay `None`
+/// and `SafeCloseAbandon` -- this producer is called only for a close that ends something: after
+/// the user answered the dialog, or, when nothing in the project needed asking about (RFC-081
+/// review 748: only idle shells), after the close action itself. `SafeCloseTerminate` names exactly
+/// that: a close that had something to terminate. `subject_kind`/`subject_ref` stay `None`
 /// (`valid_safe_close` permits either `None` or `AppResource`); the
 /// project already has its own field on this record, and this decision
 /// covers the whole project's terminals together, not one at a time --

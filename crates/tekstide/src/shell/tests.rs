@@ -21,11 +21,12 @@ use super::{
     main_area_key, main_area_label, modal_scrim_style, open_audit_store_recording_failure,
     open_real_audit_store, path_field_error_text, poll_approval_channels,
     project_board_audit_lines, project_board_configuration_lines, project_board_lines,
-    project_close_dialog_body, project_close_dialog_names_running_processes,
-    project_close_dialog_path, project_close_dialog_reasons_line, resolve_agent_run_state_dir,
-    status_bar_summary, terminal_paste_refusal_text, terminated_outcome_and_session_confirmation,
-    test_audit_state_dir, transcript_local_data_summary_for, trust_grant_dialog_body,
-    trusted_ui_state, verify_restored_trust_against, zone_style,
+    project_close_dialog_body, project_close_dialog_lines,
+    project_close_dialog_names_running_processes, project_close_dialog_path,
+    project_close_dialog_reasons_line, resolve_agent_run_state_dir, status_bar_summary,
+    terminal_paste_refusal_text, terminated_outcome_and_session_confirmation, test_audit_state_dir,
+    transcript_local_data_summary_for, trust_grant_dialog_body, trusted_ui_state,
+    verify_restored_trust_against, zone_style,
 };
 use crate::i18n::{Catalog, LocalePreference};
 use crate::input::{FocusZone, SubscriptionMode};
@@ -16075,6 +16076,7 @@ fn project_close_modal_fixture(
         // blocked-up-front shape -- `true` matches every one of their own
         // existing assertions, none of which is about `can_close`.
         can_close: true,
+        words: super::ProjectCloseWords::default(),
         focus: ProjectCloseButton::Cancel,
     }
 }
@@ -16179,6 +16181,198 @@ fn project_close_dialog_reasons_line_uses_the_blocked_prefix_when_blocked() {
         !line.contains("This will end:"),
         "must never claim the close is going ahead while it is refused: {line:?}"
     );
+}
+
+/// RFC-081 slice E round 3: the lines the close dialog shows for one project's reading, built the
+/// way the close builds them (`assess_quit` over the one project, then the words of it).
+fn close_dialog_lines_of(reading: &tekstide_core::quit::ProjectQuitReading) -> Vec<String> {
+    let catalog = state_with(ApplicationShell::new()).catalog;
+    let quit = tekstide_core::quit::assess_quit(std::slice::from_ref(reading));
+    let mut modal = project_close_modal_fixture(Vec::new(), "/work/project");
+    modal.words = super::ProjectCloseWords::of(reading, &quit);
+    close_dialog_words(project_close_dialog_lines(&catalog, &modal))
+}
+
+/// The lines as a person reads them: the catalog wraps a substituted number in invisible
+/// bidi-isolate marks (every quit line carries them too), which are not part of the words.
+fn close_dialog_words(lines: Vec<String>) -> Vec<String> {
+    lines.iter().map(|line| plain_words(line)).collect()
+}
+
+/// A project reading with `idle` idle shells, `busy` busy terminals and `runs_without_terminal`
+/// agent runs that have no terminal of their own, the counts set the way the project session sets
+/// them: every active terminal and every run without a terminal is a running process.
+fn close_reading(
+    idle: u32,
+    busy: u32,
+    runs_without_terminal: u32,
+) -> tekstide_core::quit::ProjectQuitReading {
+    use tekstide_core::runtime::terminal::TerminalActivity;
+    let resources = tekstide_core::close::CloseResourceSummary {
+        running_processes: idle + busy + runs_without_terminal,
+        ..tekstide_core::close::CloseResourceSummary::default()
+    };
+    tekstide_core::quit::ProjectQuitReading {
+        project_id: tekstide_core::project::ProjectId::new_uuid(),
+        canonical_path: PathBuf::from("/work/project"),
+        resources,
+        terminals: std::iter::repeat_n(TerminalActivity::IdleShell, idle as usize)
+            .chain(std::iter::repeat_n(
+                TerminalActivity::RunningSomething,
+                busy as usize,
+            ))
+            .collect(),
+        open_terminals: idle + busy,
+        active_agent_runs: runs_without_terminal,
+    }
+}
+
+/// RFC-081 slice E round 3, case 1: one busy terminal and one idle shell. The dialog says why it
+/// asks (the busy one) and that both end, by what they are.
+#[test]
+fn the_close_dialog_for_a_busy_terminal_and_an_idle_shell_says_why_and_what_ends() {
+    assert_eq!(
+        close_dialog_lines_of(&close_reading(1, 1, 0)),
+        vec![
+            "1 terminal is running something.".to_owned(),
+            "This will end: 2 terminals".to_owned(),
+        ]
+    );
+}
+
+/// Case 2: one busy terminal alone, the singular.
+#[test]
+fn the_close_dialog_for_one_busy_terminal_uses_the_singular() {
+    assert_eq!(
+        close_dialog_lines_of(&close_reading(0, 1, 0)),
+        vec![
+            "1 terminal is running something.".to_owned(),
+            "This will end: 1 terminal".to_owned(),
+        ]
+    );
+}
+
+/// Case 3: an agent run with no terminal of its own. It is counted by the quit question's line and
+/// ends as an agent run, not as a process.
+#[test]
+fn the_close_dialog_for_an_agent_run_without_a_terminal_names_the_run() {
+    assert_eq!(
+        close_dialog_lines_of(&close_reading(0, 0, 1)),
+        vec![
+            "1 agent run is in progress.".to_owned(),
+            "This will end: 1 agent run".to_owned(),
+        ]
+    );
+}
+
+/// Case 4: two busy terminals, the plurals of both lines.
+#[test]
+fn the_close_dialog_for_two_busy_terminals_uses_the_plurals() {
+    assert_eq!(
+        close_dialog_lines_of(&close_reading(0, 2, 0)),
+        vec![
+            "2 terminals are running something.".to_owned(),
+            "This will end: 2 terminals".to_owned(),
+        ]
+    );
+}
+
+/// A busy terminal beside an agent run with no terminal: both state lines, in the quit question's
+/// order, and both kinds after "This will end:", joined with a comma.
+#[test]
+fn the_close_dialog_for_a_busy_terminal_and_an_agent_run_lists_both_kinds() {
+    assert_eq!(
+        close_dialog_lines_of(&close_reading(0, 1, 2)),
+        vec![
+            "1 terminal is running something.".to_owned(),
+            "2 agent runs are in progress.".to_owned(),
+            "This will end: 1 terminal, 2 agent runs".to_owned(),
+        ]
+    );
+}
+
+/// A close that can go ahead but has no terminal or agent run to name keeps the reasons line
+/// rather than say "This will end:" with nothing after it. It does not arise from the close (a
+/// project with neither closes directly), so the fixture is built by hand.
+#[test]
+fn the_close_dialog_with_nothing_to_name_keeps_the_reasons_line() {
+    let catalog = state_with(ApplicationShell::new()).catalog;
+    let modal = project_close_modal_fixture(
+        vec![tekstide_core::close::CloseReason {
+            code: tekstide_core::close::CloseReasonCode::RunningProcess,
+            message: "1 running process".to_owned(),
+        }],
+        "/work/project",
+    );
+    assert_eq!(
+        project_close_dialog_lines(&catalog, &modal),
+        vec!["This will end: 1 running process".to_owned()]
+    );
+}
+
+/// The blocked dialog is unchanged by round 3: the reasons line under "Blocked by:", whatever the
+/// words say.
+#[test]
+fn the_blocked_close_dialog_keeps_its_reasons_line_whatever_the_words_say() {
+    let catalog = state_with(ApplicationShell::new()).catalog;
+    let mut modal = project_close_modal_fixture(
+        vec![
+            tekstide_core::close::CloseReason {
+                code: tekstide_core::close::CloseReasonCode::RunningProcess,
+                message: "1 running process".to_owned(),
+            },
+            tekstide_core::close::CloseReason {
+                code: tekstide_core::close::CloseReasonCode::DirtyFile,
+                message: "1 unsaved file".to_owned(),
+            },
+        ],
+        "/work/project",
+    );
+    modal.can_close = false;
+    modal.words = super::ProjectCloseWords::of(
+        &close_reading(0, 1, 0),
+        &tekstide_core::quit::assess_quit(&[close_reading(0, 1, 0)]),
+    );
+    assert_eq!(
+        project_close_dialog_lines(&catalog, &modal),
+        vec!["Blocked by: 1 running process, 1 unsaved file".to_owned()]
+    );
+}
+
+/// Round 3, through the shell with a real agent run: a managed run has a terminal of its own, so the
+/// quit question counts it once, as the run, and the close ends that one terminal.
+#[test]
+fn closing_a_project_with_a_real_agent_run_asks_in_the_quit_questions_words() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("close-agent-run-words"));
+    let mut app_shell = ApplicationShell::new();
+    let project_id = app_shell
+        .add_project_from_path(fresh_project_dir("close-agent-run-words"))
+        .expect("a freshly created directory is a valid project root")
+        .project_id()
+        .clone();
+    let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
+    launch_real_managed_agent_run(&mut state);
+
+    let _ = super::update(
+        &mut state,
+        Message::CloseProjectTabPressed(project_id.clone()),
+    );
+
+    match &state.modal {
+        Some(ModalContent::ProjectClose(modal)) => {
+            assert!(modal.can_close);
+            assert_eq!(
+                close_dialog_words(project_close_dialog_lines(&state.catalog, modal)),
+                vec![
+                    "1 agent run is in progress.".to_owned(),
+                    "This will end: 1 terminal".to_owned(),
+                ]
+            );
+        }
+        other => panic!("an agent run must ask: {other:?}"),
+    }
+    assert!(state.app_shell.state().project(&project_id).is_some());
 }
 
 /// RFC-043 D1 + RFC-034 D4's rule: a close that names a running process
@@ -16919,6 +17113,15 @@ fn an_idle_shell_beside_a_busy_terminal_still_asks_and_touches_nothing() {
         Some(ModalContent::ProjectClose(modal)) => {
             assert!(modal.can_close, "a running process alone can be confirmed");
             assert_eq!(modal.focus, ProjectCloseButton::Cancel);
+            // Round 3: the dialog says why it asks and what ends, in the quit question's words,
+            // and not "2 running processes" for a busy terminal and an idle shell alike.
+            assert_eq!(
+                close_dialog_words(project_close_dialog_lines(&state.catalog, modal)),
+                vec![
+                    "1 terminal is running something.".to_owned(),
+                    "This will end: 2 terminals".to_owned(),
+                ]
+            );
         }
         other => panic!("a busy terminal must ask: {other:?}"),
     }
@@ -17221,6 +17424,7 @@ fn closing_a_project_with_no_live_terminal_records_nothing_to_confirm_not_failed
         reasons: Vec::new(),
         canonical_path,
         can_close: true,
+        words: super::ProjectCloseWords::default(),
         focus: ProjectCloseButton::Close,
     };
 

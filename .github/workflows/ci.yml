@@ -364,7 +364,7 @@ jobs:
         # configurations (`terminate:` with no target, `performClose:` with no target, Tekstide's
         # own target). E2: the item pressed by its action and by a synthesised `Cmd+Q` through
         # the main menu. E2e: the product's own fallback, `terminate:`, in a child. E3: a quit
-        # requested by another process of a real process with RFC-080's observer registered. The same
+        # requested, by another process, of a process with RFC-080's observer registered. The same
         # program with no argument is the CI guard, run by the suite step above. The step's own
         # timeout is below the job's 30 minutes, so a hang fails the step and keeps the log.
         if: always()
