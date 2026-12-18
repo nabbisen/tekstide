@@ -49,8 +49,12 @@ true is lost. Nothing stale stays.
 - **The detail removed from an entry must already be on the linked page.** I check each one before
   it is cut.
 
-**The owner decides: the 47 released sections.**
-- **(a) Leave them as they are** (recommended). They are what each release said when it shipped,
+**Decided by the owner, 2026-12-19: (a). The released sections stay as they are.** Only the next
+release's section, and each one after it, is written in the new format. The options considered are
+kept below, for the record.
+
+**The options for the 47 released sections:**
+- **(a) Leave them as they are** (recommended, and chosen). They are what each release said when it shipped,
   and the `Corrected` notes in later entries refer to them. The file shrinks from now on, but not
   backwards.
 - **(b) Condense them to the format too.** It is shorter. But it rewrites a published record, and
