@@ -2,7 +2,8 @@
 # Specification: rfcs/handoffs/dependency-licence-gate.md
 #
 # - `.github/workflows/ci.yml` (job `dependencies`) checks `licenses bans sources` on every push.
-# - `.github/workflows/advisories.yml` checks `advisories` weekly.
+# - `.github/workflows/advisories.yml` checks `advisories` when the dependency set or this file
+#   changes, for every release candidate, and by hand on a specific signal; never on a timer.
 # - `crates/tekstide/tests/dependency_policy.rs` fails if the allow-list gains a GPL-family
 #   licence, or if one of the settings below that would otherwise default permissively is removed.
 
