@@ -17,8 +17,7 @@
 # MIT notice `rusqlite`/`libsqlite3-sys` require travelling with every copy
 # of the software they are statically linked into (`cargo tree -e normal -i
 # rusqlite` shows a normal, non-dev dependency with the `bundled` feature).
-# `cargo install` and the AUR `PKGBUILD` already carry both files; this
-# workflow did not. The binary itself also now answers `--licenses` with
+# `cargo install` already carries both files; this workflow did not. The binary itself also now answers `--licenses` with
 # `NOTICE`'s own text (`crates/tekstide/src/main.rs`), which is the part that
 # travels through every channel, present or future -- these two assets are
 # the free, no-reason-not-to half of the same fix, for the reader who wants

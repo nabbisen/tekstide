@@ -9099,7 +9099,7 @@ fn truncated_and_clean_detections_are_distinguishable_though_both_produce_no_cha
         .clone();
 
     let truncated_baseline = tekstide_core::project::ReviewBaseline {
-        project_id,
+        project_id: project_id.clone(),
         agent_run_id: Some(run_a.clone()),
         captured_at: tekstide_core::domain::DomainTimestamp::now_utc(),
         source: tekstide_core::domain::ChangeDetectionSource::FilesystemSnapshot,
@@ -9111,8 +9111,8 @@ fn truncated_and_clean_detections_are_distinguishable_though_both_produce_no_cha
         .agent_run_change_baselines
         .insert(run_a.clone(), truncated_baseline);
 
-    super::attempt_generated_change_detection(&mut state, &run_a);
-    super::attempt_generated_change_detection(&mut state, &run_b);
+    super::attempt_generated_change_detection(&mut state, &project_id, &run_a);
+    super::attempt_generated_change_detection(&mut state, &project_id, &run_b);
 
     assert_eq!(
         state.agent_run_change_detection_status.get(&run_a),
@@ -27460,4 +27460,289 @@ fn the_dialog_lists_at_most_five_paths_then_says_how_many_more_and_escapes_them(
         lines.iter().all(|line| !line.contains('\u{202e}')),
         "a bidi override must not reach the dialog raw: {lines:?}"
     );
+}
+
+// --- Review 754, item 2: an exit is handled for the project that owns the terminal ------------
+
+/// Opens a second project and makes it the active one, as the user does when switching tabs away
+/// from a project that has live work. Returns its id.
+fn open_another_project_and_make_it_active(
+    state: &mut State,
+    label: &str,
+) -> tekstide_core::project::ProjectId {
+    let id = state
+        .app_shell
+        .add_project_from_path(fresh_project_dir(label))
+        .expect("a freshly created directory is a valid project root")
+        .project_id()
+        .clone();
+    // Opening a project does not by itself put it on screen; switching to it does, as a click on
+    // its tab does.
+    assert!(
+        state.app_shell.state_mut().switch_active_project(&id),
+        "fixture: the new project exists"
+    );
+    assert_eq!(
+        state.app_shell.state().active_project_id(),
+        Some(&id),
+        "fixture: the project switched to is the active one"
+    );
+    id
+}
+
+/// **Review 754, item 2, the defect, as the user meets it:** an AI CLI run in project A ends
+/// while project B is on screen. Before the fix `record_terminal_exit` took the *active*
+/// project's id and looked for the owning run only there, so A's run was never marked ended,
+/// change detection never ran for it, and its change set never existed. **This test is red before
+/// the fix and green after it.** The run is approved while A is on screen, then B is opened, and
+/// the wakes that follow are the real exit-detection loop.
+#[test]
+fn an_ai_cli_run_that_ends_while_another_project_is_active_is_ended_for_its_own_project() {
+    let mut app_shell = ApplicationShell::new();
+    let project_dir = fresh_project_dir("bg-run-exit-a");
+    app_shell
+        .add_project_from_path(&project_dir)
+        .expect("a freshly created directory is a valid project root");
+    let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
+    let project_a = state
+        .app_shell
+        .state()
+        .active_project_id()
+        .cloned()
+        .unwrap();
+
+    let agent_run_id = launch_real_managed_agent_run(&mut state);
+    std::fs::write(
+        project_dir.join("agent-created-file.txt"),
+        b"a real change, made after the baseline was captured\n",
+    )
+    .expect("writing a real file into the real project directory must succeed");
+
+    assert!(
+        poll_approval_channels_until(&mut state, |state| {
+            state
+                .app_shell
+                .state()
+                .active_project()
+                .is_some_and(|project| !project.approval_requests().is_empty())
+        }),
+        "the real adapter should send its proposal within the poll window"
+    );
+    let request = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .approval_requests()[0]
+        .clone();
+    let proposal_id = state.approval_proposal_ids[&request.id].clone();
+    state.modal = Some(ModalContent::Approval(Box::new(ApprovalDialog::for_test(
+        request,
+        proposal_id,
+        ApprovalDialogButton::ApproveOnce,
+    ))));
+    let _ = super::update(&mut state, Message::ModalActivate);
+
+    let terminal_id = state
+        .app_shell
+        .state()
+        .project(&project_a)
+        .unwrap()
+        .agent_runs()
+        .iter()
+        .find(|run| run.id == agent_run_id)
+        .unwrap()
+        .terminal_id
+        .clone()
+        .expect("a launched agent run must have a real terminal id");
+
+    // The user switches to another project. A's run, its terminal and its pane stay alive.
+    let project_b = open_another_project_and_make_it_active(&mut state, "bg-run-exit-b");
+
+    let status_of_a = |state: &State| {
+        state
+            .app_shell
+            .state()
+            .project(&project_a)
+            .unwrap()
+            .agent_runs()
+            .iter()
+            .find(|run| run.id == agent_run_id)
+            .unwrap()
+            .status
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline
+        && matches!(
+            status_of_a(&state),
+            tekstide_core::domain::AgentRunStatus::Running
+                | tekstide_core::domain::AgentRunStatus::AwaitingApproval
+        )
+    {
+        let _ = super::update(&mut state, Message::TerminalWoke(terminal_id.clone()));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    assert_eq!(
+        status_of_a(&state),
+        tekstide_core::domain::AgentRunStatus::Completed,
+        "project A's run ended while B was active: it must be marked ended, for A"
+    );
+    let a = state.app_shell.state().project(&project_a).unwrap();
+    assert!(
+        a.change_sets()
+            .iter()
+            .any(|change_set| change_set.agent_run_id.as_ref() == Some(&agent_run_id)),
+        "change detection must run for A, and A's change set must exist: {:?}",
+        a.change_sets()
+    );
+    assert!(
+        !state.agent_run_change_baselines.contains_key(&agent_run_id),
+        "A's baseline is consumed by the detection that ran for it"
+    );
+    assert_eq!(
+        a.terminal_session(&terminal_id).unwrap().status(),
+        tekstide_core::domain::TerminalStatus::Exited,
+        "A's terminal is marked exited, in A"
+    );
+    assert_eq!(
+        a.terminal_session(&terminal_id).unwrap().visible_slot(),
+        tekstide_core::domain::VisibleSlot::Hidden,
+        "A's slot is freed, in A"
+    );
+
+    let b = state.app_shell.state().project(&project_b).unwrap();
+    assert!(
+        b.change_sets().is_empty(),
+        "B is untouched: no change set: {:?}",
+        b.change_sets()
+    );
+    assert!(b.agent_runs().is_empty(), "B is untouched: no run");
+    assert!(
+        b.terminal_sessions().is_empty(),
+        "B is untouched: no terminal"
+    );
+    assert_eq!(
+        state.app_shell.state().active_project_id(),
+        Some(&project_b),
+        "an exit never changes which project is on screen"
+    );
+}
+
+/// The same for a **plain terminal** of A's: its exit is recorded for A (status, slot), not
+/// searched for in B.
+#[test]
+fn a_plain_terminal_that_exits_while_another_project_is_active_is_ended_for_its_own_project() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("bg-plain-exit"));
+    let (mut state, project_a, terminal_id) =
+        state_with_a_real_terminal_on_its_own_project("bg-plain-exit-a");
+    let project_b = open_another_project_and_make_it_active(&mut state, "bg-plain-exit-b");
+
+    state.terminal_panes[0].write_input(b"exit\n");
+    let status_of_a = |state: &State| {
+        state
+            .app_shell
+            .state()
+            .project(&project_a)
+            .unwrap()
+            .terminal_session(&terminal_id)
+            .unwrap()
+            .status()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < deadline
+        && status_of_a(&state) != tekstide_core::domain::TerminalStatus::Exited
+    {
+        let _ = super::update(&mut state, Message::TerminalWoke(terminal_id.clone()));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    assert_eq!(
+        status_of_a(&state),
+        tekstide_core::domain::TerminalStatus::Exited,
+        "A's terminal exited while B was active: it must be marked exited, in A"
+    );
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .project(&project_a)
+            .unwrap()
+            .terminal_session(&terminal_id)
+            .unwrap()
+            .visible_slot(),
+        tekstide_core::domain::VisibleSlot::Hidden,
+        "A's slot is freed, in A"
+    );
+    let b = state.app_shell.state().project(&project_b).unwrap();
+    assert!(b.terminal_sessions().is_empty(), "B is untouched");
+}
+
+/// **The Git refresh goes to the project that owns the exit**, not to the one on screen. Through
+/// `record_terminal_exit` directly, as `a_plain_terminals_exit_triggers_a_git_summary_refresh`
+/// does, so the in-flight flag is read before the refresh can finish.
+#[test]
+fn the_git_refresh_after_an_exit_goes_to_the_owning_project_not_the_active_one() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("bg-git-refresh"));
+    let (mut state, project_a, terminal_id) =
+        state_with_a_real_terminal_on_its_own_project("bg-git-refresh-a");
+    let project_b = open_another_project_and_make_it_active(&mut state, "bg-git-refresh-b");
+
+    super::record_terminal_exit(
+        &mut state,
+        terminal_id,
+        tekstide_core::runtime::terminal::TerminationOutcome::Exited { exit_status: 0 },
+    );
+
+    assert!(
+        state
+            .app_shell
+            .state()
+            .project(&project_a)
+            .unwrap()
+            .git_summary_refresh_in_flight(),
+        "the refresh is for A, whose terminal ended"
+    );
+    assert!(
+        !state
+            .app_shell
+            .state()
+            .project(&project_b)
+            .unwrap()
+            .git_summary_refresh_in_flight(),
+        "B, which only happened to be on screen, is not refreshed"
+    );
+}
+
+/// **The active-project case is unchanged:** a terminal that exits in the project on screen is
+/// handled for that project, as before (`a_real_session_exit_updates_status_frees_the_slot_and_is_reusable`
+/// is the full real-wake version; this one pins the id the refresh and the status go to).
+#[test]
+fn an_exit_in_the_active_project_is_still_handled_for_the_active_project() {
+    let _audit_state_dir = test_audit_state_dir(&temp_audit_state_dir("active-exit-unchanged"));
+    let (mut state, project_a, terminal_id) =
+        state_with_a_real_terminal_on_its_own_project("active-exit-unchanged");
+    assert_eq!(
+        state.app_shell.state().active_project_id(),
+        Some(&project_a),
+        "fixture: A is the active project"
+    );
+
+    super::record_terminal_exit(
+        &mut state,
+        terminal_id.clone(),
+        tekstide_core::runtime::terminal::TerminationOutcome::Exited { exit_status: 0 },
+    );
+
+    let a = state.app_shell.state().project(&project_a).unwrap();
+    assert_eq!(
+        a.terminal_session(&terminal_id).unwrap().status(),
+        tekstide_core::domain::TerminalStatus::Exited
+    );
+    assert_eq!(
+        a.terminal_session(&terminal_id).unwrap().visible_slot(),
+        tekstide_core::domain::VisibleSlot::Hidden
+    );
+    assert!(a.git_summary_refresh_in_flight());
 }

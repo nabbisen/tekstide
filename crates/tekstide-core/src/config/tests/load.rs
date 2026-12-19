@@ -845,6 +845,52 @@ fn reload_when_the_file_disappears_falls_back_to_defaults() {
     assert_eq!(store.current(), &ConfigurationDocument::default());
 }
 
+/// **Review 754, item 3, the defect:** a retention of 7 days, then the file deleted and
+/// reloaded. A missing file is a reload to the defaults, so the 30-day default is a *weakening*
+/// (a longer retention) and must be held and asked about, like the same change in an edited file.
+/// Before the fix `reload` set `current` to the defaults directly and returned nothing pending.
+#[test]
+fn reload_when_the_file_disappears_holds_a_weakening_pending_and_keeps_current() {
+    let temp = TestDir::new("reload-disappears-weakening");
+    fs::write(
+        temp.config_file(),
+        "[agent]\ntranscript_retention_days = 7\n",
+    )
+    .unwrap();
+    let (mut store, report) = ConfigStore::load(temp.config_file());
+    assert!(report.diagnostic.is_none());
+    assert_eq!(store.current().agent.transcript_retention_days, 7);
+
+    fs::remove_file(temp.config_file()).unwrap();
+    let outcome = store.reload().unwrap();
+
+    assert_eq!(
+        outcome.pending_security_sensitive_changes,
+        vec![SecuritySensitiveField::AgentTranscriptRetentionDays],
+        "the move from 7 days to the default is a weakening and must be pending"
+    );
+    assert_eq!(
+        store.current().agent.transcript_retention_days,
+        7,
+        "the weakening is held: `current` still reads 7 until the user confirms"
+    );
+    assert_eq!(
+        outcome.candidate,
+        ConfigurationDocument::default(),
+        "the candidate the user is asked about is the defaults"
+    );
+}
+
+/// **A missing file at startup is unchanged:** nothing to weaken from, so the defaults are the
+/// answer, with no diagnostic and nothing pending.
+#[test]
+fn a_missing_file_at_startup_is_the_defaults_with_nothing_pending() {
+    let temp = TestDir::new("startup-missing");
+    let (store, report) = ConfigStore::load(temp.config_file());
+    assert!(report.diagnostic.is_none());
+    assert_eq!(store.current(), &ConfigurationDocument::default());
+}
+
 /// `path` is the one field the diagnostic is *supposed* to carry --
 /// RFC-023's own "diagnostics carry file path, error location where
 /// available, and the offending key." What must never leak is content:

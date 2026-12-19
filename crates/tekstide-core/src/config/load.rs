@@ -925,23 +925,16 @@ impl ConfigStore {
     pub fn reload(&mut self) -> Result<ConfigReloadOutcome, ConfigDiagnostic> {
         let source = match fs::read_to_string(&self.config_file) {
             Ok(source) => source,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                // A missing file is not "the file changed to say
-                // something different" -- it is "no user configuration
-                // exists," the same unambiguous case the initial `load`
-                // handles by resetting to compiled defaults outright,
-                // not by holding anything pending.
-                self.current = ConfigurationDocument::default();
-                return Ok(ConfigReloadOutcome {
-                    warnings: Vec::new(),
-                    fallbacks: Vec::new(),
-                    pending_security_sensitive_changes: Vec::new(),
-                    // Nothing is held back, so the candidate *is* what
-                    // took effect -- there is no second document here
-                    // the way there is on a real parse.
-                    candidate: ConfigurationDocument::default(),
-                });
-            }
+            // **Review 754, item 3: a missing file at reload is a reload to the defaults, through
+            // the same path as any other document.** It used to set `current` to the defaults
+            // directly, which skipped `security_sensitive_diff`: a user who had set
+            // `transcript_retention_days = 7` and then deleted the file got the 30-day default at
+            // once, with no question asked -- the one reload that weakened a setting silently.
+            // An empty document *is* what a missing file means (`load_or_default` starts the same
+            // way), so it goes through `parse_and_validate`, the diff and `apply_safe_fields` like
+            // every other reload: safe fields apply, a weakening is held and the user is asked.
+            // **A missing file at startup is unchanged** (`load_or_default`): nothing to weaken from.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             Err(_) => {
                 return Err(ConfigDiagnostic {
                     path: None,

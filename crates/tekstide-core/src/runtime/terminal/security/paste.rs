@@ -145,15 +145,35 @@ fn paste_class_for_source(source: TerminalInputSource, bytes: &[u8]) -> Option<T
     }
 }
 
+/// Classifies one paste.
+///
+/// **Control-containing** means a C0 control other than tab, line feed and carriage return
+/// (`U+0000..=U+0008`, `U+000B`, `U+000C`, `U+000E..=U+001F`), DEL (`U+007F`), or a C1 control
+/// (`U+0080..=U+009F`).
+///
+/// **How that is read depends on the bytes (review 754, item 1):**
+/// - **Valid UTF-8 is classified by character.** The shell passes the bytes of a `String`, which
+///   is always valid UTF-8, and in UTF-8 the *continuation* bytes of ordinary text lie in
+///   `0x80..=0x9F` (あ is `E3 81 82`, Д is `D0 94`, Ä is `C3 84`). Reading those bytes one at a
+///   time called most Japanese, Cyrillic and Greek text "control characters" and refused it, from
+///   `0.5.1` until this change. A C1 control written as UTF-8 (`C2 9B`, which is CSI) is the
+///   character `U+009B` and is still blocked.
+/// - **Bytes that are not valid UTF-8 keep the byte rule, unchanged**: any byte in the control
+///   ranges, `0x7F..=0x9F` included, blocks. A caller with raw bytes keeps the conservative
+///   answer; nothing here can tell a stray `0x9B` from a C1 control.
+///
+/// Multiline and single-line are the same for both: a line feed or carriage return makes it
+/// multiline.
 fn classify_paste(bytes: &[u8]) -> TerminalPasteClass {
     if bytes.is_empty() {
         return TerminalPasteClass::Empty;
     }
 
-    if bytes
-        .iter()
-        .any(|byte| matches!(*byte, 0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f | 0x7f..=0x9f))
-    {
+    let has_control = match std::str::from_utf8(bytes) {
+        Ok(text) => text.chars().any(is_control_character),
+        Err(_) => bytes.iter().any(|byte| is_control_byte(*byte)),
+    };
+    if has_control {
         return TerminalPasteClass::ControlContaining;
     }
 
@@ -162,6 +182,20 @@ fn classify_paste(bytes: &[u8]) -> TerminalPasteClass {
     } else {
         TerminalPasteClass::SingleLine
     }
+}
+
+/// The control ranges as characters: what a valid-UTF-8 paste is checked against.
+fn is_control_character(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{7f}'..='\u{9f}'
+    )
+}
+
+/// The same ranges as single bytes: the rule for bytes that are not valid UTF-8, unchanged from
+/// before review 754.
+fn is_control_byte(byte: u8) -> bool {
+    matches!(byte, 0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f | 0x7f..=0x9f)
 }
 
 #[cfg(test)]

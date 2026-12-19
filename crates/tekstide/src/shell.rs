@@ -3901,8 +3901,16 @@ fn apply_terminal_geometry(state: &mut State) {
 /// into the existing poll path... which is where a non-blocking exit
 /// check belongs" -- unchanged by moving from a tick to a wake.
 fn handle_terminal_woke(state: &mut State, terminal_id: &tekstide_core::domain::TerminalId) {
-    let already_exited = active_project_terminal_sessions(state)
+    // Review 754, item 2: read the status in the project that **owns** the terminal, not the one
+    // on screen. A pane outlives a project switch, so a terminal of a background project wakes
+    // too; reading only the active project's sessions never found it, and it was never
+    // recognised as already ended.
+    let already_exited = state
+        .app_shell
+        .state()
+        .projects()
         .iter()
+        .flat_map(tekstide_core::project::ProjectSession::terminal_sessions)
         .any(|session| {
             session.id == *terminal_id
                 && matches!(
@@ -3959,7 +3967,13 @@ fn record_terminal_exit(
     terminal_id: tekstide_core::domain::TerminalId,
     outcome: tekstide_core::runtime::terminal::TerminationOutcome,
 ) {
-    let Some(project_id) = state.app_shell.state().active_project_id().cloned() else {
+    // Review 754, item 2: **an exit is handled for the project that owns the terminal, whichever
+    // project is on screen.** This used to take the *active* project's id and look for the owning
+    // run only there, so a run in a background project was never marked ended, its change
+    // detection never ran, and the Git refresh went to the project on screen instead. A terminal
+    // no open project owns has nothing to record, and is no longer recorded against the active
+    // project by mistake.
+    let Some(project_id) = project_owning_terminal(state, &terminal_id) else {
         return;
     };
     let mut audit_store =
@@ -3974,7 +3988,7 @@ fn record_terminal_exit(
     let owning_agent_run_id = state
         .app_shell
         .state()
-        .active_project()
+        .project(&project_id)
         .and_then(|project| {
             project
                 .agent_runs()
@@ -3997,7 +4011,7 @@ fn record_terminal_exit(
             &outcome,
             &mut audit_store,
         );
-        attempt_generated_change_detection(state, &agent_run_id);
+        attempt_generated_change_detection(state, &project_id, &agent_run_id);
     } else {
         // `mark_terminal_exited` always transitions to `Exited` and records
         // the real exit code; any other outcome (signalled, or an ambiguous
@@ -4035,25 +4049,33 @@ fn record_terminal_exit(
         // Failed`, the same four cases the old wildcard covered, same
         // grouping, so the next new variant fails to compile here instead
         // of silently rendering as "failed."
-        let _ = match &outcome {
-            tekstide_core::runtime::terminal::TerminationOutcome::Exited { exit_status } => state
-                .app_shell
-                .state_mut()
-                .mark_terminal_exited(&terminal_id, Some(*exit_status)),
-            tekstide_core::runtime::terminal::TerminationOutcome::CommittedToExit { .. } => state
-                .app_shell
-                .state_mut()
-                .mark_terminal_exited(&terminal_id, None),
-            tekstide_core::runtime::terminal::TerminationOutcome::TerminatedBySignal { .. }
-            | tekstide_core::runtime::terminal::TerminationOutcome::KilledAfterTimeout { .. }
-            | tekstide_core::runtime::terminal::TerminationOutcome::OrphanedUnknown { .. }
-            | tekstide_core::runtime::terminal::TerminationOutcome::Failed { .. } => {
-                state.app_shell.state_mut().transition_terminal_status(
-                    &terminal_id,
-                    tekstide_core::domain::TerminalStatus::Failed,
-                )
-            }
-        };
+        // Review 754, item 2: addressed to the owning project (`project_mut`), not to whichever
+        // project is active -- `AppState::mark_terminal_exited` and
+        // `AppState::transition_terminal_status` are active-project-only wrappers.
+        if let Some(project) = state.app_shell.state_mut().project_mut(&project_id) {
+            let _ = match &outcome {
+                tekstide_core::runtime::terminal::TerminationOutcome::Exited { exit_status } => {
+                    project.mark_terminal_exited(&terminal_id, Some(*exit_status))
+                }
+                tekstide_core::runtime::terminal::TerminationOutcome::CommittedToExit {
+                    ..
+                } => project.mark_terminal_exited(&terminal_id, None),
+                tekstide_core::runtime::terminal::TerminationOutcome::TerminatedBySignal {
+                    ..
+                }
+                | tekstide_core::runtime::terminal::TerminationOutcome::KilledAfterTimeout {
+                    ..
+                }
+                | tekstide_core::runtime::terminal::TerminationOutcome::OrphanedUnknown {
+                    ..
+                }
+                | tekstide_core::runtime::terminal::TerminationOutcome::Failed { .. } => project
+                    .transition_terminal_status(
+                        &terminal_id,
+                        tekstide_core::domain::TerminalStatus::Failed,
+                    ),
+            };
+        }
         // RFC-030 PR-030-B, review 411 R-a: a plain terminal is still a
         // managed process the application launched, with its own audit
         // record (`record_plain_terminal_terminated`, below) -- review
@@ -4065,14 +4087,30 @@ fn record_terminal_exit(
         trigger_git_summary_refresh(&mut state.app_shell, &project_id);
     }
 
-    let _ = state
-        .app_shell
-        .state_mut()
-        .assign_terminal_visible_slot(&terminal_id, tekstide_core::domain::VisibleSlot::Hidden);
+    if let Some(project) = state.app_shell.state_mut().project_mut(&project_id) {
+        let _ = project
+            .assign_terminal_visible_slot(&terminal_id, tekstide_core::domain::VisibleSlot::Hidden);
+    }
     if let Some(store) = audit_store.as_mut() {
         let _ = tekstide_core::audit::AuditCoordinator::new(store, &mut state.audit_health)
             .record_plain_terminal_terminated(project_id, terminal_id, &outcome);
     }
+}
+
+/// Review 754, item 2: the open project that owns `terminal_id`, found by the terminal's id across
+/// every open project -- never "the active project". A terminal's pane outlives a project switch,
+/// so its exit can arrive while another project is on screen.
+fn project_owning_terminal(
+    state: &State,
+    terminal_id: &tekstide_core::domain::TerminalId,
+) -> Option<tekstide_core::project::ProjectId> {
+    state
+        .app_shell
+        .state()
+        .projects()
+        .iter()
+        .find(|project| project.terminal_session(terminal_id).is_some())
+        .map(|project| project.id().clone())
 }
 
 /// change-detection-wiring handoff, Slice C: the completion half of the
@@ -4110,12 +4148,15 @@ fn record_terminal_exit(
 /// outcome as if this slice did not exist.
 fn attempt_generated_change_detection(
     state: &mut State,
+    project_id: &tekstide_core::project::ProjectId,
     agent_run_id: &tekstide_core::domain::AgentRunId,
 ) {
     let Some(baseline) = state.agent_run_change_baselines.remove(agent_run_id) else {
         return;
     };
-    let Some(project) = state.app_shell.state().active_project() else {
+    // Review 754, item 2: the project the run belongs to, named by the caller -- not the one on
+    // screen. Detection scans *that* project's root and the change set is added to *that* project.
+    let Some(project) = state.app_shell.state().project(project_id) else {
         return;
     };
     let detector =
@@ -4127,14 +4168,18 @@ fn attempt_generated_change_detection(
     let change_set_id = state
         .app_shell
         .state_mut()
-        .add_detected_generated_change_set(
-            &baseline,
-            &detected,
-            Some(agent_run_id),
-            "Filesystem changes detected after this run exited",
-        )
-        .ok()
-        .flatten();
+        .project_mut(project_id)
+        .and_then(|project| {
+            project
+                .add_detected_generated_change_set(
+                    &baseline,
+                    &detected,
+                    Some(agent_run_id),
+                    "Filesystem changes detected after this run exited",
+                )
+                .ok()
+                .flatten()
+        });
     if let Some(change_set_id) = change_set_id {
         state
             .detected_changes_by_change_set
