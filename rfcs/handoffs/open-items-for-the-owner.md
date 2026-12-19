@@ -51,7 +51,6 @@ before a thing the product does not yet do.*
 
 | # | What the user meets | Since | Source | Notes |
 |---|---|---|---|---|
-| U1 | **After a quit, an AI agent run's saved record still says `running`,** and its approval has no outcome. | RFC-080 (a quit records nothing) | review 738 | **Not yet checked: whether any screen shows this record to a user.** That check comes first. If no screen shows it, it is a record defect, not something a user reads. |
 | U2 | **Change Review says *"No AI CLI run has produced changes in this project yet"* after the project is reopened,** even when a run has. | not traced | review 738 | Seen on a real build in RFC-081 slice A. |
 | U3 | **The *"can't be closed yet"* dialog says *"Blocked by: 1 running process, 1 unsaved file"*.** A running process never blocks a close. | RFC-066 | review 748 | Small. It is in the same code RFC-081 just changed. |
 | U4 | **The Project Board's Restricted row lists nine *"blocked automations"*,** and does not say that an AI CLI run is refused there too. It is a user action, not an automation. *Getting started* says it. | 741 | review 745 | Misleading by omission, not false. |
@@ -103,4 +102,11 @@ started.
 
 ## Closed
 
-*(Nothing yet. An item moves here with the decision or commit that closed it.)*
+- **U1, an agent run's saved record says `running` after a quit (review 738). Checked 2026-12-19,
+  reading only: it is not what a user reads.** On reload, a record saved as `running` becomes a
+  restored run with an unknown ending (`transcript/run_record.rs`, `into_restored_run`; RFC-056 D6).
+  The screen says: *"This run was restored from its record. Tekstide does not know when it ended:
+  the app closed while it was running, or it was detached."* That is true.
+  - **What stays:** the file on disk keeps the word `running`. Since RFC-080 and RFC-081, a quit does
+    end the run, so a future change could record that ending. It is not an untrue statement, and
+    nothing is planned.
