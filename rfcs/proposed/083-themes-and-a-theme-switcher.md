@@ -1,0 +1,173 @@
+# RFC-083: Themes, And A Theme Switcher
+
+Status: **Proposed 2026-12-19 by the reviewer.** The owner accepted a theme switcher the same day:
+*"Accepted. Verify each of them matches my fundamental philosophy."* Each part below is checked that
+way, and the decisions are in *For the owner* at the end. Number taken from the tree's own maximum
+plus one. Nothing here is implemented.
+
+## Summary
+
+Tekstide ships **three built-in themes**: today's dark, a light, and a high-contrast. The theme is
+chosen in the configuration file or in a picker in the window, and can follow the system's light or
+dark setting where the system tells it.
+
+**Every theme Tekstide offers can be read.** Before any of that, everything Tekstide draws takes
+its colour from the theme. Two things do not today:
+- **The scrollbar.** It takes `iced`'s default colours, which the contrast guard cannot see (open
+  list, D4).
+- **The terminal's text.** This was found while writing this RFC, by reading the code. It has not
+  been run.
+
+**Today's default does not change.** A user who chooses nothing sees nothing new.
+
+## What exists, verified 2026-12-19
+
+- **One palette of seven roles** (`tekstide-core/src/config/appearance.rs`, `Palette`):
+  `background`, `foreground`, `surface_elevated`, `accent`, `border_default`, `border_focused`,
+  `scrim`.
+  - `[theme]` in the configuration file overrides any of them, and `Ctrl+Alt+C` applies the change.
+  - The overrides are laid over **the one shipped palette** (`Palette::with_overrides` starts from
+    `Self::default()`).
+- **The contrast guard.**
+  - `foreground` must reach 4.5:1 against `background` and against `surface_elevated`.
+  - `border_focused` must reach 3:1 against both.
+  - A colour that fails is not used, the default stands, and the board names the ratio it measured.
+- **The configuration page promises:** *"You cannot configure the window into something you cannot
+  read or navigate."*
+- **The terminal does not keep that promise.**
+  - The grid draws on the window's background and has none of its own. Only the session bar sets
+    one (`surface/terminal/session_bar.rs`).
+  - Its text colours are fixed, tuned for a dark background (`surface/terminal/grid_colors.rs`,
+    `resolve_color`). The default foreground is grey `0.85`, about `#D9D9D9`. Yellow is
+    `[0.8, 0.8, 0.0]`, and bright white is white.
+  - With a light `[theme]`, as the page invites, ordinary terminal text would be `#D9D9D9` on white:
+    **about 1.4:1, against the 4.5:1 the page promises.**
+  - **Found by reading, not run.** It is item U8 in `rfcs/handoffs/open-items-for-the-owner.md`.
+- **Tekstide never writes its configuration file.** It reads it at start and on `Ctrl+Alt+C`. That
+  matters for the picker (T3).
+
+## The parts, each checked against the owner's philosophy
+
+The philosophy: **finally clean, safe and secure, robust and sophisticated; users are not confused
+and do not misunderstand.**
+
+### T0: everything drawn takes its colour from the theme (first, and a prerequisite)
+
+- **The terminal gets roles of its own:**
+  - `terminal_foreground`;
+  - `terminal_background`, which the grid now paints;
+  - the sixteen named colours a program can choose.
+
+  Each theme defines them.
+- **The scrollbar gets roles:** its track and its handle. The handle is held to 3:1 against the
+  track and the surface, as `border_focused` is, because it is the one sign that a dialog has more
+  text.
+- **An inventory first.** The dev team lists every `iced` widget whose style Tekstide does not set,
+  and every place a colour carries meaning. Each gets a role, or a reason in the inventory why it
+  needs none.
+- **The guard measures the new roles:**
+  - the terminal's default foreground at 4.5:1 against its background;
+  - each named colour at 4.5:1 too, except the one that is the background's own (black on a dark
+    theme, white on a light one), which programs use as a background.
+
+  On a light theme this makes yellow an olive. That is the price of yellow text that can be read.
+- **Check.**
+  - *Clean:* one palette, one guard, no colour outside it.
+  - *Safe:* no theme, built-in or the user's, can make text unreadable.
+  - *Not misunderstood:* the page's promise becomes true. **U8 is fixed by this part,** in either
+    order of the release.
+
+### T1: three built-in themes
+
+- **Dark** is today's palette, unchanged.
+- **Light.**
+- **High contrast,** held to **7:1** for text (WCAG AAA) and 4.5:1 for the focus border and the
+  scrollbar's handle. *"High contrast"* is a promise, so the name is earned by a number. A test
+  checks every pair of every built-in theme against its thresholds.
+- **Check.**
+  - *Robust:* a test, not a review, keeps each theme readable.
+  - *Not misunderstood:* the high-contrast theme's name says what it measures.
+
+### T2: choosing in the configuration file
+
+- `[theme] base = "dark" | "light" | "high-contrast"`, and later `"system"` (T4).
+- The seven colour keys still override, **laid over the chosen base,** not over dark. The guard
+  measures a colour you did not set at **the chosen base's** value.
+- An unknown name is refused: the default stands, and the board names the word and the choices, as
+  for any refused key today.
+- **Check.**
+  - *Clean:* one more key in the section that already holds the colours.
+  - *Not misunderstood:* the page says, in one sentence, that your colours sit over the base you
+    chose.
+
+### T3: the picker in the window
+
+- **It is a modal,** with the modal keyboard rules.
+- **Moving the selection shows that theme at once.** `Esc` returns to the theme in force exactly.
+  `Enter` keeps the selection.
+- **Where the choice is kept is the owner's decision (D2 below).**
+  - **(a)** The picker writes `base` into the configuration file. It changes that one key and
+    leaves the rest of the file as it was, comments included. It writes through a symbolic link to
+    its target. It refuses, saying why, if the file does not parse or has changed since it was
+    read. **The file stays the one place where the theme is set.**
+  - **(b)** The choice is kept in Tekstide's own state, and the file holds only the colours. That
+    is simpler to make robust. But the theme is then set in two places, and the file alone no
+    longer reproduces it on another machine.
+- **Check.**
+  - *Safe:* `Esc` always returns exactly.
+  - *Robust:* (a) is the harder to build, and its refusals are named and tested.
+  - *Not misunderstood:* under (a), one source of truth. Under (b), the picker must say that the
+    file's colours still apply over its choice.
+
+### T4: following the system's light or dark setting
+
+- `base = "system"`: dark or light, as the system says. **It is never chosen silently.**
+- **Where the system does not say,** the board says *"Following the system's setting is not
+  available here; Dark is in force."*
+- **It needs a spike first.**
+  - Does `iced` give the setting: the freedesktop portal's `color-scheme` on Linux, the appearance
+    on macOS?
+  - If a dependency is needed, it goes through the licence gate and the advisory check like any
+    other.
+- **A change while Tekstide runs** follows within the same frame budget as `Ctrl+Alt+C`, or the
+  spike says it cannot.
+- **Check.**
+  - *Robust:* a platform that cannot tell is named, not guessed.
+  - *Safe:* no new dependency without the gate.
+
+### T5: theme files (the first data extension, RFC-082)
+
+- A theme is a TOML file of role colours, in the user's configuration directory, **never in a
+  project's folder.** It is offered in the picker by its name.
+- **It passes the same guard as a built-in theme.**
+  - A colour that fails is replaced by the base's, and named.
+  - A file that cannot be read is listed with the reason, and is not offered as if it worked.
+- **Check.**
+  - *Safe:* data only, from the user's own directory.
+  - *Not misunderstood:* a theme that was partly refused says so, by name.
+
+### T6: meaning is never carried by colour alone
+
+- **No theme can hide a trust state, a warning, or a pending approval.** Each is said in words, and
+  colour only repeats it.
+- **T0's inventory checks this.** A place where colour alone carries meaning is changed to words
+  before T1 ships.
+- This keeps Appendix A's rule for themes (§8.5: a theme must not *"hide trust state, warning
+  colors, or approval prompts"*) as a property of Tekstide, not a promise of each theme's author.
+
+## Order
+
+1. **T0,** with the inventory. It fixes U8 and D4.
+2. **T1 and T2.**
+3. **T3,** after D2.
+4. **T4,** after its spike.
+5. **T5,** with RFC-082's data-extension kind.
+
+## For the owner
+
+| | Decision | Recommended |
+|---|---|---|
+| D1 | Three built-in themes: dark (today's), light, and high-contrast at 7:1; today's default unchanged. | Yes |
+| D2 | Where the picker keeps the choice: (a) it writes `base` into the configuration file, preserving everything else, or (b) in Tekstide's own state. | (a), because the file stays the one place the theme is set |
+| D3 | The terminal's sixteen named colours are held to 4.5:1, except the background's own. | Yes |
+| D4 | U8 (terminal text on a light theme) is fixed by T0. If it should be fixed before the release under preparation, T0's terminal part moves into it. | Decide with the release (open list, D1) |

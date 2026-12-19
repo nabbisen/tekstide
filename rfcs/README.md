@@ -25,6 +25,8 @@ RFCs open for review.
 
 | RFC | Title | Status |
 | --- | --- | --- |
+| 083 | [Themes, And A Theme Switcher](./proposed/083-themes-and-a-theme-switcher.md) | **Proposed 2026-12-19** by the reviewer; the switcher was accepted in principle by the owner the same day |
+| 082 | [Extensions, And mimlys The First](./proposed/082-extensions-and-mimlys-the-first.md) | **Proposed 2026-12-19** by the reviewer, on the owner's direction of the same day |
 
 ## Accepted
 

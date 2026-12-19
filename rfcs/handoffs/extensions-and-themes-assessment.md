@@ -1,6 +1,6 @@
 ---
 title: "Extensions, and a theme switcher: where Tekstide stands, and what three other editors do"
-status: "**Assessment, 2026-12-19, by the reviewer,** on the owner's question. Not an RFC and not a plan. Nothing is scheduled. The two decisions are in `open-items-for-the-owner.md` (D6, D7)."
+status: "**Assessment, 2026-12-19, by the reviewer,** on the owner's question. **Superseded the same day by the owner's direction:** extensions start now, with mimlys the first (RFC-082), and the theme switcher is accepted (RFC-083). *Where an extension system would fit* below is withdrawn, and kept as the record."
 created: "2026-12-19"
 ---
 
@@ -56,6 +56,8 @@ The sources are in `.git-exclude/projects/refs-fn-extensions-plugins/`.
   outside the plugin security model?"*
 
 ## Where an extension system would fit
+
+**Withdrawn 2026-12-19: the owner denied *"not before 1.0"*.** The direction is RFC-082. The text below is kept as the record.
 
 **Not before 1.0, in my judgement.**
 - It is the largest new attack surface Tekstide could add, in a product defined by its trust
