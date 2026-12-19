@@ -1,0 +1,91 @@
+---
+title: "0.44.0 scoping"
+status: "**Proposed 2026-12-19 by the reviewer; awaiting the owner's authorisation.** Written against `main` at `105a6371`."
+target_milestone: "M14"
+created: "2026-12-19"
+---
+
+# Scoping 0.44.0
+
+## The recommendation
+
+**Cut 0.44.0 from what is on `main` now, with the housekeeping the owner asked for, and no new
+work.**
+- `0.43.0` shipped on 2026-12-05. Since then, 102 commits have landed, and everything they started
+  is finished and reviewed.
+- **Two security fixes for released versions are waiting for this release:**
+  - **a configured AI CLI could run in a Restricted project,** in every version from `0.12.0`
+    through `0.43.0` (review 741, on `main` since 2026-12-08);
+  - **Revoke Trust did nothing when the audit store could not be opened,** in every version from
+    `0.10.0` through `0.43.0` (review 742, on `main` since 2026-12-13).
+
+  Until a release ships them, users of `0.43.0` have both defects. That is the reason to cut now,
+  instead of waiting for more work.
+- **The scope is frozen at the commit the owner authorises.** Nothing new enters it until the
+  release is out. The owner's list stays on the list.
+
+## What it contains
+
+All of it is finished, reviewed, and written up in the `Unreleased` section of the changelog.
+
+| Work | Reviews | User-facing |
+|---|---|---|
+| **RFC-080:** cleanup that repeats until nothing is left; every quit runs it | the RFC-080 order | Fixed |
+| **RFC-081:** asking before quitting, `Cmd+Q` included; a project close asks only when it would lose something | 738, 744, 746–748 | Changed |
+| **741:** every agent run needs a trusted project | 741 | **Security** |
+| **742:** trust and *Decline Future Capture* survive a restart; Revoke Trust always works | 742 | **Security**, Fixed |
+| **743:** a dialog's text can be read to the end by keyboard | 743 | Fixed |
+| **739:** `nohup` and `disown` do not keep a job running after a close | 739 | Corrected |
+| **745:** `serde_json` and four withdrawn crates updated; state files read only up to a size | 745 | Changed, Dependencies |
+
+**Version: `0.44.0`.** `tekstide-core` has breaking changes (`ProjectNotTrusted` for exhaustive
+matches, and `grant_project_trust`'s signature). Before 1.0, a breaking change takes the minor
+version.
+
+**The title, for the owner to choose.** For example: *"0.44.0 - Asking Before Anything Is Lost"*.
+
+**What moves to `done/` with it:** RFC-080 and RFC-081. RFC-069 stays in `accepted/`, as it has
+since its D1 was withdrawn.
+
+## The order, once authorised
+
+1. **The scope is frozen** at the authorised commit.
+2. **The documentation audit, by the dev team.** It is a review request with nothing changed, read
+   against the frozen code. Its form is in [next-release-housekeeping.md](./next-release-housekeeping.md),
+   section 3.
+3. **My text, in one commit:**
+   - the audit's fixes;
+   - `ROADMAP.md`, restructured: where we are first, then what is next, then history;
+   - **the 0.44.0 section of `CHANGELOG.md` in Keep a Changelog form.** The `Unreleased` entries are
+     converted to the six standard headings, and the detail moves to the pages the bullets link to.
+     The released sections stay as they are (the owner's decision (a), 2026-12-19).
+4. **The release checklist, by the dev team,** as for `0.43.0`:
+   - the required gates;
+   - the package smoke;
+   - a green manual advisories run at the candidate;
+   - *The Book Against The Changelog*, on the tidied text;
+   - the standing watches;
+   - the release artifacts.
+
+   Then a candidate cut and its review.
+5. **Publishing and tagging,** as the checklist says. The release record closes RFC-080 and RFC-081.
+
+**Steps 2 and 3 are the cost of the housekeeping.** They add about two review rounds before the
+checklist starts. The owner asked for the housekeeping at this cut, and steps 2 and 3 do not change
+the product's code, so I recommend doing it here rather than delaying it a release.
+
+## What it does not contain
+
+- **New work.** The owner's list stays there, including:
+  - the blocked close question, whose *"Blocked by: 1 running process"* names something that does
+    not block a close;
+  - the record of an agent run left *running* after a quit;
+  - the macOS terminals' `/bin/sh`.
+- **The heat question** is not a release item. The dev team runs `tekstide`'s tests at four threads,
+  and the last three rounds peaked at 81.0–85.1 °C.
+
+## What the owner decides
+
+1. **Authorise this scope,** at `105a6371` or at the latest commit on the day.
+2. **Choose the release's title.**
+3. **Housekeeping in this release** (recommended), or in the next one, with 0.44.0 shipped sooner.
