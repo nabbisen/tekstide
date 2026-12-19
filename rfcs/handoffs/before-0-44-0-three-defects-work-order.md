@@ -108,3 +108,37 @@ published there.
 - **Not misunderstood:** a user's ordinary text is no longer called *control characters*. The guide
   stops offering an install that was never published.
 - **Clean:** each fix applies an existing rule where it was missed, rather than adding a mechanism.
+
+## Round 2, ordered 2026-12-20 (review 754)
+
+**A. Pastes: the twelve direction controls stay refused.**
+- **Now:** after item 1, Unicode's `Bidi_Control` characters pass as ordinary text. Through `0.43.0`
+  the byte rule refused all of them.
+- **Required:** `is_control_character` also returns true for exactly the `Bidi_Control` set:
+  U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069.
+  - Write the twelve out, with a comment naming the Unicode property. Add no dependency for it.
+  - The doc of `classify_paste` names the set, and says why: through `0.43.0` they were refused,
+    and an override can make a pasted command read differently from what the shell receives.
+  - **Nothing else changes:** U+200B–U+200D, U+2028 and U+2029 stay allowed.
+- **Tests:**
+  - each of the twelve is blocked, alone and inside Japanese and Latin text;
+  - an emoji sequence with U+200D passes, as do Arabic text with none of the twelve, and
+    Persian with U+200C;
+  - **the ablation:** the set removed, and the blocking test goes red.
+
+**B. A test for `handle_terminal_woke`'s `already_exited`** that fails when that change alone is
+reverted. Report the red under the ablation.
+
+**C. The AUR leftovers. They are yours: reviews 549, 561 and 667 record the `makepkg` runs.**
+- Delete the untracked build output under `packaging/aur/`, and the `.gitignore` lines for it,
+  together.
+- After that, `git status --porcelain --ignored packaging` shows nothing.
+- Correct the two stale comments: `crates/tekstide/src/main.rs:108, 111` and
+  `crates/tekstide/src/i18n/catalog.rs:6`.
+
+**Nothing else.** The text is mine. One review request for A to C, as round 2 of 754.
+
+**Checked against the owner's philosophy:** A keeps every protection `0.43.0` had against text that
+reads differently from what runs (*safe*). It uses a property Unicode defines, rather than a list
+of our own (*clean*). Its cost to Arabic and Hebrew text will be stated in the book (*not
+misunderstood*).
