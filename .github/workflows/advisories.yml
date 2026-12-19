@@ -1,21 +1,42 @@
-# Weekly security-advisory check of `Cargo.lock` (rfcs/handoffs/dependency-licence-gate.md, item 3).
+# Security-advisory check of the dependency set (rfcs/handoffs/dependency-advisories.md,
+# "2026-12-19 -- the advisory check is defined by its purpose, not by a timer").
 #
-# **Why this is not in the per-push gate.** The advisory database changes without any commit of
-# ours, so a per-push check would turn unrelated commits red. A red run here is a finding about the
-# dependencies, not about the last commit. The release checklist's own `cargo audit` gate stays.
+# Purpose: a release's dependencies carry no known vulnerability, and every unmaintained,
+# unsound or yanked finding is a register row with its reason.
+#
+# Runs when it has something to answer, never on a timer:
+#   - a push or pull request that changes the dependency set or this check (the paths below):
+#     a red belongs to that commit, which chose the crates;
+#   - the release candidate, dispatched by the release checklist: the release does not go
+#     until it is green;
+#   - a specific signal, dispatched by hand: an advisory naming a crate in our graph.
+#
+# Not in the per-push gate: the advisory database changes without any commit of ours, so an
+# unrelated commit would turn red.
 #
 # What fails it: any vulnerability; any unmaintained or unsound advisory, or yanked crate, that
-# `deny.toml` does not ignore by name; and an ignore entry that no longer matches anything. The
-# ignore list is `rfcs/handoffs/dependency-advisories.md`, one entry per row.
-#
-# GitHub disables scheduled workflows in a repository with no activity for 60 days.
+# `deny.toml` does not ignore by name; and an ignore entry that no longer matches anything.
 
 name: advisories
 
 on:
-  schedule:
-    # Mondays, 05:23 UTC. Not on the hour, where scheduled runs queue longest.
-    - cron: "23 5 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - "**/Cargo.toml"
+      - deny.toml
+      - .github/workflows/advisories.yml
+      - .github/scripts/install-cargo-deny.sh
+  pull_request:
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - "**/Cargo.toml"
+      - deny.toml
+      - .github/workflows/advisories.yml
+      - .github/scripts/install-cargo-deny.sh
   workflow_dispatch:
 
 permissions:

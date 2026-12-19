@@ -221,7 +221,9 @@ jobs:
 
   # The dependency licence gate (rfcs/handoffs/dependency-licence-gate.md). Deterministic: its
   # result changes only when `Cargo.lock` or `deny.toml` changes. Advisories are deliberately not
-  # here; `advisories.yml` runs them weekly. `deny.toml` holds the policy.
+  # here: the database changes without any commit of ours.
+  # `advisories.yml` runs them when the dependency set changes, and for each release candidate.
+  # `deny.toml` holds the policy.
   dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 10
