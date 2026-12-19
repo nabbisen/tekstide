@@ -7,7 +7,6 @@ use crate::domain::{TerminalKind, TerminalSession, TerminalStatus};
 use crate::project::recent::{RecentProject, RecentProjectState, Timestamp};
 use crate::project::root::ValidProjectRoot;
 use crate::project::{ProjectId, ProjectRuntimeSummary, WorkspaceTrust};
-use crate::security::RestrictedModeFeature;
 
 #[test]
 fn empty_project_board_has_first_run_state() {
@@ -61,20 +60,6 @@ fn project_rows_preserve_placeholder_field_shape_without_probing() {
     assert_eq!(row.trust_label, "Restricted");
     assert_eq!(row.security_mode_label, "Restricted Mode");
     assert!(row.restricted_mode);
-    assert_eq!(
-        row.blocked_automation_count,
-        u32::try_from(RestrictedModeFeature::ENFORCED.len()).unwrap(),
-        "response 274: must report what is actually enforced, not the whole reserved \
-         vocabulary"
-    );
-    assert_eq!(
-        row.blocked_automation_labels.len(),
-        RestrictedModeFeature::ENFORCED.len()
-    );
-    assert!(
-        row.blocked_automation_labels
-            .contains(&"workspace AI prompt loading".to_owned())
-    );
     assert_eq!(row.row_kind, BoardRowKind::ActiveSession);
 }
 
@@ -97,8 +82,6 @@ fn trusted_project_board_row_uses_security_policy_summary() {
     assert_eq!(row.trust_label, "Trusted");
     assert_eq!(row.security_mode_label, "Trusted Mode");
     assert!(!row.restricted_mode);
-    assert_eq!(row.blocked_automation_count, 0);
-    assert!(row.blocked_automation_labels.is_empty());
 }
 
 #[test]
@@ -136,7 +119,6 @@ fn restored_stale_recent_project_is_displayed_without_active_session() {
     assert_eq!(view_model.rows[0].trust_label, "Trusted");
     assert_eq!(view_model.rows[0].security_mode_label, "Trusted Mode");
     assert!(!view_model.rows[0].restricted_mode);
-    assert_eq!(view_model.rows[0].blocked_automation_labels.len(), 0);
     assert_eq!(view_model.rows[0].row_kind, BoardRowKind::RecentMissing);
 }
 

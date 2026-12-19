@@ -39,31 +39,16 @@ fn restricted_mode_blocks_workspace_local_automation_paths() {
     }
 }
 
+/// Review 752, item 2: the summary says the mode and nothing it does not do. It once also carried
+/// the list of nine "blocked features", which were not real; the list is gone, and the summary is
+/// the effective trust, whether it is Restricted, and the mode's label.
 #[test]
-fn restricted_mode_summary_exposes_ui_ready_blocked_feature_labels() {
+fn restricted_mode_summary_names_the_mode_and_lists_no_features() {
     let summary = RestrictedModeSummary::from_trust(WorkspaceTrust::Unknown);
 
     assert_eq!(summary.effective_trust, WorkspaceTrust::Restricted);
     assert!(summary.restricted_mode);
     assert_eq!(summary.mode_label, "Restricted Mode");
-    assert_eq!(
-        summary.blocked_features.len(),
-        RestrictedModeFeature::ENFORCED.len(),
-        "response 274: the summary must report what is actually enforced, not the whole \
-         reserved vocabulary -- WorkspaceConfigLoading has no production trigger yet and must \
-         not inflate this count"
-    );
-    assert!(
-        !summary
-            .blocked_features
-            .contains(&RestrictedModeFeature::WorkspaceConfigLoading),
-        "a reserved variant with no enforcement point must not appear in a user-facing count"
-    );
-    assert!(
-        summary
-            .blocked_feature_labels()
-            .contains(&"workspace AI prompt loading")
-    );
 }
 
 #[test]
@@ -79,7 +64,6 @@ fn trusted_workspace_allows_policy_checked_automation_paths() {
     assert_eq!(summary.effective_trust, WorkspaceTrust::Trusted);
     assert!(!summary.restricted_mode);
     assert_eq!(summary.mode_label, "Trusted Mode");
-    assert!(summary.blocked_features.is_empty());
 }
 
 #[test]

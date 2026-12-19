@@ -115,8 +115,6 @@ pub struct ProjectBoardRow {
     pub trust_label: String,
     pub security_mode_label: String,
     pub restricted_mode: bool,
-    pub blocked_automation_count: u32,
-    pub blocked_automation_labels: Vec<String>,
     pub branch_status: BranchDisplay,
     pub terminal_count: CountDisplay,
     pub agent_run_count: CountDisplay,
@@ -244,12 +242,6 @@ fn active_project_row(project: &ProjectSession) -> ProjectBoardRow {
         trust_label: project.trust_state().label().to_owned(),
         security_mode_label: security_summary.mode_label.to_owned(),
         restricted_mode: security_summary.restricted_mode,
-        blocked_automation_count: len_as_u32(security_summary.blocked_features.len()),
-        blocked_automation_labels: security_summary
-            .blocked_feature_labels()
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
         // RFC-030 PR-030-B/C, review 411 R-c: fed from the real
         // `ProjectGitSummary` now that something produces one, instead of
         // the hardcoded `Unavailable` that was true while nothing did.
@@ -333,12 +325,6 @@ fn recent_project_row(restored: &RestoredRecentProject) -> ProjectBoardRow {
         trust_label: trust_state.label().to_owned(),
         security_mode_label: security_summary.mode_label.to_owned(),
         restricted_mode: security_summary.restricted_mode,
-        blocked_automation_count: len_as_u32(security_summary.blocked_features.len()),
-        blocked_automation_labels: security_summary
-            .blocked_feature_labels()
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
         // RFC-030 PR-030-C, review 411 R-c: stays `Unavailable`,
         // deliberately -- a recent-but-unopened project has no
         // `ProjectSession`, hence no `ProjectGitSummary` to read a branch

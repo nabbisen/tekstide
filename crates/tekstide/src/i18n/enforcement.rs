@@ -166,13 +166,14 @@ const CORE_BLANKET_EXEMPT_FILES: &[&str] = &["shell.rs"];
 /// while enumerating this list by direct inspection rather than by
 /// scanning:**
 ///
-/// - **Site 4 is only partially live.** `ProjectBoardRow` has four
-///   fields (`trust_label`, `security_mode_label`, `availability_label`,
-///   `blocked_automation_labels`); `crates/tekstide/src/surface/board.rs`'s
+/// - **Site 4 is only partially live.** `ProjectBoardRow` has three
+///   fields of this kind (`trust_label`, `security_mode_label`,
+///   `availability_label`; a fourth, `blocked_automation_labels`, was
+///   removed in review 752); `crates/tekstide/src/surface/board.rs`'s
 ///   `row_lines` reads exactly one of them (`trust_label`). The other
-///   three are constructed but never rendered by the real GUI today --
+///   two are constructed but never rendered by the real GUI today --
 ///   `board.rs`'s own module doc slightly overstates this by grouping
-///   all four as "rendered as-is."
+///   them all as "rendered as-is."
 /// - **The literal that actually reaches a user is not in
 ///   `project_board.rs` at all.** For an *open* project, `trust_label`
 ///   is `project.trust_state().label()` --
@@ -666,11 +667,6 @@ fn generic_args() -> CatalogArgs<'static> {
         // needed for that one. `editor-save-all-outcome-row`'s `$path` and `$reason` reuse
         // `path`/`reason` above the same way `external-change-dialog-body` already does.
         .number("succeeded", 1u32)
-        // RFC-053 D7: `project-board-blocked-automation-names`'s list.
-        .untrusted(
-            "names",
-            &tekstide_core::text_safety::quote_untrusted("fixture blocked automation"),
-        )
         .untrusted(
             "message",
             &tekstide_core::text_safety::quote_untrusted("fixture error"),

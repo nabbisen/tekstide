@@ -21,8 +21,7 @@ use super::{
     main_area_key, main_area_label, modal_scrim_style, open_audit_store_recording_failure,
     open_real_audit_store, path_field_error_text, poll_approval_channels,
     project_board_audit_lines, project_board_configuration_lines, project_board_lines,
-    project_close_dialog_body, project_close_dialog_lines,
-    project_close_dialog_names_running_processes, project_close_dialog_path,
+    project_close_dialog_body, project_close_dialog_lines, project_close_dialog_path,
     project_close_dialog_reasons_line, project_close_dialog_shows_the_jobs_line,
     resolve_agent_run_state_dir, status_bar_summary, terminal_paste_refusal_text,
     terminated_outcome_and_session_confirmation, test_audit_state_dir,
@@ -800,6 +799,16 @@ fn change_review_empty_state_names_agent_runs_and_points_at_where_git_changes_sh
         !text.contains("in this project yet") || text.contains("No AI CLI run"),
         "a claim about the whole project is the defect: {text:?}"
     );
+    // Review 752, item 3: change sets live only in the project's session, which starts empty at
+    // every open, so the sentence says *since this project was opened* and that the list is not
+    // kept, never that no run has ever produced changes.
+    assert_eq!(
+        text,
+        "No AI CLI run has produced changes since this project was opened. This list is not kept \
+         when the project closes. Changes you made yourself are shown by the status bar and the \
+         file explorer."
+    );
+    assert!(!text.contains("yet"), "{text:?}");
 }
 
 /// D8: caveats follow content. With no entries the surface says it is
@@ -1122,6 +1131,56 @@ fn no_raw_color_construction_anywhere_in_the_crate() {
             path.display()
         );
     }
+}
+
+/// Review 752, item 2: **no production code names the reserved Restricted Mode vocabulary**
+/// (`RestrictedModeFeature`), in either crate, outside the file that defines it.
+///
+/// That is the fact the Project Board's *"9 blocked automations"* contradicted: none of the nine
+/// had a production trigger, so listing them told users Tekstide had language servers, plugins and
+/// tasks. The list is gone; **this test is what keeps it from coming back by another route**: any
+/// production line that names the type (to build a list, a count, a summary or a message) fails
+/// here. A feature that really uses the policy updates this test in the same change, and **its own
+/// RFC adds it to what users are told**. Comment lines and test files are not scanned.
+#[test]
+fn no_production_code_names_the_reserved_restricted_mode_vocabulary() {
+    let mut files = Vec::new();
+    collect_rs_files(&crate_src_dir(), &mut files);
+    collect_rs_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("tekstide-core")
+            .join("src"),
+        &mut files,
+    );
+    assert!(
+        files.len() > 100,
+        "the walk found too little: {}",
+        files.len()
+    );
+    let mut offenders = Vec::new();
+    for path in files {
+        let is_test_file = path
+            .components()
+            .any(|part| part.as_os_str() == "tests" || part.as_os_str() == "tests.rs");
+        let defines_it = path.ends_with(Path::new("tekstide-core").join("src").join("security.rs"));
+        if is_test_file || defines_it {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("scannable file must be readable");
+        for (index, line) in source.lines().enumerate() {
+            let code = line.trim_start();
+            if !code.starts_with("//") && code.contains("RestrictedModeFeature") {
+                offenders.push(format!("{}:{}", path.display(), index + 1));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "production code names RestrictedModeFeature, the reserved vocabulary no feature uses \
+         yet. Do not build anything a user reads from it. A feature that uses the policy updates \
+         this test, and its own RFC adds it to what users are told: {offenders:?}"
+    );
 }
 
 /// RFC-022's own explicit, non-optional constraint: "no bulk approval
@@ -16184,6 +16243,89 @@ fn project_close_dialog_reasons_line_uses_the_blocked_prefix_when_blocked() {
     );
 }
 
+/// Review 752, item 1: **a blocked modal with a running process and an unsaved file lists only the
+/// file.** The process never blocks a close; it is what a confirmed close would end.
+#[test]
+fn a_blocked_modal_with_a_running_process_and_an_unsaved_file_lists_only_the_file() {
+    let catalog = state_with(ApplicationShell::new()).catalog;
+    let mut modal = project_close_modal_fixture(
+        vec![
+            tekstide_core::close::CloseReason {
+                code: tekstide_core::close::CloseReasonCode::RunningProcess,
+                message: "1 running process".to_owned(),
+            },
+            tekstide_core::close::CloseReason {
+                code: tekstide_core::close::CloseReasonCode::DirtyFile,
+                message: "1 unsaved file".to_owned(),
+            },
+        ],
+        "/home/user/work/project",
+    );
+    modal.can_close = false;
+
+    let lines = super::project_close_dialog_lines(&catalog, &modal);
+
+    assert_eq!(lines.len(), 1, "one line, the blocked one: {lines:?}");
+    assert!(lines[0].starts_with("Blocked by:"), "{lines:?}");
+    assert!(lines[0].contains("1 unsaved file"), "{lines:?}");
+    assert!(
+        !lines[0].contains("running process"),
+        "a running process never blocks a close, so it is not listed as blocking: {lines:?}"
+    );
+}
+
+/// Review 752, item 1: **every reason the blocked dialog lists is one the predicate blocks on**,
+/// for every reason code, taken through the same function the predicate uses. A blocked modal is
+/// built with one reason of each code, and each listed message must be one `close_reason_blocks`
+/// accepts; each message the test left out must be one it refuses.
+#[test]
+fn every_reason_the_blocked_dialog_lists_is_one_the_predicate_blocks_on() {
+    use tekstide_core::close::{CloseReason, CloseReasonCode as Code};
+    let catalog = state_with(ApplicationShell::new()).catalog;
+    let codes = [
+        Code::RunningProcess,
+        Code::DirtyFile,
+        Code::PendingApproval,
+        Code::ReviewReadyChange,
+        Code::ProviderUnavailable,
+        Code::ProviderNotImplemented,
+        Code::ProviderUnknown,
+        Code::ProviderMissing,
+        Code::OtherKnownRisk,
+    ];
+    let reasons: Vec<CloseReason> = codes
+        .iter()
+        .enumerate()
+        .map(|(index, code)| CloseReason {
+            code: *code,
+            message: format!("reason-{index}"),
+        })
+        .collect();
+    let mut modal = project_close_modal_fixture(reasons.clone(), "/home/user/work/project");
+    modal.can_close = false;
+
+    let line = super::project_close_dialog_reasons_line(&catalog, &modal);
+
+    for reason in &reasons {
+        assert_eq!(
+            line.contains(&reason.message),
+            super::close_reason_blocks(reason),
+            "{:?} is listed exactly when the predicate blocks on it: {line:?}",
+            reason.code
+        );
+    }
+    // And the predicate and the whole-assessment check agree on each single reason.
+    for reason in &reasons {
+        let assessment = tekstide_core::close::CloseAssessment::NeedsConfirmation {
+            reasons: vec![reason.clone()],
+        };
+        assert_eq!(
+            super::close_assessment_blocked_by_more_than_running_processes(&assessment),
+            super::close_reason_blocks(reason)
+        );
+    }
+}
+
 /// RFC-081 slice E round 3: the lines the close dialog shows for one project's reading, built the
 /// way the close builds them (`assess_quit` over the one project, then the words of it).
 fn close_dialog_lines_of(reading: &tekstide_core::quit::ProjectQuitReading) -> Vec<String> {
@@ -16311,10 +16453,11 @@ fn the_close_dialog_with_nothing_to_name_keeps_the_reasons_line() {
     );
 }
 
-/// The blocked dialog is unchanged by round 3: the reasons line under "Blocked by:", whatever the
-/// words say.
+/// The blocked dialog is one line, under "Blocked by:", **listing only what blocks** whatever the
+/// words say (review 752, item 1). Round 3 pinned it listing a running process too, which was the
+/// defect: a running process never blocks a close.
 #[test]
-fn the_blocked_close_dialog_keeps_its_reasons_line_whatever_the_words_say() {
+fn the_blocked_close_dialog_lists_only_what_blocks_whatever_the_words_say() {
     let catalog = state_with(ApplicationShell::new()).catalog;
     let mut modal = project_close_modal_fixture(
         vec![
@@ -16336,7 +16479,7 @@ fn the_blocked_close_dialog_keeps_its_reasons_line_whatever_the_words_say() {
     );
     assert_eq!(
         project_close_dialog_lines(&catalog, &modal),
-        vec!["Blocked by: 1 running process, 1 unsaved file".to_owned()]
+        vec!["Blocked by: 1 unsaved file".to_owned()]
     );
 }
 
@@ -16411,51 +16554,38 @@ fn the_jobs_line_shows_when_a_terminal_ends() {
 fn the_jobs_line_is_not_shown_for_a_terminal_less_agent_run() {
     let modal = close_modal_for(&close_reading(0, 0, 1));
     assert!(
-        project_close_dialog_names_running_processes(&modal),
+        modal
+            .reasons
+            .iter()
+            .any(|reason| reason.code == tekstide_core::close::CloseReasonCode::RunningProcess),
         "test precondition: the old condition (a running-process reason) is true here"
     );
     assert!(!project_close_dialog_shows_the_jobs_line(&modal));
 }
 
-/// The blocked dialog keeps the old condition: this round does not change it.
+/// Review 752, item 1: **a blocked dialog never shows the jobs line**, whatever its reasons name:
+/// it says what a close ends, and a blocked close ends nothing. Checked for each of the readings
+/// that make the line show on a close that can go ahead, and with a running process among the
+/// reasons, which was the old condition.
 #[test]
-fn the_blocked_dialog_keeps_the_jobs_line_condition_it_had() {
-    let mut modal = close_modal_for(&close_reading(0, 0, 1));
-    modal.can_close = false;
-    assert!(project_close_dialog_shows_the_jobs_line(&modal));
-}
-
-/// RFC-043 D1 + RFC-034 D4's rule: a close that names a running process
-/// as a reason to confirm must also say, before the click, that
-/// anything that process started ends too.
-#[test]
-fn project_close_dialog_names_running_processes_is_true_when_a_process_reason_is_present() {
-    let modal = project_close_modal_fixture(
-        vec![tekstide_core::close::CloseReason {
-            code: tekstide_core::close::CloseReasonCode::RunningProcess,
-            message: "1 running process".to_owned(),
-        }],
-        "/home/user/work/project",
-    );
-
-    assert!(project_close_dialog_names_running_processes(&modal));
-}
-
-/// The negative control: a close whose only reason is a dirty file has
-/// no running process to disclose anything about, so this must stay
-/// `false` -- not shown unconditionally regardless of what the real
-/// reasons are.
-#[test]
-fn project_close_dialog_names_running_processes_is_false_without_a_process_reason() {
-    let modal = project_close_modal_fixture(
-        vec![tekstide_core::close::CloseReason {
-            code: tekstide_core::close::CloseReasonCode::DirtyFile,
-            message: "1 unsaved file".to_owned(),
-        }],
-        "/home/user/work/project",
-    );
-
-    assert!(!project_close_dialog_names_running_processes(&modal));
+fn a_blocked_dialog_never_shows_the_jobs_line() {
+    for reading in [
+        close_reading(0, 1, 0),
+        close_reading(1, 1, 0),
+        close_reading(0, 1, 2),
+        close_reading(0, 0, 1),
+    ] {
+        let mut modal = close_modal_for(&reading);
+        assert!(
+            modal
+                .reasons
+                .iter()
+                .any(|reason| reason.code == tekstide_core::close::CloseReasonCode::RunningProcess),
+            "test precondition: a running process is among the reasons"
+        );
+        modal.can_close = false;
+        assert!(!project_close_dialog_shows_the_jobs_line(&modal));
+    }
 }
 
 fn terminated_and_confirmed_events(

@@ -1,5 +1,19 @@
 use crate::domain::{AgentCompatibilityLevel, TerminalKind, WorkspaceTrust};
 
+/// **The policy a future feature is held to in Restricted Mode, and nothing more.**
+///
+/// **No feature in Tekstide uses this vocabulary yet.** None of these variants is named by any
+/// production code outside this file, `assess_restricted_mode_feature` has no production caller, and
+/// none of them has a production trigger. What Restricted Mode refuses today is one thing: an AI
+/// CLI run does not start (`agent/launch.rs`).
+///
+/// So **nothing here is ever shown to a user as what Tekstide refuses.** The Project Board once did
+/// (*"9 blocked automations"*, with their names, from `0.1.0` and `0.23.0`), and it was untrue
+/// (review 752, item 2); the list, the count and the summary that fed them are gone. When a
+/// feature does use this policy, **its own RFC adds it to what users are told**, in the same change
+/// that makes the claim true. `tekstide`'s `shell::tests::
+/// no_production_code_names_the_reserved_restricted_mode_vocabulary` fails until that change
+/// updates it, deliberately.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RestrictedModeFeature {
     AutomaticLspStartup,
@@ -27,15 +41,10 @@ pub enum RestrictedModeFeature {
 }
 
 impl RestrictedModeFeature {
-    /// The full reserved vocabulary, including variants with no real
-    /// production trigger yet (`WorkspaceConfigLoading`). Use this to
-    /// test the *policy function* exhaustively -- `assess_restricted_mode_feature`
-    /// must correctly block every variant if it is ever checked,
-    /// reserved or not. Do **not** use this to build anything a user
-    /// reads as a count of what Tekstide is *currently doing* -- see
-    /// [`Self::ENFORCED`] and response 274's own finding, which is
-    /// exactly this mistake: the Project Board told a real user "ten
-    /// automations are blocked" when only nine were.
+    /// The full reserved vocabulary. Use this to test the *policy function*
+    /// exhaustively: `assess_restricted_mode_feature` must correctly block every variant if it
+    /// is ever checked. **Never build anything a user reads from it**: it lists what a future
+    /// feature may be held to, not what Tekstide does (see the type's own doc, and review 752).
     pub const ALL: [Self; 10] = [
         Self::AutomaticLspStartup,
         Self::WorkspaceAiProfileLoading,
@@ -47,26 +56,6 @@ impl RestrictedModeFeature {
         Self::WorkspaceCommandPaletteEntry,
         Self::BackgroundProjectAutomation,
         Self::WorkspaceConfigLoading,
-    ];
-
-    /// [`Self::ALL`] minus every variant with no real production trigger
-    /// yet -- currently just `WorkspaceConfigLoading`. Use this for
-    /// anything a user reads as what Tekstide is *actually enforcing*
-    /// (`RestrictedModeSummary::from_trust`'s own `blocked_features`,
-    /// and any count derived from it). A reserved variant joins
-    /// [`Self::ALL`] the moment it lands so the exhaustive policy-function
-    /// tests cover it, but must not join a user-facing count until the
-    /// production trigger that makes the claim true also lands.
-    pub const ENFORCED: [Self; 9] = [
-        Self::AutomaticLspStartup,
-        Self::WorkspaceAiProfileLoading,
-        Self::WorkspaceAiPromptLoading,
-        Self::WorkspaceEnvironmentLoading,
-        Self::WorkspacePluginLoading,
-        Self::AutomaticTaskExecution,
-        Self::TekstideInitiatedGitHook,
-        Self::WorkspaceCommandPaletteEntry,
-        Self::BackgroundProjectAutomation,
     ];
 
     pub fn label(self) -> &'static str {
@@ -128,24 +117,12 @@ pub struct RestrictedModeSummary {
     pub effective_trust: WorkspaceTrust,
     pub restricted_mode: bool,
     pub mode_label: &'static str,
-    pub blocked_features: Vec<RestrictedModeFeature>,
 }
 
 impl RestrictedModeSummary {
     pub fn from_trust(trust: WorkspaceTrust) -> Self {
         let effective_trust = effective_workspace_trust(trust);
         let restricted_mode = effective_trust == WorkspaceTrust::Restricted;
-        let blocked_features = if restricted_mode {
-            // Response 274: `ENFORCED`, not `ALL` -- this summary feeds
-            // a real, user-visible count (the Project Board's "blocked
-            // automation: N"), and a reserved vocabulary entry with no
-            // production trigger yet must not inflate what Tekstide
-            // claims it is doing.
-            RestrictedModeFeature::ENFORCED.to_vec()
-        } else {
-            Vec::new()
-        };
-
         Self {
             effective_trust,
             restricted_mode,
@@ -154,15 +131,7 @@ impl RestrictedModeSummary {
             } else {
                 "Trusted Mode"
             },
-            blocked_features,
         }
-    }
-
-    pub fn blocked_feature_labels(&self) -> Vec<&'static str> {
-        self.blocked_features
-            .iter()
-            .map(|feature| feature.label())
-            .collect()
     }
 }
 

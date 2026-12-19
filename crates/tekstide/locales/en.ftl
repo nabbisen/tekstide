@@ -14,39 +14,23 @@
 app-title = Tekstide
 project-board-title = Project Board
 
-# RFC-016 PR-016-D: proves both pluralization and interpolation through
-# one realistic key, modeled on `shell::render_text`'s real "blocked
-# automation: N" field (response 123/124's own example of why PR-016-D
-# unblocks RFC-015 PR-015-D). The selector doubles as the response's
-# design constraint made concrete: `$count` may be a genuine number
-# (plural-category selection applies) or one of `CountDisplay`'s three
-# non-numeric states, expressed as literal string variants alongside the
-# plural ones -- the same interpolation argument, the same key, no
-# second API. `CountDisplay::label()` itself is not called from here;
-# this key only proves the catalog CAN express all four shapes, per
-# response 123/124's explicit "record it, do not solve it in PR-016-D."
-#
-# `[one]` and `*[other]` deliberately use distinct wording (singular
-# "automation" vs. plural "automations"), not the same shape with a
-# number spliced in -- response 125 Required 2: identical branches made
-# `plural_categories_apply_for_english_too_with_its_simpler_one_other_split`
-# pass even with the `[one]` variant deleted entirely, proving nothing
-# about plural selection despite the test's name.
-blocked-automation-count = { $count ->
-    [not_implemented] blocked automation: not implemented
-    [unavailable] blocked automation: not available
-    [unknown] blocked automation: unknown
-    [one] {$count} blocked automation
-   *[other] {$count} blocked automations
-}
+# RFC-016 PR-016-D: pluralization and interpolation are proved through one realistic key,
+# `project-board-terminal-count` below (the proof used to be `blocked-automation-count`, removed
+# in review 752 with the list it counted). The selector is the design constraint made concrete:
+# `$count` may be a genuine number (plural-category selection applies) or one of `CountDisplay`'s
+# three non-numeric states, expressed as literal string variants alongside the plural ones -- the
+# same interpolation argument, the same key, no second API. `[one]` and `*[other]` deliberately
+# use distinct wording ("terminal" vs. "terminals"), not the same shape with a number spliced in
+# (response 125 Required 2).
 
-# RFC-053 D7: `project-board-blocked-automation-names` names what is
-# blocked, from the labels `RestrictedModeSummary` already carries -- a
-# bare count is not actionable (REQ-NOTIFY-003).
-project-board-blocked-automation-names = blocked: { $names }
+# Review 752, item 2: what Restricted Mode refuses, said once on a Restricted project's row. It
+# replaced `blocked-automation-count` and `project-board-blocked-automation-names`, which counted
+# and named nine automations Tekstide does not have. It is the one thing Restricted Mode refuses
+# today: an AI CLI run does not start (`agent/launch.rs`). A Trusted row shows nothing here.
+project-board-restricted-refusal = No AI CLI run starts until you grant trust.
 
 # RFC-015 PR-015-B: `status-bar-summary` covers both the two possible
-# routes (a literal-variant selector, exactly `blocked-automation-count`'s
+# routes (a literal-variant selector, exactly `project-board-terminal-count`'s
 # non-numeric branches) and a genuine plural count in one lookup, per
 # the same one-key pattern PR-016-D established.
 #
@@ -198,7 +182,7 @@ project-board-path-field-error = { $reason ->
    *[symlink-ambiguous] Couldn't open { $path } — its real location through a symlink is ambiguous.
 }
 
-# Every `project-board-*-count` key below shares `blocked-automation-count`'s
+# Every `project-board-*-count` key below shares one
 # vocabulary for `CountDisplay`'s three non-numeric states
 # (`not_implemented`/`unavailable`/`unknown`) -- learned once, reused
 # everywhere a `CountDisplay` needs a selector. `CountDisplay::label()` is
@@ -1206,7 +1190,11 @@ change-review-empty = No active project.
 # RFC-053 D4: an empty state says what it is empty *of*. This surface
 # holds agent-generated change sets, not the project's Git changes, which
 # the status bar and the explorer's badges already show.
-change-review-no-changes-yet = No AI CLI run has produced changes in this project yet. Changes you made yourself are shown by the status bar and the file explorer.
+# Review 752, item 3: it also says *since when*. Change sets live only in the project's session
+# (`session.rs`), which starts empty at every open, so after a project is reopened a run's changes
+# are not here. "yet" claimed that none had ever been made; "since this project was opened" is
+# what is true.
+change-review-no-changes-yet = No AI CLI run has produced changes since this project was opened. This list is not kept when the project closes. Changes you made yourself are shown by the status bar and the file explorer.
 change-review-heading = Change Review
 # The RFC's own required, non-optional disclosure -- stated on the
 # surface itself, not only in documentation, every time this surface

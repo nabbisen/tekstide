@@ -201,15 +201,15 @@ fn plural_categories_differ_correctly_for_polish() {
     let cat = Catalog::resolve(preference);
 
     let one = cat.get_with_args(
-        "blocked-automation-count",
+        "project-board-terminal-count",
         &CatalogArgs::new().number("count", 1u32),
     );
     let few = cat.get_with_args(
-        "blocked-automation-count",
+        "project-board-terminal-count",
         &CatalogArgs::new().number("count", 3u32),
     );
     let many = cat.get_with_args(
-        "blocked-automation-count",
+        "project-board-terminal-count",
         &CatalogArgs::new().number("count", 5u32),
     );
 
@@ -225,9 +225,9 @@ fn plural_categories_differ_correctly_for_polish() {
         one, many,
         "Polish 'one' and 'many' must use different word forms"
     );
-    assert!(one.contains("zablokowana automatyzacja"));
-    assert!(few.contains("zablokowane automatyzacje"));
-    assert!(many.contains("zablokowanych automatyzacji"));
+    assert!(one.ends_with(" terminal"), "{one:?}");
+    assert!(few.ends_with(" terminale"), "{few:?}");
+    assert!(many.ends_with(" terminali"), "{many:?}");
 }
 
 /// English's simpler one/other categories are still real categories,
@@ -250,16 +250,16 @@ fn plural_categories_apply_for_english_too_with_its_simpler_one_other_split() {
     assert_eq!(cat.resolved_locale(), "en");
 
     let one = cat.get_with_args(
-        "blocked-automation-count",
+        "project-board-terminal-count",
         &CatalogArgs::new().number("count", 1u32),
     );
-    assert_eq!(one, "\u{2068}1\u{2069} blocked automation");
+    assert_eq!(one, "\u{2068}1\u{2069} terminal");
 
     let other = cat.get_with_args(
-        "blocked-automation-count",
+        "project-board-terminal-count",
         &CatalogArgs::new().number("count", 9u32),
     );
-    assert_eq!(other, "\u{2068}9\u{2069} blocked automations");
+    assert_eq!(other, "\u{2068}9\u{2069} terminals");
 }
 
 /// The design constraint from response 123/124: a `CountDisplay`-shaped
@@ -284,19 +284,19 @@ fn interpolation_expresses_every_count_display_state_through_one_key() {
 
     assert_eq!(
         cat.get_with_args(
-            "blocked-automation-count",
+            "project-board-terminal-count",
             &CatalogArgs::new().number("count", 9u32)
         ),
-        "\u{2068}9\u{2069} blocked automations"
+        "\u{2068}9\u{2069} terminals"
     );
 
     for (state, expected) in [
-        ("not_implemented", "blocked automation: not implemented"),
-        ("unavailable", "blocked automation: not available"),
-        ("unknown", "blocked automation: unknown"),
+        ("not_implemented", "terminals: not implemented"),
+        ("unavailable", "terminals: not available"),
+        ("unknown", "terminals: unknown"),
     ] {
         let rendered = cat.get_with_args(
-            "blocked-automation-count",
+            "project-board-terminal-count",
             &CatalogArgs::new().trusted_symbol("count", state),
         );
         assert_eq!(rendered, expected);

@@ -37,8 +37,10 @@
 //!   String`) is also routed through the catalog, via
 //!   [`attention_symbol`], for the same reason: the enum is available,
 //!   so there is no reason to fall back to core's pre-baked English.
-//! - `blocked_automation_labels` are shown by name (RFC-053 D7), after the
-//!   count, through `project-board-blocked-automation-names`.
+//! - A **Restricted** row says what Restricted Mode refuses, in one sentence, through
+//!   `project-board-restricted-refusal` (review 752, item 2): *no AI CLI run starts until you
+//!   grant trust*. That is the one thing it refuses. The board used to count and name nine
+//!   "blocked automations", none of which exists in Tekstide, and that list is gone.
 //! - `trust_label`, `security_mode_label`, `availability_label` have **no
 //!   underlying enum exposed** in
 //!   `ProjectBoardRow` -- only a pre-rendered `String` from
@@ -358,11 +360,10 @@ pub(crate) struct RowSections {
     pub(crate) path: String,
     /// Trust, branch, attention: the state of the project, one badge each.
     pub(crate) state: Vec<String>,
-    /// Terminals, agent runs, approvals, reviews, unsaved files, and the
-    /// blocked-automation count when there is one: one badge each.
+    /// Terminals, agent runs, approvals, reviews and unsaved files: one badge each.
     pub(crate) counts: Vec<String>,
-    /// "blocked: automatic LSP startup, ...", when there are any.
-    pub(crate) blocked_names: Option<String>,
+    /// What Restricted Mode refuses, for a Restricted row; `None` for a Trusted one.
+    pub(crate) refusal: Option<String>,
 }
 
 /// Whether a count is a fact. `Unavailable`, `NotImplemented` and `Unknown`
@@ -372,21 +373,13 @@ fn count_is_known(count: CountDisplay) -> bool {
     matches!(count, CountDisplay::KnownCount(_))
 }
 
-/// `highlighted` decides whether the blocked-automation **names** are shown:
-/// the list is the same for every Restricted project, which is every project
-/// by default, so it was the same sentence repeated on every card (review 424,
-/// B2). It is shown on the card the keyboard is on -- the count stays on every
-/// card -- so what is blocked is always one key press away and never silently
-/// absent (`REQ-NOTIFY-003`).
-///
 /// **A project that is not open says so once** instead of five "unknown"
 /// badges: it has no session to count, so its counts, its attention word and
 /// an unavailable branch are left out, and one badge says why.
-pub(crate) fn row_sections(
-    row: &ProjectBoardRow,
-    catalog: &Catalog,
-    highlighted: bool,
-) -> RowSections {
+///
+/// **A Restricted row** carries the one sentence about what Restricted Mode refuses, on every
+/// such card (review 752, item 2). It replaced the count and the names of nine automations.
+pub(crate) fn row_sections(row: &ProjectBoardRow, catalog: &Catalog) -> RowSections {
     let mut lines = row_lines(row, catalog).into_iter();
     let name = lines.next().unwrap_or_default();
     let path = lines.next().unwrap_or_default();
@@ -394,25 +387,16 @@ pub(crate) fn row_sections(
     let branch = lines.next().unwrap_or_default();
     let counts: Vec<String> = lines.by_ref().take(5).collect();
     let attention = lines.next().unwrap_or_default();
-    let rest: Vec<String> = lines.collect();
-    // `row_lines` appends the blocked count, then (if any) the names.
-    let (blocked, blocked_names) = match rest.len() {
-        0 => (None, None),
-        1 if row.blocked_automation_labels.is_empty() => (rest.first().cloned(), None),
-        1 => (None, rest.first().cloned()),
-        _ => (rest.first().cloned(), rest.get(1).cloned()),
-    };
-    let blocked_names = blocked_names.filter(|_| highlighted);
+    // `row_lines` appends the refusal sentence, for a Restricted row, and nothing else.
+    let refusal = lines.next();
 
     if row.row_kind == BoardRowKind::ActiveSession {
-        let mut counts = counts;
-        counts.extend(blocked);
         return RowSections {
             name,
             path,
             state: vec![trust, branch, attention],
             counts,
-            blocked_names,
+            refusal,
         };
     }
 
@@ -435,7 +419,6 @@ pub(crate) fn row_sections(
             .filter(|(_, count)| count_is_known(*count))
             .map(|(line, _)| line),
     );
-    shown.extend(blocked);
     let mut state = vec![trust];
     if matches!(
         row.branch_status,
@@ -448,7 +431,7 @@ pub(crate) fn row_sections(
         path,
         state,
         counts: shown,
-        blocked_names,
+        refusal,
     }
 }
 
@@ -524,7 +507,7 @@ fn row_view<'a, Message: 'a + Clone>(
     highlighted: bool,
     open_message: Option<Message>,
 ) -> Element<'a, Message> {
-    let sections = row_sections(row, catalog, highlighted);
+    let sections = row_sections(row, catalog);
     let marker = if highlighted { "> " } else { "  " };
 
     // The name is the heading: larger and bold. Everything under it is
@@ -538,8 +521,8 @@ fn row_view<'a, Message: 'a + Clone>(
         badges(sections.state, theme, attention_stands_out(row.attention)),
         badges(sections.counts, theme, false),
     ];
-    if let Some(names) = sections.blocked_names {
-        column_items.push(text(names).size(theme.font_size_status()).into());
+    if let Some(refusal) = sections.refusal {
+        column_items.push(text(refusal).size(theme.font_size_status()).into());
     }
 
     // RFC-038 PR-038-D: a real, clickable "Open" button on every
@@ -643,25 +626,10 @@ pub(crate) fn row_lines(row: &ProjectBoardRow, catalog: &Catalog) -> Vec<String>
         ),
     ];
 
-    if row.blocked_automation_count > 0 {
-        lines.push(catalog.get_with_args(
-            "blocked-automation-count",
-            &CatalogArgs::new().number("count", row.blocked_automation_count),
-        ));
-    }
-    // RFC-053 D7: name what is blocked, from the labels the model already
-    // carries (REQ-NOTIFY-003 -- a bare count is not actionable). The
-    // labels are a fixed, trusted set, but `CatalogArgs` has no
-    // runtime-string trusted argument (`trusted_symbol` is `&'static str`
-    // only), so they go through `untrusted` -- `quote_untrusted` on plain
-    // ASCII adds only invisible isolate marks, and this keeps the string
-    // in the catalog rather than concatenated in Rust.
-    if !row.blocked_automation_labels.is_empty() {
-        let names = text_safety::quote_untrusted(&row.blocked_automation_labels.join(", "));
-        lines.push(catalog.get_with_args(
-            "project-board-blocked-automation-names",
-            &CatalogArgs::new().untrusted("names", &names),
-        ));
+    // Review 752, item 2: what Restricted Mode refuses, said once, in place of the count and the
+    // names of nine automations Tekstide does not have. A Trusted row shows nothing here.
+    if row.restricted_mode {
+        lines.push(catalog.get("project-board-restricted-refusal"));
     }
 
     lines
@@ -690,9 +658,8 @@ pub(crate) fn highlighted_row_lines(
 }
 
 /// The symbolic literal-variant names every `CountDisplay`-shaped
-/// catalog key selects on -- shared across `blocked-automation-count`
-/// (PR-016-D) and every `project-board-*-count` key here, so a reader
-/// learns the vocabulary once.
+/// catalog key selects on -- shared across every `project-board-*-count`
+/// key here, so a reader learns the vocabulary once.
 fn count_display_args<'a>(
     args: CatalogArgs<'a>,
     name: &'a str,

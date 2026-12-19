@@ -6601,11 +6601,19 @@ fn close_assessment_blocked_by_more_than_running_processes(
 ) -> bool {
     match assessment {
         tekstide_core::close::CloseAssessment::SafeToClose => false,
-        tekstide_core::close::CloseAssessment::NeedsConfirmation { reasons } => reasons
-            .iter()
-            .any(|reason| reason.code != tekstide_core::close::CloseReasonCode::RunningProcess),
+        tekstide_core::close::CloseAssessment::NeedsConfirmation { reasons } => {
+            reasons.iter().any(close_reason_blocks)
+        }
         tekstide_core::close::CloseAssessment::UnsupportedOrUnknown { .. } => true,
     }
+}
+
+/// **The one test of whether a close reason blocks the close.** Every reason but a live process
+/// does: confirming ends a process, and ends nothing else (RFC-066 D1). The check above and the
+/// blocked dialog's *"Blocked by:"* line both use this function, so the dialog can list only what
+/// the predicate blocks on, and the two cannot drift apart (review 752, item 1).
+fn close_reason_blocks(reason: &tekstide_core::close::CloseReason) -> bool {
+    reason.code != tekstide_core::close::CloseReasonCode::RunningProcess
 }
 
 /// RFC-043 PR-043-C: the one place `terminate_project_live_work` reads
@@ -17527,10 +17535,15 @@ fn project_close_dialog_body(catalog: &Catalog, modal: &ProjectCloseModal) -> St
 /// is only ever true when the close is actually going ahead -- on the blocked path these are
 /// the reason nothing is going ahead, not a consequence of something that is, so the reused
 /// prefix asserted the opposite of the blocked title two lines above it.
+///
+/// **Review 752, item 1: the blocked line lists exactly the reasons that block**
+/// ([`close_reason_blocks`]), never a running process, which never blocks a close: it is what a
+/// confirmed close would end. A close that can go ahead lists them all, as before.
 fn project_close_dialog_reasons_line(catalog: &Catalog, modal: &ProjectCloseModal) -> String {
     let joined = modal
         .reasons
         .iter()
+        .filter(|reason| modal.can_close || close_reason_blocks(reason))
         .map(|reason| reason.message.as_str())
         .collect::<Vec<_>>()
         .join(", ");
@@ -17548,9 +17561,9 @@ fn project_close_dialog_reasons_line(catalog: &Catalog, modal: &ProjectCloseModa
 /// predicate (`quit-dialog-busy-terminals`, `quit-dialog-agent-runs`; each only when its count is
 /// not 0), then what ends, by what it is: *"This will end: 2 terminals"*.
 ///
-/// **The blocked dialog is unchanged** (it lists `assess_close`'s reasons under *"Blocked by:"*;
-/// RFC-066's dialog, on the owner's list). So is a close that can go ahead and has no terminal or
-/// agent run to name, which keeps the reasons line rather than say *"This will end:"* with nothing
+/// **The blocked dialog** lists, under *"Blocked by:"*, exactly the reasons that block
+/// ([`close_reason_blocks`]; review 752, item 1). **A close that can go ahead and has no terminal
+/// or agent run to name** keeps the reasons line, rather than say *"This will end:"* with nothing
 /// after it.
 fn project_close_dialog_lines(catalog: &Catalog, modal: &ProjectCloseModal) -> Vec<String> {
     if !modal.can_close {
@@ -17592,31 +17605,13 @@ fn project_close_dialog_lines(catalog: &Catalog, modal: &ProjectCloseModal) -> V
     lines
 }
 
-/// RFC-043 D1 + RFC-034 D4's rule ("say it before the click, while the
-/// control is live," not only after in a confirmation modal or as an
-/// explanation for withdrawn controls): whether this close names at
-/// least one live process as a reason to confirm -- the condition for
-/// showing [`project_close_dialog_view`]'s extra disclosure line, since
-/// a close with only, say, a dirty file has nothing this line would be
-/// true about.
-fn project_close_dialog_names_running_processes(modal: &ProjectCloseModal) -> bool {
-    modal
-        .reasons
-        .iter()
-        .any(|reason| reason.code == tekstide_core::close::CloseReasonCode::RunningProcess)
-}
-
 /// Whether the dialog shows the line *"Backgrounded jobs end too, including jobs run with nohup or
-/// disown."* RFC-081 slice E round 4 (review 748): **a close that can go ahead shows it only when at
-/// least one terminal ends**, the `This will end:` terminal count above 0. A terminal-less agent run
-/// has no jobs of that kind, and says nothing of them. The blocked dialog is unchanged and keeps
-/// [`project_close_dialog_names_running_processes`].
+/// disown."* It says what a close ends, so **only a close that can go ahead shows it, and only when
+/// at least one terminal ends** (RFC-081 slice E round 4, review 748: a terminal-less agent run has
+/// no jobs of that kind). **The blocked dialog never shows it** (review 752, item 1): a blocked
+/// close ends nothing.
 fn project_close_dialog_shows_the_jobs_line(modal: &ProjectCloseModal) -> bool {
-    if modal.can_close {
-        modal.words.ending_terminals > 0
-    } else {
-        project_close_dialog_names_running_processes(modal)
-    }
+    modal.can_close && modal.words.ending_terminals > 0
 }
 
 fn project_close_dialog_view<'a>(
@@ -17661,7 +17656,7 @@ fn project_close_dialog_view<'a>(
     );
     // RFC-043 D1 + RFC-034 D4: named here, before the `Close` button
     // below is ever pressed, not only after in a toast or a changed
-    // status line -- see `project_close_dialog_names_running_processes`'s
+    // status line -- see `project_close_dialog_shows_the_jobs_line`'s
     // own doc for why this is conditional rather than always shown.
     if project_close_dialog_shows_the_jobs_line(modal) {
         lines.push(

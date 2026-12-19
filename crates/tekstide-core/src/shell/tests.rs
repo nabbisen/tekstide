@@ -189,10 +189,17 @@ fn populated_project_board_renders_not_implemented_branch_status_without_process
     assert!(rendered.contains("branch/status: not implemented"));
     assert!(rendered.contains("trust: Restricted"));
     assert!(rendered.contains("security: Restricted Mode"));
-    assert!(rendered.contains(&format!(
-        "blocked automation: {}",
-        RestrictedModeFeature::ENFORCED.len()
-    )));
+    // Review 752, item 2: the text summary no longer carries a blocked-automation count, and no
+    // part of it names anything from the reserved Restricted Mode vocabulary.
+    assert!(!rendered.contains("blocked automation"), "{rendered}");
+    let lowered = rendered.to_lowercase();
+    for feature in RestrictedModeFeature::ALL {
+        assert!(
+            !lowered.contains(&feature.label().to_lowercase()),
+            "the text summary names a feature Tekstide does not have: {:?} in {rendered}",
+            feature.label()
+        );
+    }
 }
 
 #[test]

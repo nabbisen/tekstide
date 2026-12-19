@@ -94,7 +94,7 @@
 //! *same* variable -- so a caller with a `tekstide_core::project_board::
 //! CountDisplay`-shaped value (`KnownCount(u32)` plus three non-numeric
 //! states) has exactly one lookup to make, not two. See
-//! `locales/en.ftl`'s `blocked-automation-count` key for the pattern.
+//! `locales/en.ftl`'s `project-board-terminal-count` key for the pattern.
 
 mod catalog;
 

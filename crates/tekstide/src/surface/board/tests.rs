@@ -28,8 +28,6 @@ fn baseline_row() -> ProjectBoardRow {
         trust_label: "Trusted".to_string(),
         security_mode_label: "Full Access".to_string(),
         restricted_mode: false,
-        blocked_automation_count: 0,
-        blocked_automation_labels: Vec::new(),
         branch_status: BranchDisplay::Unavailable,
         terminal_count: CountDisplay::Unavailable,
         agent_run_count: CountDisplay::Unavailable,
@@ -254,38 +252,78 @@ fn an_ordinary_project_name_renders_unescaped() {
     assert!(!rendered[1].contains("<U+"));
 }
 
-/// `blocked_automation_count` reuses PR-016-D's own key -- proven with a
-/// nonzero count (the zero case is deliberately omitted from the row
-/// entirely, see `board::row_lines`, so there is nothing to render when
-/// there is nothing blocked).
+/// Review 752, item 2: **a Restricted row says what Restricted Mode refuses**, in one sentence, in
+/// place of the count and the names of nine automations; **a Trusted row shows nothing there.**
 #[test]
-fn a_nonzero_blocked_automation_count_reuses_the_pr_016_d_key() {
+fn a_restricted_row_says_what_it_refuses_and_a_trusted_row_says_nothing() {
     let catalog = real_catalog();
-    let mut row = baseline_row();
-    row.blocked_automation_count = 3;
-    let rendered = row_lines(&row, &catalog);
-    assert!(
-        rendered
+    let sentence = "No AI CLI run starts until you grant trust.";
+
+    let mut restricted = baseline_row();
+    restricted.restricted_mode = true;
+    let lines = row_lines(&restricted, &catalog);
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(sentence),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines
             .iter()
-            .any(|line| line.contains("blocked automations")),
-        "expected the shared blocked-automation-count key's plural wording: {rendered:?}"
+            .filter(|line| line.as_str() == sentence)
+            .count(),
+        1,
+        "said once: {lines:?}"
+    );
+
+    let trusted = baseline_row();
+    assert!(!trusted.restricted_mode, "test precondition");
+    let lines = row_lines(&trusted, &catalog);
+    assert!(
+        !lines.iter().any(|line| line.contains("grant trust")),
+        "a Trusted row shows nothing in that place: {lines:?}"
     );
 }
 
-/// A zero blocked-automation count renders no line at all for it --
-/// proven directly, since silence is the intended behaviour, not an
-/// oversight.
+/// Review 752, item 2: **no row mentions a blocked automation, and none names anything from the
+/// reserved Restricted Mode vocabulary**, whatever the row's kind or trust. **This is what fails if
+/// a user-facing list of refusals is rebuilt from `RestrictedModeFeature`** (the other half is
+/// `shell::tests::no_production_code_names_the_reserved_restricted_mode_vocabulary`, which fails
+/// the moment production code names it at all).
 #[test]
-fn a_zero_blocked_automation_count_renders_no_line_for_it() {
+fn no_row_mentions_a_blocked_automation_or_any_reserved_feature() {
     let catalog = real_catalog();
-    let row = baseline_row();
-    assert_eq!(row.blocked_automation_count, 0, "test precondition");
-    let rendered = row_lines(&row, &catalog);
-    assert!(
-        !rendered
-            .iter()
-            .any(|line| line.contains("blocked automation"))
-    );
+    for restricted in [true, false] {
+        for kind in [
+            BoardRowKind::ActiveSession,
+            BoardRowKind::RecentAvailable,
+            BoardRowKind::RecentMissing,
+        ] {
+            let mut row = baseline_row();
+            row.restricted_mode = restricted;
+            row.row_kind = kind;
+            let sections = row_sections(&row, &catalog);
+            let everything = plain(
+                &[
+                    row_lines(&row, &catalog),
+                    sections.state.clone(),
+                    sections.counts.clone(),
+                    sections.refusal.clone().into_iter().collect(),
+                ]
+                .concat()
+                .join(" | "),
+            )
+            .to_lowercase();
+            assert!(!everything.contains("blocked automation"), "{everything}");
+            for feature in tekstide_core::security::RestrictedModeFeature::ALL {
+                assert!(
+                    !everything.contains(&feature.label().to_lowercase()),
+                    "a row names a feature Tekstide does not have: {:?} in {everything}",
+                    feature.label()
+                );
+            }
+        }
+    }
 }
 
 /// Attention state renders through the catalog's own wording, using the
@@ -515,10 +553,13 @@ fn the_recent_row_open_button_is_real_and_gated_on_row_kind_not_highlight() {
 /// about below, not merely counted or left to a future reader to
 /// notice by inspecting the rendered output.
 ///
-/// Of the five: three are plain descriptive prose with no action-shaped
+/// Of the seven: one is **a statement of fact** (`project-board-restricted-refusal`, review 752:
+/// what Restricted Mode refuses; it names no control of its own, the way to grant trust being the
+/// existing Trust Settings), and one is a word (`project-board-active-marker`);
+/// three are plain descriptive prose with no action-shaped
 /// claim at all (`project-board-empty-heading`,
 /// `project-board-empty-open-a-project`,
-/// `project-board-empty-command-example`); and two are real button labels,
+/// `project-board-empty-command-example`); and two of the others are real button labels,
 /// each proven to sit on a genuine, wired `iced::widget::button` by its
 /// own dedicated test rather than re-proven here
 /// (`project-board-browse-button` by
@@ -572,6 +613,10 @@ fn every_catalog_key_this_module_renders_is_enumerated_and_none_names_a_dead_act
             // the button it does not need (a card with no button beside cards
             // with one read as broken). A word, not a dead action.
             "project-board-active-marker",
+            // Review 752, item 2: one sentence of fact about what Restricted Mode refuses,
+            // on a Restricted row. It names no control: granting trust is the existing
+            // Trust Settings flow, and the sentence is a statement, not a button.
+            "project-board-restricted-refusal",
         ],
         "board.rs's own catalog.get( keys, in source order -- a new one added here must be \
          named explicitly in this test's own doc comment and reasoned about, not merely \
@@ -646,32 +691,9 @@ fn a_known_zero_terminal_and_agent_run_count_render_as_zero_not_unknown() {
     assert!(!text.contains("unknown"), "{text:?}");
 }
 
-/// D7: blocked automations carry the labels the model already holds, not
-/// a bare count (REQ-NOTIFY-003).
-#[test]
-fn blocked_automations_are_named_not_only_counted() {
-    let catalog = real_catalog();
-    let mut row = baseline_row();
-    row.blocked_automation_count = 2;
-    row.blocked_automation_labels = vec![
-        "automatic LSP startup".to_string(),
-        "workspace plugin loading".to_string(),
-    ];
-    let text = plain(&row_lines(&row, &catalog).join(" | "));
-    assert!(text.contains("2 blocked automations"), "{text:?}");
-    assert!(text.contains("automatic LSP startup"), "{text:?}");
-    assert!(text.contains("workspace plugin loading"), "{text:?}");
-
-    let unblocked = plain(&row_lines(&baseline_row(), &catalog).join(" | "));
-    assert!(
-        !unblocked.contains("blocked"),
-        "nothing blocked: no line at all, {unblocked:?}"
-    );
-}
-
 // --- Project Board readability (reported by the owner after PR-052-C's capture) ---
 
-fn blocked_row() -> ProjectBoardRow {
+fn restricted_row() -> ProjectBoardRow {
     ProjectBoardRow {
         terminal_count: CountDisplay::KnownCount(2),
         agent_run_count: CountDisplay::KnownCount(1),
@@ -679,11 +701,7 @@ fn blocked_row() -> ProjectBoardRow {
         review_count: CountDisplay::KnownCount(0),
         dirty_file_count: CountDisplay::KnownCount(3),
         branch_status: BranchDisplay::Known("main".to_string()),
-        blocked_automation_count: 2,
-        blocked_automation_labels: vec![
-            "automatic LSP startup".to_string(),
-            "plugin loading".to_string(),
-        ],
+        restricted_mode: true,
         ..baseline_row()
     }
 }
@@ -694,14 +712,14 @@ fn blocked_row() -> ProjectBoardRow {
 #[test]
 fn a_cards_sections_say_exactly_what_its_lines_say() {
     let catalog = real_catalog();
-    for row in [baseline_row(), blocked_row()] {
+    for row in [baseline_row(), restricted_row()] {
         let lines = row_lines(&row, &catalog);
-        let sections = row_sections(&row, &catalog, true);
+        let sections = row_sections(&row, &catalog);
 
         let mut regrouped = vec![sections.name, sections.path];
         regrouped.extend(sections.state);
         regrouped.extend(sections.counts);
-        regrouped.extend(sections.blocked_names);
+        regrouped.extend(sections.refusal);
 
         // `state` is trust, branch, attention; the counts sit between branch
         // and attention in `row_lines`. Compare as multisets in card order.
@@ -717,7 +735,7 @@ fn a_cards_sections_say_exactly_what_its_lines_say() {
 #[test]
 fn a_card_reads_who_then_state_then_how_much() {
     let catalog = real_catalog();
-    let sections = row_sections(&blocked_row(), &catalog, true);
+    let sections = row_sections(&restricted_row(), &catalog);
     assert_eq!(
         sections.name,
         super::text_safety::quote_untrusted("demo-project").as_str()
@@ -728,19 +746,19 @@ fn a_card_reads_who_then_state_then_how_much() {
     assert_eq!(state[0], "Trusted");
     assert_eq!(state[1], "branch: main");
     assert_eq!(state[2], "Calm");
-    // Count badges: the five counts, then the blocked-automation count.
+    // Count badges: the five counts.
     let counts: Vec<String> = sections.counts.iter().map(|fact| plain(fact)).collect();
-    assert_eq!(counts.len(), 6, "{counts:?}");
+    assert_eq!(counts.len(), 5, "{counts:?}");
     assert!(
         counts.contains(&"2 terminals".to_string())
             && counts.contains(&"3 unsaved files".to_string()),
         "{counts:?}"
     );
-    assert!(
-        counts.last().unwrap().contains("blocked automations"),
-        "{counts:?}"
+    assert_eq!(
+        sections.refusal.as_deref(),
+        Some("No AI CLI run starts until you grant trust."),
+        "a Restricted card carries the one sentence"
     );
-    assert!(sections.blocked_names.is_some());
 }
 
 /// **A badge is a word in a pill, never a replacement for one (D4).** Only a
@@ -761,7 +779,7 @@ fn only_a_project_needing_attention_stands_out_and_it_says_why_in_words() {
         assert!(super::attention_stands_out(attention), "{attention:?}");
         let mut row = baseline_row();
         row.attention = attention;
-        let sections = row_sections(&row, &real_catalog(), true);
+        let sections = row_sections(&row, &real_catalog());
         let word = plain(sections.state.last().unwrap());
         assert_ne!(
             word, "Calm",
@@ -797,8 +815,7 @@ fn the_scroll_follows_the_highlighted_card_as_a_fraction_of_the_list() {
 fn recent_row() -> ProjectBoardRow {
     ProjectBoardRow {
         row_kind: BoardRowKind::RecentAvailable,
-        blocked_automation_count: 9,
-        blocked_automation_labels: vec!["automatic LSP startup".to_string()],
+        restricted_mode: true,
         ..baseline_row()
     }
 }
@@ -810,7 +827,7 @@ fn recent_row() -> ProjectBoardRow {
 #[test]
 fn a_project_that_is_not_open_says_so_once_instead_of_five_unknown_badges() {
     let catalog = real_catalog();
-    let sections = row_sections(&recent_row(), &catalog, false);
+    let sections = row_sections(&recent_row(), &catalog);
     let counts: Vec<String> = sections.counts.iter().map(|fact| plain(fact)).collect();
     assert_eq!(
         counts[0], "Not open: counts appear once it is opened",
@@ -823,13 +840,8 @@ fn a_project_that_is_not_open_says_so_once_instead_of_five_unknown_badges() {
             "{noise:?} still on a not-open card: {everything}"
         );
     }
-    // The blocked-automation count is a fact and stays.
-    assert!(
-        counts
-            .iter()
-            .any(|fact| fact.contains("blocked automations")),
-        "{counts:?}"
-    );
+    // What Restricted Mode refuses is a fact and stays, outside the counts.
+    assert!(sections.refusal.is_some());
     // Only the trust badge is left in the state group.
     assert_eq!(sections.state.len(), 1);
 }
@@ -841,7 +853,7 @@ fn a_not_open_card_keeps_the_counts_it_knows() {
     let mut row = recent_row();
     row.terminal_count = CountDisplay::KnownCount(2);
     row.branch_status = BranchDisplay::Known("main".to_string());
-    let sections = row_sections(&row, &real_catalog(), false);
+    let sections = row_sections(&row, &real_catalog());
     let counts: Vec<String> = sections.counts.iter().map(|fact| plain(fact)).collect();
     assert!(counts.contains(&"2 terminals".to_string()), "{counts:?}");
     assert!(counts[0].starts_with("Not open"), "{counts:?}");
@@ -853,24 +865,19 @@ fn a_not_open_card_keeps_the_counts_it_knows() {
     );
 }
 
-/// **B2: the same blocked-automation sentence is not repeated on every card.**
-/// The names show on the highlighted card; the count stays on all of them.
+/// **Every Restricted card carries the one sentence, highlighted or not** (review 752, item 2).
+/// It is short and says the one thing Restricted Mode refuses; the nine-name list that was
+/// repeated on every card, and was why it was shown only on the highlighted one (review 424,
+/// B2), is gone.
 #[test]
-fn the_blocked_automation_names_show_only_on_the_highlighted_card() {
+fn every_restricted_card_carries_the_sentence_and_a_trusted_one_does_not() {
     let catalog = real_catalog();
-    for row in [recent_row(), blocked_row()] {
-        let on = row_sections(&row, &catalog, true);
-        let off = row_sections(&row, &catalog, false);
-        assert!(on.blocked_names.is_some(), "highlighted shows the names");
-        assert!(
-            off.blocked_names.is_none(),
-            "an unhighlighted card does not"
-        );
-        assert!(
-            off.counts
-                .iter()
-                .any(|fact| plain(fact).contains("blocked automations")),
-            "the count stays on every card"
+    for row in [recent_row(), restricted_row()] {
+        let sections = row_sections(&row, &catalog);
+        assert_eq!(
+            sections.refusal.as_deref(),
+            Some("No AI CLI run starts until you grant trust.")
         );
     }
+    assert!(row_sections(&baseline_row(), &catalog).refusal.is_none());
 }

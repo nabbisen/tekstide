@@ -15,12 +15,12 @@
 app-title = Tekstide
 project-board-title = Tablica projektu
 
-blocked-automation-count = { $count ->
-    [not_implemented] zablokowana automatyzacja: niezaimplementowane
-    [unavailable] zablokowana automatyzacja: niedostępne
-    [unknown] zablokowana automatyzacja: nieznane
-    [one] {$count} zablokowana automatyzacja
-    [few] {$count} zablokowane automatyzacje
-    [many] {$count} zablokowanych automatyzacji
-   *[other] {$count} zablokowanej automatyzacji
+project-board-terminal-count = { $count ->
+    [not_implemented] terminale: niezaimplementowane
+    [unavailable] terminale: niedostępne
+    [unknown] terminale: nieznane
+    [one] {$count} terminal
+    [few] {$count} terminale
+    [many] {$count} terminali
+   *[other] {$count} terminala
 }
