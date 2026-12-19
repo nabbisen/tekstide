@@ -1,6 +1,6 @@
 ---
 title: "0.44.0 scoping"
-status: "**Proposed 2026-12-19 by the reviewer; awaiting the owner's authorisation.** Written against `main` at `105a6371`."
+status: "**A draft, 2026-12-19.** Written against `main` at `105a6371`, before the open items were gathered in one place. Its *no new work* recommendation did not weigh section 3.1 of `open-items-for-the-owner.md` against the delivery plan's ordering rule. The owner decides that first (that file's D1), and this draft is revised after."
 target_milestone: "M14"
 created: "2026-12-19"
 ---

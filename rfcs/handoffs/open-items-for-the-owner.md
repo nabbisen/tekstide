@@ -1,0 +1,106 @@
+---
+title: "Open items for the owner"
+status: "**Kept by the reviewer. Opened 2026-12-19** on the owner's word: *\"I have not understood the situation yet.\"* Before this file, these items were spread over review responses, work orders and chat summaries, and that itself was a risk."
+created: "2026-12-19"
+---
+
+# Open items for the owner
+
+**How this file is kept.**
+- An item enters with its source.
+- It leaves with the decision or the commit that closes it, recorded in *Closed* at the end.
+- The reviewer updates it in the same commit as any review that adds or closes an item.
+- **One list.** An item named in a review and not here is a defect of this file.
+
+**How it is ordered.** The delivery plan's rule: *a thing the product says that is not true is fixed
+before a thing the product does not yet do.*
+
+## 1. Where things stand, 2026-12-19
+
+- **The last release is `0.43.0`** (2026-12-05).
+- **Finished on `main` and not yet released,** each reviewed, with its public text written:
+  - RFC-080: the cleanup repeats until nothing is left, and every quit runs it;
+  - RFC-081: Tekstide asks before quitting, `Cmd+Q` included, and a project close asks only when
+    it would lose something;
+  - the two security fixes, 741 and 742, and the trust fixes;
+  - 743: dialog text scrolls by keyboard;
+  - 739: the `nohup` correction;
+  - 745: the dependency updates.
+- **Two of those are security fixes for released versions.** Every user of `0.43.0` still has both
+  defects:
+  - **a configured AI CLI could run in a project you had not trusted** (`0.12.0`–`0.43.0`);
+  - **Revoke Trust silently did nothing when the audit store could not be opened**
+    (`0.10.0`–`0.43.0`).
+- **In progress:** the advisory check, changed from a weekly timer to purposeful triggers. That is
+  your decision of 2026-12-19, ordered in `advisory-check-work-order.md`.
+- **Nothing else is ordered.** The dev team is idle.
+
+## 2. Waiting for your decision
+
+| # | Decision | My recommendation | Where |
+|---|---|---|---|
+| D1 | **The next release:** which of section 3's items, if any, are fixed before it, and then its scope | Decide with this list in front of you. A draft scope exists, written before this list. Treat it as a draft. | `release-0.44.0-scoping.md` |
+| D2 | **Heat: is 85 °C also a hard limit during a single test run,** or only a pause point between runs? | Since `tekstide`'s tests moved to four threads, three rounds in a row peaked at 81.0–85.1 °C. Before that, one run reached 93.2 °C, under 2 °C from this CPU's 95 °C maximum. | the rules; review 747 |
+| D3 | **The keyboard-reach audit of every button.** In `iced` 0.14 a button cannot take keyboard focus by itself, and nobody has checked that every button can be reached by keyboard. | Schedule it as its own scoped audit. Until then, no page may claim every control is keyboard-reachable. | `0.43.0-work-order.md`, *Not in this order* |
+| D4 | **The scrollbar contrast gap.** Scrollbars use `iced`'s default colours, which this project neither sets nor measures. Their contrast is unknown. | **It matters more now.** Since 743, some dialogs rely on the scrollbar to show there is more text (with a hint line). A fix is a real change to the theme, not one line. | `derived-contrast-pairs.md:496-520` |
+| D5 | **Flathub,** named 2026-11-22 as the replacement for the AUR. Two findings: Flathub rejects broad permissions, which Tekstide needs; and its policy forbids an AI-written manifest, so the manifest would be yours alone to write. | Yours to weigh; nothing is planned until you do. | `flathub-distribution-assessment.md` |
+
+## 3. Open items
+
+### 3.1 The product says something untrue, or something a user can misread
+
+| # | What the user meets | Since | Source | Notes |
+|---|---|---|---|---|
+| U1 | **After a quit, an AI agent run's saved record still says `running`,** and its approval has no outcome. | RFC-080 (a quit records nothing) | review 738 | **Not yet checked: whether any screen shows this record to a user.** That check comes first. If no screen shows it, it is a record defect, not something a user reads. |
+| U2 | **Change Review says *"No AI CLI run has produced changes in this project yet"* after the project is reopened,** even when a run has. | not traced | review 738 | Seen on a real build in RFC-081 slice A. |
+| U3 | **The *"can't be closed yet"* dialog says *"Blocked by: 1 running process, 1 unsaved file"*.** A running process never blocks a close. | RFC-066 | review 748 | Small. It is in the same code RFC-081 just changed. |
+| U4 | **The Project Board's Restricted row lists nine *"blocked automations"*,** and does not say that an AI CLI run is refused there too. It is a user action, not an automation. *Getting started* says it. | 741 | review 745 | Misleading by omission, not false. |
+| U5 | **`ROADMAP.md` still calls RFC-060 a 1.0 blocker that *"no user can reach … today"*.** RFC-060 shipped in `0.36.0`. | 2026-10-12 | found writing this file | The roadmap tidy-up at the next release cut corrects it. |
+| U6 | **One unreleased changelog line may be stale:** a quit's cost, measured before RFC-081 changed how a quit runs. | RFC-081 | reviewer's own text | Mine. It is checked in the documentation audit before the release. |
+
+### 3.2 Defects
+
+| # | What happens | Source |
+|---|---|---|
+| F1 | At 150% text size in a 760×560 window, **the editor's last line is cut off.** | review 744 |
+| F2 | **On macOS, every terminal starts `/bin/sh`,** not your login shell. | review 744 |
+| F3 | **A project opened during a session is not saved to the recent list** until the next start. | review 742 |
+| F4 | **The recent list's write at startup** has a short window in which two running copies of Tekstide can overwrite each other. It is older than 742, which did not widen it. | review 742 |
+| F5 | **A trust downgrade made at startup is not written back.** Harmless, because the check runs at every start. | review 742 |
+| F6 | **macOS, two copies with different state folders holding one project:** the second removes the first's attention socket. It costs an attention flash, not a lock. | review 730 |
+| F7 | **A key-repeat overshoot** in the dialog scrolling, reported once and never reproduced. | review 743 |
+
+### 3.3 Not tested, and stated as such in the documentation
+
+A real `Cmd+Q` key press; the Dock's *Quit*; logging out; and the window coming forward on macOS
+when the quit question opens. These are limits, stated where users read them, not open work.
+
+### 3.4 Held work, waiting on something else
+
+| # | What | Waiting on |
+|---|---|---|
+| H1 | **Onboarding findings 3–6:** the limits come before the way in; two different *"start here"* pages; no first five minutes; nothing says Tekstide is useful without an AI CLI. | the Flathub decision (D5), as the documentation change they were held for |
+| H2 | **Moving the intermittent-failure method to CI** as a manually started job | a design, not yet written |
+| H3 | **`applicationShouldTerminate:`,** so that every macOS route asks before quitting | a `winit` upgrade; rechecked at each one |
+
+## 4. Towards 1.0 (M14)
+
+From `ROADMAP.md`'s M14 and the delivery plan. **This section states what the tree shows. It is
+not a plan.**
+
+| M14 item | State |
+|---|---|
+| macOS support | Shipped in `0.38.0` (RFC-028), tested on CI runners. No Apple hardware is available to this project. |
+| **Windows support** | **Not started.** No RFC is written. The roadmap says *"Windows and macOS support"*, and the delivery plan notes that you intend to publish on the Store. |
+| Documentation | The book exists. **The full audit is planned for the next release cut** (`next-release-housekeeping.md`). |
+| CI and release automation | In place (RFC-029). |
+| **The final security review** | **A scope note only** (`security-review-m14.md`, 2026-11-15). The review itself has not started. |
+| NFR verification, and end-to-end scenario QA | Not assessed for this file. The current state needs its own check. |
+| Real AI CLI dogfooding | RFC-069's D1, the adapter for a real AI CLI, was withdrawn by you. The rest of RFC-069 is satisfied. |
+
+**So 1.0 is not near.** Windows support and the security review are each large, and neither has
+started.
+
+## Closed
+
+*(Nothing yet. An item moves here with the decision or commit that closed it.)*
