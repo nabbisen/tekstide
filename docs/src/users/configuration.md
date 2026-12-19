@@ -170,8 +170,8 @@ these same colors (`surface_elevated`, `foreground`, the borders), so they follo
   drawn on your `background`. Its ordinary text is a light grey. **With a light `background`,
   terminal text can be hard, or impossible, to read.** If you use the terminal, keep `background`
   dark.
-- **The scrollbars.** They keep their built-in colors, and their contrast with yours is not
-  measured.
+- **The scrollbars.** Their colors are the toolkit's own. They follow your system's light or dark
+  setting, not these colors, and their contrast with yours is not measured.
 
 Making both follow the theme, and measuring them, is planned work. Until it ships, this page says
 so here.

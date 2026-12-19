@@ -240,3 +240,54 @@ fixed by T0 afterwards. The alternatives were:
 **The owner's spelling, 2026-12-19:** "color", not "colour". The book, the README and the roadmap
 were converted. The product's own messages are in `rfcs/handoffs/color-spelling-work-order.md`.
 This RFC keeps its spelling as the record.
+
+## Decided in review 751 (T0's inventory), 2026-12-19
+
+The inventory is `rfcs/handoffs/083-theme-inventory.md` (`a86c6a28`). The reviewer verified its
+heaviest claims:
+- the ratios, computed again;
+- `iced`'s theme default (`iced_core-0.14.0/src/theme.rs`: `ICED_THEME`, otherwise the system's
+  mode, where light and no answer both give `Light`);
+- the captures: U8 and F8 seen, and no terminal cursor.
+
+**T0's scope, settled by the reviewer:**
+- **T0 draws what a theme cannot make readable without:**
+  - cell backgrounds;
+  - reverse video;
+  - hidden text, drawn hidden;
+  - the 256-color indexes. Indexes 16–255 get the standard xterm values, the 6×6×6 cube and the gray
+    ramp; today they fall back to the default foreground.
+- **What is measured:**
+  - the theme's own terminal colors, against the terminal's background: the default foreground and
+    the sixteen named colors;
+  - not a color a program names exactly (an index above 15, or `#RRGGBB`). That is the program's
+    choice, drawn as asked.
+- **Outside T0:**
+  - bold, dim and underline, which are type, not color;
+  - the terminal's cursor.
+
+  Both are open-list defects (F9, F10), not theme work.
+- **The scrollbars, and `iced`'s base theme.** T0 sets the application's theme, or styles every
+  `scrollable`, so that no color in the window depends on the system's setting or on `ICED_THEME`.
+  The scrollbar roles are measured as T0 says.
+- **`accent` is measured.** The dialog's border is held to 3:1 against the window as the scrim dims
+  it, because it is the boundary that marks a dialog. The page's *"`accent` … is decoration"* is
+  rewritten in the same change. Today's `accent` passes easily.
+- **Focus is two cues, the border's color and its width, so it is not color alone (T6 holds).**
+  - The focused border is not held to 3:1 against the unfocused one: today's pair is 1.66:1, and the
+    width carries the difference. That is WCAG's AAA level, and it is not adopted here.
+  - **The finding behind it is real, and it is a different one:** the explorer's `>` (U10, below).
+- **The terminal's default foreground stays `[0.85]` in dark,** so dark's terminal looks as it does
+  today. It is measured like any other color.
+- **The stale count in `theme.rs:253`** (*"all 53"*, now 55) is corrected in T0's change, with the
+  claim it supports (no call site produces `Status::Disabled`) checked again at each new site.
+
+**For the owner (open list D8):**
+- Today's dark default draws Red, Magenta and Bright Black under 4.5:1 on its own background (3.11,
+  3.47, 3.19). T1 (*dark unchanged*) and D3 (*every named color at 4.5:1*) cannot both hold.
+- **Recommended: the three become readable.**
+  - Each keeps its hue and becomes slightly lighter. Red, for example, goes from `[0.80, 0, 0]` to
+    about `[0.89, 0.27, 0.27]`, at 4.5:1.
+  - T1's *unchanged* was written about the seven roles of the chrome, which do not change.
+- **The alternative,** to name them as dark's exemptions, keeps compiler error text in red at 3.11:1
+  on the default theme.

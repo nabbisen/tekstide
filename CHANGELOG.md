@@ -207,7 +207,8 @@ read or navigate."* **That is not true of the terminal.**
 - **Its text colors are fixed, chosen for a dark background, and it is drawn on your
   `background`.** Its ordinary text is a light grey. With a light `background`, which the page
   itself explained how to set, terminal text can be hard or impossible to read.
-- **The scrollbars keep their built-in colors,** and their contrast with yours is not measured.
+- **The scrollbars take the toolkit's own colors,** which follow your system's light or dark
+  setting, not yours. Their contrast with your colors is not measured.
 - **What the check does cover is unchanged:** the window's own text at 4.5:1 and the focus border
   at 3:1, against the colors you set.
 - **If you set a light `background`,** keep it dark while you use the terminal.
