@@ -3901,24 +3901,7 @@ fn apply_terminal_geometry(state: &mut State) {
 /// into the existing poll path... which is where a non-blocking exit
 /// check belongs" -- unchanged by moving from a tick to a wake.
 fn handle_terminal_woke(state: &mut State, terminal_id: &tekstide_core::domain::TerminalId) {
-    // Review 754, item 2: read the status in the project that **owns** the terminal, not the one
-    // on screen. A pane outlives a project switch, so a terminal of a background project wakes
-    // too; reading only the active project's sessions never found it, and it was never
-    // recognised as already ended.
-    let already_exited = state
-        .app_shell
-        .state()
-        .projects()
-        .iter()
-        .flat_map(tekstide_core::project::ProjectSession::terminal_sessions)
-        .any(|session| {
-            session.id == *terminal_id
-                && matches!(
-                    session.status(),
-                    tekstide_core::domain::TerminalStatus::Exited
-                        | tekstide_core::domain::TerminalStatus::Failed
-                )
-        });
+    let already_exited = terminal_already_exited(state, terminal_id);
     if already_exited {
         // Already reflected in core -- "stop polling that pane's PTY."
         return;
@@ -3957,6 +3940,29 @@ fn handle_terminal_woke(state: &mut State, terminal_id: &tekstide_core::domain::
             measurement.check_echo_visible(&pane.rendered_text());
         }
     }
+}
+
+/// Whether core already reflects `terminal_id` as exited or failed -- the signal to stop polling
+/// that pane's PTY.
+///
+/// **Review 754, round 2, B: read in the project that owns the terminal, not the one on screen.**
+/// A pane outlives a project switch, so a terminal of a background project wakes too; reading
+/// only the active project's sessions never found it, so it was never recognised as already
+/// ended and its PTY was polled on every wake. Factored out of [`handle_terminal_woke`] so a test
+/// can fail when this one change alone is reverted.
+fn terminal_already_exited(state: &State, terminal_id: &tekstide_core::domain::TerminalId) -> bool {
+    let all_projects = state.app_shell.state().projects();
+    all_projects
+        .iter()
+        .flat_map(tekstide_core::project::ProjectSession::terminal_sessions)
+        .any(|session| {
+            session.id == *terminal_id
+                && matches!(
+                    session.status(),
+                    tekstide_core::domain::TerminalStatus::Exited
+                        | tekstide_core::domain::TerminalStatus::Failed
+                )
+        })
 }
 
 /// The exit-recording half of [`handle_terminal_woke`], factored out so

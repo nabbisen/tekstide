@@ -229,6 +229,73 @@ fn bytes_that_are_not_valid_utf_8_keep_the_byte_rule() {
     );
 }
 
+/// Unicode's twelve `Bidi_Control` characters (review 754, round 2, A).
+const BIDI_CONTROLS: [char; 12] = [
+    '\u{061C}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+/// **Review 754, round 2, A: the twelve direction controls stay refused**, alone and inside
+/// Japanese and Latin text, as they were through `0.43.0` (their UTF-8 has a byte in
+/// `0x80..=0x9F`, which the old byte rule refused). **This is the test that goes red when the set
+/// is removed.**
+#[test]
+fn each_of_the_twelve_bidi_control_characters_is_blocked() {
+    assert_eq!(BIDI_CONTROLS.len(), 12);
+    for character in BIDI_CONTROLS {
+        for text in [
+            character.to_string(),
+            format!("日本語{character}のテキスト"),
+            format!("ls {character}-la"),
+            format!("{character}Привет"),
+        ] {
+            assert_eq!(
+                paste_class_of(text.as_bytes()),
+                Some(TerminalPasteClass::ControlContaining),
+                "U+{:04X} in {text:?}",
+                u32::from(character)
+            );
+        }
+    }
+}
+
+/// What the order names as **still allowed**: an emoji sequence with `U+200D`, Arabic text with
+/// none of the twelve, Persian with `U+200C`, and the rest of what the byte rule caught by
+/// accident (`U+200B`, `U+2028`, `U+2029`) -- none of them changes the order of text.
+#[test]
+fn zero_width_joiners_arabic_persian_and_line_separators_are_not_blocked() {
+    for text in [
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        "مرحبا بالعالم",
+        "می\u{200C}خواهم",
+        "a\u{200B}b",
+    ] {
+        assert_eq!(
+            paste_class_of(text.as_bytes()),
+            Some(TerminalPasteClass::SingleLine),
+            "{text:?} is ordinary text"
+        );
+    }
+    for text in ["a\u{2028}b", "a\u{2029}b"] {
+        assert_eq!(
+            paste_class_of(text.as_bytes()),
+            Some(TerminalPasteClass::SingleLine),
+            "{text:?}: a line separator is not a control character here"
+        );
+    }
+    // The set is exactly twelve: the characters beside it are not in it.
+    for code in [
+        0x061B_u32, 0x061D, 0x200D, 0x2010, 0x2029, 0x202F, 0x2065, 0x206A,
+    ] {
+        let text = format!("a{}b", char::from_u32(code).unwrap());
+        assert_eq!(
+            paste_class_of(text.as_bytes()),
+            Some(TerminalPasteClass::SingleLine),
+            "U+{code:04X} is not a Bidi_Control character"
+        );
+    }
+}
+
 #[test]
 fn non_control_binary_paste_is_single_line_by_current_policy() {
     let handle = handle(1, 1);

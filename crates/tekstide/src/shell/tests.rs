@@ -27746,3 +27746,42 @@ fn an_exit_in_the_active_project_is_still_handled_for_the_active_project() {
     );
     assert!(a.git_summary_refresh_in_flight());
 }
+
+/// **Review 754, round 2, B:** `handle_terminal_woke` stops polling a pane once core reflects its
+/// terminal as exited or failed -- and that must be read in the project that **owns** the
+/// terminal. A terminal of project A is marked exited while B is on screen: it is already exited.
+/// **This is the test that goes red when `terminal_already_exited` reads only the active project
+/// again** (the change reverted alone, with the rest of item 2 in place).
+#[test]
+fn a_background_projects_exited_terminal_is_recognised_as_already_exited() {
+    let (mut state, project_a, terminal_id) =
+        state_with_a_real_terminal_on_its_own_project("already-exited-a");
+    let _project_b = open_another_project_and_make_it_active(&mut state, "already-exited-b");
+    assert_ne!(
+        state.app_shell.state().active_project_id(),
+        Some(&project_a),
+        "fixture: A is a background project"
+    );
+    assert!(
+        !super::terminal_already_exited(&state, &terminal_id),
+        "precondition: a running terminal is not already exited"
+    );
+
+    state
+        .app_shell
+        .state_mut()
+        .project_mut(&project_a)
+        .unwrap()
+        .mark_terminal_exited(&terminal_id, Some(0))
+        .expect("A's terminal is marked exited, in A");
+    assert!(
+        super::terminal_already_exited(&state, &terminal_id),
+        "A's terminal is exited, though B is the active project: stop polling its pane"
+    );
+
+    let other_terminal = tekstide_core::domain::TerminalId::new_uuid();
+    assert!(
+        !super::terminal_already_exited(&state, &other_terminal),
+        "a terminal no open project owns is not reported exited"
+    );
+}

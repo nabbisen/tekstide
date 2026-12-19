@@ -158,6 +158,15 @@ fn paste_class_for_source(source: TerminalInputSource, bytes: &[u8]) -> Option<T
 ///   time called most Japanese, Cyrillic and Greek text "control characters" and refused it, from
 ///   `0.5.1` until this change. A C1 control written as UTF-8 (`C2 9B`, which is CSI) is the
 ///   character `U+009B` and is still blocked.
+/// - **The twelve Unicode `Bidi_Control` characters stay refused** (review 754, round 2):
+///   `U+061C`, `U+200E`, `U+200F`, `U+202A`–`U+202E` and `U+2066`–`U+2069`. Through `0.43.0` the
+///   byte rule refused them, because each one's UTF-8 has a byte in `0x80..=0x9F`; classifying by
+///   character would have let them through. A direction override can make a pasted command read
+///   differently from what the shell receives, and Unicode itself calls them control characters
+///   (the property is `Bidi_Control`), so the notice *"it contains control characters"* is true of
+///   them. **Nothing else the byte rule caught by accident is refused now**: `U+200B`–`U+200D`
+///   (the zero-width joiner is part of many emoji, the non-joiner of Persian spelling), `U+2028`
+///   and `U+2029` change nothing about the order of text.
 /// - **Bytes that are not valid UTF-8 keep the byte rule, unchanged**: any byte in the control
 ///   ranges, `0x7F..=0x9F` included, blocks. A caller with raw bytes keeps the conservative
 ///   answer; nothing here can tell a stray `0x9B` from a C1 control.
@@ -189,6 +198,17 @@ fn is_control_character(character: char) -> bool {
     matches!(
         character,
         '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{7f}'..='\u{9f}'
+    ) || is_bidi_control(character)
+}
+
+/// Unicode's `Bidi_Control` property, written out: exactly these twelve characters, with no
+/// dependency to look the property up. `U+061C` ARABIC LETTER MARK; `U+200E`, `U+200F` the LEFT-TO-RIGHT
+/// and RIGHT-TO-LEFT MARKs; `U+202A`..`U+202E` the embeddings, `POP DIRECTIONAL FORMATTING` and the
+/// overrides; `U+2066`..`U+2069` the isolates and `POP DIRECTIONAL ISOLATE`.
+fn is_bidi_control(character: char) -> bool {
+    matches!(
+        character,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
     )
 }
 

@@ -5594,3 +5594,23 @@ nothing. **Corrected in review 731 round 2:** quitting is `Drop` only for a wind
 only the kernel's hang-up when the master closes, so a job that ignores `SIGHUP` survives them every
 time, not by a race. Read from `iced_winit` 0.14.0 and `winit` 0.30.13, not run. The repeat-until-empty fix is to be an RFC after `0.43.0`.
 `0.43.0` corrects the public close claim (review 731, round 2).
+
+## 2026-12-20 (review 754, round 2) -- the containment guard fired again locally, in a run that touched nothing it covers
+
+**Row:** *the containment guard, firing locally* (`assert_session_is_empty`, `runtime/terminal/launch.rs`), in the table above.
+
+**Captured verbatim**, on the dev team's own Linux machine, in a full `cargo test -p tekstide-core -- --test-threads=4` run
+(`TMPDIR=/tmp/t750`), the first run after a reboot, while the commit under test changed only `paste.rs`, its tests,
+`config/load.rs`, shell code in `tekstide`, comments and `.gitignore` (nothing in `runtime/terminal/`):
+
+- Test: `runtime::terminal::tests::exit_routes::the_detailed_exit_sweep_names_the_sessions_it_could_not_confirm`
+  (1294 passed, 1 failed, 5 ignored; peak Tctl 84.4 C, did not cross 85 C).
+- From `runtime/terminal/launch.rs:851`: *"RunningTerminal::drop's own containment sequence for session 2423517 finished, but a real re-enumeration afterward still found: Some([2423517])."*
+- The diagnostic's own line: *"[p-stat-at-assertion] pid 2423517: getsid=2423517, matches session 2423517 -- not a session escape; state='D', ppid=2419894; gone within 150.216537ms of this diagnostic's own poll starting -- candidate 1, an exit-path read earlier than this enumeration"*.
+- **The survivor pid equals the session id** (the leader's own pid, in uninterruptible sleep, not yet reaped), the same
+  shape as the Linux captures in the row above, not the macOS capture where they differed.
+- **Cleared with no code change:** the whole `tekstide-core` run again, **1295 passed, 0 failed**; and the test alone
+  (`--test-threads=1`), 1 passed.
+- The full first-run log is kept at `.git-exclude/tmp/review-754/round2-core-first-run-with-flake.log`.
+
+Recorded as a datum, not a verdict, as the row asks. Not disposed.

@@ -105,11 +105,11 @@ const NOTICE_TEXT: &str = include_str!("../NOTICE");
 ///
 /// **`--licenses` prints [`NOTICE_TEXT`] verbatim and exits.** Found
 /// missing at the `0.37.0` release step: this release first distributes
-/// *binaries* (the one-liner, the GitHub Release asset, the AUR package),
+/// *binaries* (the one-liner and the GitHub Release asset; an AUR package was
+/// planned then and never published, and was dropped on 2026-11-22),
 /// and a bare binary has nowhere a reader would see the MIT notice
 /// `rusqlite`/`libsqlite3-sys` require travelling with every copy of the
-/// software -- `cargo install` and the AUR `PKGBUILD` already carry it
-/// (the `.crate` and the package's own `LICENSE`/`NOTICE` install steps),
+/// software -- `cargo install` already carries it (in the `.crate`),
 /// but the one-liner and the bare release asset did not. Embedding it in
 /// the binary itself, rather than teaching every distribution channel to
 /// remember a second file, means it travels through all of them,

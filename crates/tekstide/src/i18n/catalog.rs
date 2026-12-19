@@ -3,8 +3,9 @@
 //! **RFC-073 D1: every shipped catalog is compiled in, not loaded from
 //! disk.** A path baked in at build time (`locales_dir()`, deleted by
 //! this RFC) resolves on the machine that built the binary and nowhere
-//! else -- the GitHub release binary, the macOS artifact and the AUR
-//! `tekstide-bin` package all shipped a `locales_dir()` that pointed at
+//! else -- the GitHub release binary, the macOS artifact and the
+//! `tekstide-bin` AUR build recipe (never published, since removed) all
+//! shipped a `locales_dir()` that pointed at
 //! a path that does not exist on a user's machine, so every non-`en`
 //! catalog silently fell back to English. `include_str!` each
 //! `locales/*.ftl` the same way the source locale already was, selected
