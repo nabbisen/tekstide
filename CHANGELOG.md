@@ -215,6 +215,35 @@ read or navigate."* **That is not true of the terminal.**
 - *Configuration*, *What works today* and the README now say exactly this. Making the terminal and
   the scrollbars follow the theme, and measuring them, is planned work.
 
+### Corrected — the Project Board listed nine blocked automations Tekstide does not have
+
+Since `0.1.0`, a project you have not trusted showed *"9 blocked automations"* on the Project Board.
+Since `0.23.0`, it also named them: automatic LSP startup, workspace plugin loading, automatic task
+execution and six others. **Tekstide has none of these features,** so nothing was being blocked.
+- **The one thing an untrusted project does refuse was not named:** an AI CLI run does not start.
+- **`0.12.0`'s entry said *"nine are actually enforced"*. That was not true either.**
+- **A row now says only that:** *"No AI CLI run starts until you grant trust."* A trusted project's
+  row says nothing there.
+- *Getting started* and *Security decisions* said the same nine. They now say what trust changes
+  today: whether an AI CLI run can start.
+
+### Corrected — Change Review said no run had ever produced changes
+
+Since `0.23.0`, after you reopened a project, Change Review said *"No AI CLI run has produced
+changes in this project yet"*, even when a run had. **The list is kept only while the project is
+open.** The files the run changed stay on disk.
+- **It now says** *"No AI CLI run has produced changes since this project was opened. This list is
+  not kept when the project closes."*
+- *Working with projects* says the same.
+
+### Fixed — a close that cannot happen names only what stops it
+
+Since `0.32.0`, a close blocked by an unsaved file listed a running process as a reason too:
+*"Blocked by: 1 running process, 1 unsaved file"*. **A running process never stops a close;** a
+close you confirm ends it.
+- **The dialog now lists only what blocks:** *"Blocked by: 1 unsaved file"*.
+- **It no longer says that background jobs end too,** because a blocked close ends nothing.
+
 ### Changed — Tekstide's own state files are read only up to a size
 
 The recent-projects list and its backup are read only up to 16 MiB, and the interface scale file
@@ -293,6 +322,20 @@ Before, it assumed the opposite. A profile that reads nothing must now say so, b
 
 **This is a breaking change for anything matching `AgentRunLaunchValidationError` exhaustively**: a
 `match` with no wildcard arm no longer compiles without handling the new variant.
+
+### For `tekstide-core` users: Restricted Mode no longer lists features
+
+The Project Board's list of blocked automations is gone (see *Corrected* above), and so is the
+public API it was built from:
+- `RestrictedModeFeature::ENFORCED`;
+- `RestrictedModeSummary::blocked_features` and `RestrictedModeSummary::blocked_feature_labels`;
+- `ProjectBoardRow::blocked_automation_count` and `ProjectBoardRow::blocked_automation_labels`;
+- the `| blocked automation: N` field of `ApplicationShell::render_text`'s output.
+
+`RestrictedModeFeature`, `RestrictedModeFeature::ALL` and `assess_restricted_mode_feature` are
+kept as the policy a future feature is held to. **No feature in Tekstide uses them yet.** Do not
+present them as what Tekstide refuses. **This is a breaking change** for code that used any of the
+removed items.
 
 ## 0.43.0 - Nothing To Confirm Is Not A Failure
 
