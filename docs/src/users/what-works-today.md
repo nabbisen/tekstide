@@ -259,8 +259,8 @@ Nothing here claims an untrained user would notice either property unprompted.
 ## Accessibility
 
 The shell is keyboard-navigable by design, with a visible focus indicator that is not
-colour-only, and the theme passes a WCAG contrast gate whose checked pairs are derived from an
-exhaustive destructure of the theme rather than hand-written — a new colour role cannot be added
+color-only, and the theme passes a WCAG contrast gate whose checked pairs are derived from an
+exhaustive destructure of the theme rather than hand-written — a new color role cannot be added
 without being classified, or the crate fails to compile.
 
 **There is no screen-reader support.** Not limited, not planned: absent for the life of the
@@ -314,9 +314,11 @@ Git-based change detection does not feed the Change Review surface.
 
 ## Settings
 
-A configuration file in your own configuration directory sets the keyboard shortcuts, the colours,
+A configuration file in your own configuration directory sets the keyboard shortcuts, the colors,
 the font family and sizes, and how much scrollback a terminal keeps, and `Ctrl+Alt+C` applies a
-change to the running window. A colour or size that would make the window unreadable is not used, a
+change to the running window. A color or size that would make the window's own text unreadable is
+not used (the terminal's text colors are fixed, and not measured: see
+[Configuration](./configuration.md)), a
 font is a name and never a file, a terminal's scrollback is capped so one cannot take unbounded
 memory, and the Project Board says which setting fell back and why. A project can never supply
 configuration. See [Configuration](./configuration.md).

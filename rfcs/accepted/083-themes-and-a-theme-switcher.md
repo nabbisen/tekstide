@@ -219,3 +219,24 @@ default chord; the docs test already requires that of every rebindable action.
 - T5: data only, from the user's own directory.
 - T6: meaning in words.
 - D4 waits for the release decision.
+
+## Decided 2026-12-19: D4, option B
+
+**The owner chose B:** the words are corrected in the release under preparation, and the code is
+fixed by T0 afterwards. The alternatives were:
+- A: nothing until T0;
+- C: T0's terminal part before the release, delaying its two security fixes;
+- D: a stopgap patch.
+
+**Corrected by the reviewer, the same day:**
+- *Configuration* now opens the guard's paragraph with what it covers, the window's own text and the
+  focus border. A new paragraph, *What your colors do not reach*, names the terminal's text and the
+  scrollbars, and advises a dark `background` for the terminal.
+- *What works today* and the README say the same in a clause.
+- The `CHANGELOG` has *Corrected — the terminal's text does not follow your theme colors*. The
+  promise first shipped in `0.25.0` (`281e8a99`, checked with `git tag --contains`).
+- **When T0 ships, those sentences are rewritten to say what T0 does,** in the same change.
+
+**The owner's spelling, 2026-12-19:** "color", not "colour". The book, the README and the roadmap
+were converted. The product's own messages are in `rfcs/handoffs/color-spelling-work-order.md`.
+This RFC keeps its spelling as the record.

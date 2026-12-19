@@ -29,7 +29,7 @@ agent_run_limit = 3                 # per project; omit for no limit
 open_help = "Ctrl+Alt+J"            # rebind a shortcut; see below
 
 [theme]
-background = "#0B1F2A"              # colours as #RRGGBB; see "Colours and text" below
+background = "#0B1F2A"              # colors as #RRGGBB; see "Colors and text" below
 
 [font]
 family = "DejaVu Serif"             # the name of an installed font family, never a file
@@ -115,7 +115,7 @@ tab; a third route was not built). Naming either in the file is refused with tha
 **A configuration file inside a project is never read.** The file above is the only one, and it is
 in *your* configuration directory: a repository cannot rebind a key.
 
-## Colours and text
+## Colors and text
 
 `[theme]` restyles the window and `[font]` sets the type. `Ctrl+Alt+C` applies both without a
 restart, and removing a line and reloading puts the default back.
@@ -128,7 +128,7 @@ surface_elevated = "#12303F"   # the bar, dialogs and cards text sits on
 accent           = "#FFB000"   # the border of a dialog
 border_default   = "#7A8A93"
 border_focused   = "#FFB000"
-scrim            = "#00000099" # the dimming behind a dialog; the only colour that can be transparent
+scrim            = "#00000099" # the dimming behind a dialog; the only color that can be transparent
 
 [font]
 family       = "DejaVu Serif"  # an installed family, by name
@@ -137,20 +137,22 @@ heading_size = 20
 status_size  = 16              # badges and the status bar
 ```
 
-A colour is `#` and six hex digits (`#RRGGBB`; eight for the scrim, `#RRGGBBAA`). Nothing else —
-no colour names, no `rgb()`.
+A color is `#` and six hex digits (`#RRGGBB`; eight for the scrim, `#RRGGBBAA`). Nothing else —
+no color names, no `rgb()`.
 
-**You cannot configure the window into something you cannot read or navigate.** Text has to be
+**The colors you set cannot make the window's own text unreadable, or its focus border invisible.**
+**The terminal's text and the scrollbars are not covered:** see *What your colors do not reach*,
+below. Text has to be
 readable on the two surfaces it sits on: `foreground` against `background`, and `foreground` against
 `surface_elevated`, each at **4.5:1** (WCAG AA). And **the focus border has to be visible** — the
 border that shows which part of the window has the keyboard — so `border_focused` is held to **3:1**
-(WCAG's minimum for interface components) against both surfaces. A colour that would take either below that is not
+(WCAG's minimum for interface components) against both surfaces. A color that would take either below that is not
 used, the default stands, and the Project Board says **the ratio it measured** — *"Its contrast with
-theme.foreground is 1.25:1, below the 4.5:1 that keeps text readable."* A colour you did not set is
+theme.foreground is 1.25:1, below the 4.5:1 that keeps text readable."* A color you did not set is
 measured at its default, so changing only `background` to white is measured against the default
 `foreground`, and fails. When you set `background` and `foreground` for a light theme, **set `surface_elevated` and
 `border_focused` too**, or the default dark surface and the default blue focus border will fail
-against your light colours — and if taking one colour back makes another fail, that one is taken
+against your light colors — and if taking one color back makes another fail, that one is taken
 back as well, each named.
 
 **What is not measured, and why.** `accent` and `border_default` are decoration: whatever they
@@ -161,7 +163,18 @@ so anything above 90 % opaque is reduced to 90 % and the board says so. (The num
 judgement: the reason for it is that a dialog's backdrop must let the window behind it show
 through faintly, or the dialog stops being distinguishable from a screen this application did not
 draw.) Buttons are drawn from
-these same colours (`surface_elevated`, `foreground`, the borders), so they follow your theme.
+these same colors (`surface_elevated`, `foreground`, the borders), so they follow your theme.
+
+**What your colors do not reach, and is not measured.**
+- **The terminal's text.** Its colors are fixed, chosen for a dark background, and the terminal is
+  drawn on your `background`. Its ordinary text is a light grey. **With a light `background`,
+  terminal text can be hard, or impossible, to read.** If you use the terminal, keep `background`
+  dark.
+- **The scrollbars.** They keep their built-in colors, and their contrast with yours is not
+  measured.
+
+Making both follow the theme, and measuring them, is planned work. Until it ships, this page says
+so here.
 
 **A size outside 8–32 pixels is not used.** The three sizes fall back independently.
 
@@ -196,7 +209,7 @@ still reports a real column number. This is a known limitation of a proportional
 specifically, not yet fixed; if your cursor seems to vanish while typing with a configured
 proportional family, this is why.
 
-Every one of these falls back **on its own**: one bad colour does not cost you the rest of the
+Every one of these falls back **on its own**: one bad color does not cost you the rest of the
 file.
 
 The word `[ui]` in an older draft of this schema is not read; its settings are `[theme]` and
@@ -286,7 +299,7 @@ default stands. `Ctrl+Alt+C` applies a change without a restart.
 
 **Every other key is refused by name, and the file is reported as ignored.** A much larger schema
 was designed — scrollback, concurrency limits, and more — and settings without code that reads
-them yet are refused (keybindings, colours and fonts have it; see above). **A key the file accepts and the product ignores is a lie you
+them yet are refused (keybindings, colors and fonts have it; see above). **A key the file accepts and the product ignores is a lie you
 read**, so each is refused until the feature that honours it exists, and each returns to the file
 in the same change as that feature.
 

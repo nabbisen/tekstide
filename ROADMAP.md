@@ -70,7 +70,7 @@ Scope:
 - Theme and typography primitives, with the font family/size seam plumbed through. **User-configurable** typography needs RFC-023 (M12) and is not an M8 deliverable — corrected 2026-07-30; the original wording overstated what M8 can deliver.
 - **i18n scaffolding** — string catalog, locale loading, and the discipline that no user-facing string is hardcoded.
 - Project Board surface rendering existing `tekstide-core` state.
-- Accessibility baseline: visible focus indicators, no colour-only status, screen-reader labelling path identified.
+- Accessibility baseline: visible focus indicators, no color-only status, screen-reader labelling path identified.
 
 Review gates:
 
@@ -84,7 +84,7 @@ Review gates:
 
 Explicitly not in M8: terminal rendering, editor, dialogs.
 
-**Accessibility baseline delivered as of `0.4.1`.** No colour-only status holds (mechanically checked). Screen-reader support does not exist, stated rather than simulated (RFC-014 R2, owner-accepted) — a disclosed absence, not an M8 gap. Visible focus indicators render at the shell-chrome level since PR-015-E (`0.4.1`): border colour, border width, and a textual marker all change with `state.focus` across both `FocusZone` variants — corrected 2026-08-01, having been correctly unmet in `0.4.0` when the shell had only one focus zone.
+**Accessibility baseline delivered as of `0.4.1`.** No color-only status holds (mechanically checked). Screen-reader support does not exist, stated rather than simulated (RFC-014 R2, owner-accepted) — a disclosed absence, not an M8 gap. Visible focus indicators render at the shell-chrome level since PR-015-E (`0.4.1`): border color, border width, and a textual marker all change with `state.focus` across both `FocusZone` variants — corrected 2026-08-01, having been correctly unmet in `0.4.0` when the shell had only one focus zone.
 
 ## M9: Terminal Surface
 
@@ -97,7 +97,7 @@ Scope:
 - Terminal renderer honoring the RFC-009 accepted-sequence policy, using the interposition strategy chosen in RFC-014.
 - Terminal / Agent Immersion Mode with at most two visible panes.
 - Split policy driven by real font metrics and DPI scaling (minimum columns per pane).
-- Hidden session handling and a session bar with non-colour-reliant state labels.
+- Hidden session handling and a session bar with non-color-reliant state labels.
 - Paste protection wired to real paste events, with a rendered confirmation dialog.
 - Trusted-UI separation demonstrated with screenshot evidence under adversarial terminal output.
 - Audit producers: `paste_blocked`, `plain_terminal_observation`.

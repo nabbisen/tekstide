@@ -200,6 +200,20 @@ the terminal's session, and closing ends everything in that session.
 - The dialog now says *"Backgrounded jobs end too, including jobs run with nohup or disown."* Tests
   on Linux and macOS now show that such a job is ended by a close.
 
+### Corrected — the terminal's text does not follow your theme colors
+
+Since `0.25.0`, *Configuration* said: *"You cannot configure the window into something you cannot
+read or navigate."* **That is not true of the terminal.**
+- **Its text colors are fixed, chosen for a dark background, and it is drawn on your
+  `background`.** Its ordinary text is a light grey. With a light `background`, which the page
+  itself explained how to set, terminal text can be hard or impossible to read.
+- **The scrollbars keep their built-in colors,** and their contrast with yours is not measured.
+- **What the check does cover is unchanged:** the window's own text at 4.5:1 and the focus border
+  at 3:1, against the colors you set.
+- **If you set a light `background`,** keep it dark while you use the terminal.
+- *Configuration*, *What works today* and the README now say exactly this. Making the terminal and
+  the scrollbars follow the theme, and measuring them, is planned work.
+
 ### Changed — Tekstide's own state files are read only up to a size
 
 The recent-projects list and its backup are read only up to 16 MiB, and the interface scale file
