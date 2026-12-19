@@ -1,6 +1,6 @@
 ---
 title: "0.44.0 scoping"
-status: "**A draft, 2026-12-19.** Written against `main` at `105a6371`, before the open items were gathered in one place. Its *no new work* recommendation did not weigh section 3.1 of `open-items-for-the-owner.md` against the delivery plan's ordering rule. The owner decides that first (that file's D1), and this draft is revised after."
+status: "**Authorised by the owner, 2026-12-19 (open item D1).** The code is frozen at `4cc7f18e`: the three corrections of review 752 entered before the freeze. The housekeeping is in this release. The title is still the owner's to choose."
 target_milestone: "M14"
 created: "2026-12-19"
 ---
@@ -37,6 +37,7 @@ All of it is finished, reviewed, and written up in the `Unreleased` section of t
 | **743:** a dialog's text can be read to the end by keyboard | 743 | Fixed |
 | **739:** `nohup` and `disown` do not keep a job running after a close | 739 | Corrected |
 | **745:** `serde_json` and four withdrawn crates updated; state files read only up to a size | 745 | Changed, Dependencies |
+| **752:** the board's nine blocked automations become the one real refusal; Change Review's empty sentence; the blocked close names only what blocks | 752 | Corrected, Fixed |
 
 **Version: `0.44.0`.** `tekstide-core` has breaking changes (`ProjectNotTrusted` for exhaustive
 matches, and `grant_project_trust`'s signature). Before 1.0, a breaking change takes the minor
@@ -89,3 +90,13 @@ the product's code, so I recommend doing it here rather than delaying it a relea
 1. **Authorise this scope,** at `105a6371` or at the latest commit on the day.
 2. **Choose the release's title.**
 3. **Housekeeping in this release** (recommended), or in the next one, with 0.44.0 shipped sooner.
+
+## Decided 2026-12-19
+
+- **Scope (1):** authorised, with the corrections of review 752 (U2, U3, U4, U7) added before the
+  freeze. **The code is frozen at `4cc7f18e`.** After it, only text enters: the audit's fixes,
+  the roadmap, the changelog and the release record. A product defect the audit finds goes to the
+  owner, not into this release by default.
+- **Housekeeping (3):** in this release.
+- **Title (2):** open. It is needed only for the release record, at the end.
+- **What does not enter** is unchanged, except that the blocked close question is now fixed (752).

@@ -97,3 +97,35 @@ applies: the docs need no build except the `rfc_docs_invariants` test, which alr
    that ships.
 2. My text for the audit, the roadmap and the changelog, in one commit, before the release record.
 3. The release checklist runs as usual. *The Book Against The Changelog* runs on the tidied text.
+
+## Ordered 2026-12-19, for `0.44.0`
+
+**The dev team: section 3's audit pass, as a review request with nothing changed.** Number it
+753.
+- **The code is `4cc7f18e`,** frozen for `0.44.0` (`release-0.44.0-scoping.md`).
+- **The text is `main` as you find it.** Three pages were corrected on 2026-12-19, so read them
+  as they are now: *Getting started*, *Security decisions*, *Working with projects*.
+- **Section 3's form applies:** *true* (spot-checks), *stale or wrong*, *duplicated*, *missing*,
+  each with its evidence.
+- **Two items from the owner's list are already mine.** Don't spend time on them, but report
+  anything else you find on the same pages:
+  - U5, `ROADMAP.md`'s RFC-060 line;
+  - U6, the changelog's quit-cost line.
+- **No builds.** Only `rfc_docs_invariants`, and only if you change nothing; you should not need
+  it.
+
+**Mine, done in the same commit as this order:**
+- **`ROADMAP.md`, restructured:** where we are, then what comes next, then history. Each version,
+  date and RFC was checked against the tags, the changelog and `rfcs/`. This also corrects U5, and
+  two more stale lines: M10's RFC-020 said *"not yet started"*, and M10 and M11 still carried
+  their first version guesses.
+- **The `0.44.0` changelog section in Keep a Changelog form.** Before each piece of detail was cut,
+  I checked that the page the bullet links to says it. Three details are not on any page, so they
+  stay in their bullets: the state-file limits, that a real `Cmd+Q` key press on a Mac is untested,
+  and that editing the trust file grants nothing.
+- **U6, the quit-cost line.** Its *"12 to 19 ms per terminal to an ordinary quit"* was measured with
+  terminals ended one after another. That was before RFC-081 ended them together, and its
+  *"43 to 161 ms"* read as a range but was a before and an after. The line now says what holds
+  either way: each sweep takes at least 10 ms longer. RFC-080 has the measurements.
+
+**The audit's fixes** come after your request.

@@ -1,341 +1,170 @@
 # Changelog
 
+From `0.44.0`, each release follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
+Its date is on its `Status:` line, and a `tekstide-core:` bullet is for the library's users.
+Earlier releases stay as they shipped.
+
 ## Unreleased
 
-### Security — an AI CLI defined in your configuration could run in a Restricted project (`0.12.0` through `0.43.0`)
+### Security
 
-- **What was wrong.** A Restricted project refused the built-in Claude Code profile, but not an AI
-  CLI defined in your configuration file. `Ctrl+Alt+A` asked you to confirm its first use, then
-  started it, while the status bar said `Restricted`. The README, the keyboard reference and
-  *Getting started* all said a run needs trust.
-- **What that allowed.** An AI CLI such as Claude Code reads the opened folder's own configuration
-  files. Started this way, it could read them in a folder you had not trusted. Keeping them away
-  from such a folder is what Restricted Mode is for.
-- **What it did not allow.** Nothing ran that you had not defined in your own configuration file and
-  confirmed. A folder could not supply the profile, and a profile whose command was a program
-  inside the folder was still refused.
-- **The fix.** No AI CLI run starts in a project that is not trusted, whatever its profile. A
-  configuration-defined profile is now treated as one that reads the folder's files, because the
-  file has no way to say otherwise. In a Restricted project, `Ctrl+Alt+A` no longer asks you to
-  confirm such a profile first: it says the project isn't trusted.
-- **What to check.** If you started an AI CLI you had defined yourself in a project you have not
-  trusted, treat that project's configuration files as read by that CLI. Grant trust to the
-  projects you mean to run one in.
+- **An AI CLI defined in your configuration could run in a Restricted project** (`0.12.0` through
+  `0.43.0`).
+  - **What was wrong.** `Ctrl+Alt+A` asked you to confirm its first use, then started it, while the
+    status bar said `Restricted`. The built-in profile was refused; yours was not.
+  - **What that allowed.** Such a CLI reads the opened folder's own configuration files. Keeping
+    them away from a folder you have not trusted is what Restricted Mode is for.
+  - **What it did not allow.** Nothing ran that you had not defined and confirmed yourself. A
+    profile whose command was inside the folder was still refused.
+  - **Now no AI CLI run starts in a project that is not trusted,** whatever its profile.
+  - **What to check.** If you started one this way, treat that project's configuration files as
+    read by it, and grant trust to the projects you mean to run one in.
+- **Revoke Trust did nothing while the audit store could not be opened** (`0.10.0` through
+  `0.43.0`).
+  - The project stayed trusted, after a restart too, while the board showed *"Audit: not
+    recording"*.
+  - A revoke now always takes effect, and is saved.
+  - **What to check.** If you revoked trust while the board said that, open Trust Settings
+    (`Ctrl+Alt+U`) on the project and check its state.
+- **`serde_json` 1.0.151 → 1.0.157**, for RUSTSEC-2026-0649, -0650 and -0659.
+  - **None of them could be reached in any released Tekstide.** Checked by running each
+    advisory's own input against the version that shipped.
+  - Updating means a future dependency that turned on the affected feature could not expose us.
 
-### Security — Revoke Trust did nothing when the audit store could not be opened (`0.10.0` through `0.43.0`)
+### Changed
 
-- **What was wrong.** While the audit store could not be opened, *Revoke Trust* changed nothing and
-  said nothing. The project stayed trusted, in that session and after a restart. The project board
-  showed *"Audit: not recording"* at the time.
-- **The fix.** A revoke always takes effect, and it is saved. The next start opens the project
-  without trust, even when the audit store holds no record of the revoke.
-- **What to check.** If you revoked trust while the board said *"Audit: not recording"*, open Trust
-  Settings (`Ctrl+Alt+U`) on that project and check its state.
+- **Quitting asks first when something would be lost** (RFC-081). This covers closing the window,
+  and `Cmd+Q` on macOS. Before, Tekstide quit at once.
+  - The question names what would be lost and still offers **Quit**. Focus starts on **Cancel**.
+  - A terminal sitting at its shell's prompt does not ask.
+  - **What you typed just before quitting is kept for recovery.** Before, the last two seconds
+    could be lost.
+  - **Every terminal is ended together,** and Tekstide stops trying after about 3 seconds. Before,
+    each terminal whose job refused to end added about 1.2 s.
+  - **`Cmd+Q` is tested on CI's macOS runner** through the real menu. **A real key press on a Mac
+    has not been tested.**
+  - [*Working with projects*](docs/src/users/working-with-projects.md#quitting-tekstide) lists what
+    asks, what happens after **Quit**, and what quits without asking.
+- **Closing a project asks only when it would lose something** (RFC-081).
+  - A project whose terminals all sit at their shell's prompt closes at once.
+  - The dialog says why it asks, in the quit question's words.
+  - Unsaved files, pending approvals and review-ready changes still refuse the close.
+  - What the audit records is in
+    [*Local data and privacy*](docs/src/users/local-data-and-privacy.md).
+- **Tekstide's own state files are read only up to a size.**
+  - The recent-projects list and its backup up to 16 MiB, the interface scale up to 4 KiB. Each
+    must also be a regular file.
+  - Before, an oversized file, or a named pipe in its place, could stop Tekstide from starting.
+    Now it is handled like a damaged file.
+- **Security advisories are checked whenever the dependencies change, and for every release
+  candidate,** with `cargo-deny`. A weekly run no longer checks them.
+  - **What this gives up:** between releases, a new advisory against unchanged dependencies is
+    found at the next change or candidate, not within a week.
+  - The `0.43.0` entry's weekly check describes that release, and stays as it shipped.
+- **Withdrawn ("yanked") dependency versions replaced:**
+  - `serde`, `serde_core` and `serde_derive` 1.0.229 → 1.0.230;
+  - `ab_glyph` 0.2.32 → 0.2.33;
+  - `owned_ttf_parser` 0.25.1 → 0.25.3.
+- `tekstide-core`: **`AuditCoordinator::grant_project_trust` returns `AuditActionResult<()>`**, not
+  `Result<AuditActionResult<()>, AuditIntegrationError>`. A grant always takes effect. **Breaking**
+  for any caller.
+- `tekstide-core`: **`AgentRunLaunchValidator::validate` refuses every profile in a project that is
+  not `Trusted`.** When nothing more specific applies, it returns the new
+  `AgentRunLaunchValidationError::ProjectNotTrusted`. **Breaking** for an exhaustive `match`.
+- `tekstide-core`: **`AiCliProfile::new` now assumes a profile reads the workspace**
+  (`MayDiscoverWorkspaceFiles`), as `config::to_ai_cli_profile` now does.
+  - A profile that reads nothing must say so in `workspace_discovery_policy`.
+  - Without that, a Restricted project refuses it with `WorkspaceDiscoveryBlocked`.
+- `tekstide-core`: `sweep_all_live_sessions_for_exit` waits up to 3 s after its 200 ms grace, not
+  1 s. `Drop`'s deadline is unchanged.
+- `tekstide-core`: the reference adapter refuses a decision frame over 8 MiB before it allocates
+  anything, as the approval channel already did.
 
-### Fixed — trust you grant now survives a restart
+### Added
 
-Since `0.10.0`, the grant dialog has said trust lasts *"for this session and every session after"*.
-It did not: a grant was never saved, and every project came back Restricted at the next start. The
-failure was the safe way round. Trust was lost, never gained.
+- `tekstide-core`: **`install_exit_containment()`**, `sweep_all_live_sessions()`,
+  `sweep_all_live_sessions_for_exit()`, `ExitSweepReport` and `ExitContainmentInstallError`.
+  - The library installs no process-wide hook by itself. An application calls
+    `install_exit_containment()` once, early in `main`.
+  - The macOS `Cmd+Q` observer is in the application, not the library.
+- `tekstide-core`: `tekstide_core::quit`, with `assess_quit` and its types: the predicate the quit
+  question reads. Also `TerminalRuntime::terminal_activity`, which tells an idle shell from a
+  terminal running something, and `sweep_all_live_sessions_for_exit_detailed`.
+- `tekstide-core`: `audit::grant_project_trust_without_a_store()` and
+  `audit::revoke_project_trust_without_a_store()`, for when the audit store will not open.
 
-- **A grant or a revoke is now saved at once.** A revoked project comes back `Revoked`.
-- **Trust still comes back only when two records agree:** the recent-projects file and the audit
-  store's own record of your grant. Editing the file grants nothing. Deleting it makes every project
-  Restricted at the next start.
-- **Saving changes only that project's entry**, so a second running Tekstide keeps what it saved.
-- **If a change cannot be saved, Trust Settings says so**, under the control you used, with what the
-  next start will do.
+### Removed
 
-### Fixed — a grant while the audit store is not recording lasts for this session, and says so
+- **The Project Board's count and list of *"blocked automations"*.** They named nine features
+  Tekstide does not have (see *Fixed*).
+- `tekstide-core`: the public API that list was built from. **Breaking** for code that used any of
+  it:
+  - `RestrictedModeFeature::ENFORCED`;
+  - `RestrictedModeSummary::blocked_features` and `RestrictedModeSummary::blocked_feature_labels`;
+  - `ProjectBoardRow::blocked_automation_count` and `ProjectBoardRow::blocked_automation_labels`;
+  - the `| blocked automation: N` field of `ApplicationShell::render_text`'s output.
 
-Before, granting trust while the audit store could not record it did one of three things, none of
-them what the grant dialog said. Sometimes the grant was refused without a word. Sometimes it worked
-and was quietly lost at the next start. Sometimes, when the store had recovered, the dialog warned of
-a failure that did not happen.
+  `RestrictedModeFeature`, its `ALL` and `assess_restricted_mode_feature` stay, as the policy a
+  future feature is held to. No feature uses them yet. Do not present them as what Tekstide
+  refuses.
 
-- **Now the grant always takes effect.** When it cannot be recorded, it lasts for this session only,
-  and Trust Settings says so: *"Trust is granted for this session only. It could not be recorded, so
-  the next start will open this project Restricted."*
-- **The dialog's warning is true in every case:** *"The audit store has not been recording. If this
-  grant cannot be recorded, it lasts for this session only."*
-- **Trust comes back at a start only after a grant that was recorded.** An unrecorded grant never
-  marks the project trusted in the recent-projects file.
+### Fixed
 
-### Fixed — "Decline Future Capture" now survives a restart
-
-Since `0.12.0`, declining transcript capture for a project lasted only until Tekstide quit. At the
-next start capture was on again, and AI CLI runs in that project were recorded. *Local data and
-privacy* said the setting persists across a restart. It now does.
-
-- **If you declined capture for a project,** open Trust Settings (`Ctrl+Alt+U`) on it. Runs since
-  your last restart may have been recorded, and *Purge Project Transcripts* removes them.
-- **Allowing capture again is saved the same way.**
-
-### Fixed — a dialog's text can be read to the end by keyboard
-
-At a large text size, or in a small window, a dialog's text could run past the bottom, and no key
-reached the rest. Now `Page Up`/`Page Down` scroll it by a page, and `Home`/`End` go to its start
-and end. Every dialog that scrolls this way says so on its last line.
-
-- **`Up`/`Down` keep their meaning:** they move focus, as before.
-- **The folder browser and the recovery offer** now keep the highlighted row in view as it moves.
-  Before, it could move out of sight, and `Enter` acted on a row you could not see. The four scroll
-  keys do nothing in those two.
-- **The folder browser keeps what matters above the list:** the folder `Space` chooses, and the
-  message when a folder could not be opened. Before, both could scroll out of sight.
-
-### Changed — closing a project asks only when it would lose something (RFC-081)
-
-A project whose terminals are all sitting at their shell's prompt now closes at once, with no
-dialog, by the same rule as quitting. Before, any open terminal made it ask.
-
-- **The dialog says why it asks, in the quit question's words:** *"1 terminal is running
-  something."*, then *"This will end: 2 terminals"*. Before, it said *"2 running processes"*, and
-  counted an idle shell like a busy one.
-- **The audit records the close as before,** asked or not:
-  - *Authorized*;
-  - each terminal ended;
-  - then *Applied*, or *Failed* when a session could not be confirmed empty.
-
-  *Authorized* means you closed the project. It does not say whether a question was shown.
-- **A terminal that cannot be read counts as running something,** so a failed reading never skips
-  the question.
-- Unsaved files, pending approvals and review-ready changes still refuse the close, as before.
-
-### Changed — quitting asks first when something would be lost (RFC-081)
-
-Closing the window, or `Cmd+Q` on macOS, now asks *"Quit Tekstide?"* when quitting would lose
-something. Before, it quit at once. What asks:
-- a terminal running something besides its shell;
-- an AI agent run;
-- unsaved changes;
-- an approval waiting for an answer;
-- a change waiting for review;
-- a project that could not be checked.
-
-- **A terminal sitting at its shell's prompt does not ask.** Nothing in it is lost, and a question
-  on every quit is one nobody reads.
-- **The question says what quitting does to each,** including that unsaved changes are not saved to
-  disk, and whether Tekstide keeps them for recovery. Focus starts on **Cancel**.
-- **Quitting is never refused.** Unlike closing a project, the question names what would be lost
-  and still offers **Quit**.
-- **What you typed just before quitting is kept.** After **Quit**, every unsaved file's recovery
-  record is written before anything ends. Before, the last two seconds of typing could be lost. If
-  a record cannot be written, the window says so while you can still **Cancel**.
-- **Every terminal is ended together, in about 3.2 s at most.** Before, each terminal whose job
-  refused to end added about 1.2 s, so ten could take about 12 s. The window shows *Quitting…*
-  meanwhile.
-- **A terminal that could not be confirmed empty is named in the window** before it closes:
-  *"Some processes may still be running"*. Before, a window close left no trace of it.
-- **When the question opens, the window is restored and brought forward.** Where the desktop does
-  not allow that, as on Wayland, the window is flagged as needing attention. The flag is taken back
-  when the question closes.
-- **What does not ask:**
-  - the signals `SIGTERM`, `SIGINT` and `SIGHUP`;
-  - on macOS, the Dock's *Quit*, and `Cmd+Q` before the window has opened.
-
-  They run the same sweep, as before. Logging out does not ask either, and has not been tested.
-- **How `Cmd+Q` is tested.**
-  - On macOS, CI builds the real menu and presses its Quit item, by its action and by a simulated
-    key. It checks that the question is requested, and that `Cmd+Q` quits without asking when
-    Tekstide cannot take the question.
-  - It also checks that the built app installs the change.
-  - A real key press on a Mac has not been tested.
-- Quitting still records nothing in the audit history.
-
-### Fixed — closing a terminal repeats its sweep until nothing is left (RFC-080)
-
-Closing a project, or a terminal whose pane goes away, now repeats its `SIGKILL` pass until two
-readings of the terminal's session, at least 10 ms apart and with no signal between them, both find
-nothing, or until a time limit passes. Before, it signalled once, and a process started while it
-ran could survive.
-
-- **This supersedes `0.43.0`'s correction.** The close dialog no longer says that a process started
-  as you close may, rarely, survive. *Working with projects* says what the close now does.
-- **Measured** with a job that keeps starting new processes as the close begins, 100 trials per
-  path, on a Linux machine and on the Linux and macOS CI runners. A window close left a process
-  running in 25 to 40 of 100 trials before, and in none now. A project close could not confirm the
-  session empty in 19 to 47 of 100 before, and in none now.
-- **What it still does not claim:** a process that keeps starting a child and exiting, faster than
-  the session can be listed, can go unseen, as a detached one does.
-- **The cost:** the second reading adds about 12 to 19 ms per terminal to an ordinary quit (ten idle
-  terminals: 43 to 161 ms on a development machine, 268 to 460 ms on the macOS runner). Closing a
-  project in which a terminal's job refuses to end can take up to about 1.2 s for each such
-  terminal. A quit ends every terminal together, and stops after about 3.2 s, however many refuse
-  (see the RFC-081 entry above).
-
-### Fixed — quitting now ends what the terminals started (RFC-080)
-
-Before, only closing the window ran any cleanup, and it signalled once. `Cmd+Q` on macOS and the
-signals `SIGTERM`, `SIGINT` and `SIGHUP` ran none: a job that ignored the hang-up kept running after
-Tekstide had quit, every time.
-
-Now closing the window, `Cmd+Q` and those three signals all run the same sweep over every
-terminal.
-
-- **Quitting records nothing in the audit history.** A session that cannot be confirmed empty is
-  named in one line on the error output. After a window close, or `Cmd+Q` on macOS, the window says
-  so too (RFC-081, above).
-- **A signal that was ignored when Tekstide started stays ignored.** Under `nohup`, `SIGHUP` does not
-  quit Tekstide, so it runs no sweep either.
-- **A forced kill (`kill -9`), a crash or a power loss** can still end Tekstide without the sweep.
-- **On macOS, a quit that does not go through Tekstide's question is covered by listening for
-  macOS's own *will terminate* notification.** That covers the Dock's *Quit*, and `Cmd+Q` before
-  the window has opened.
-  - CI posts that notification and checks that the sweep runs.
-  - It also checks that a quit requested by another process runs it.
-  - The Dock itself has not been tested.
-
-### Corrected — `nohup` and `disown` do not keep a job running after a close
-
-Since `0.15.0`, the close dialog, *Working with projects* and this changelog said that a job started
-with `nohup` or `disown` survives closing its project. **It does not.** Neither takes the job out of
-the terminal's session, and closing ends everything in that session.
-
-- **If you relied on it,** a job you started that way ended when you closed its project.
-- **To keep something running after you close its project, run it outside Tekstide's terminals,**
-  in your own terminal app or as a service. This is the same on Linux and macOS.
-- **A limit, now stated:** a process that leaves its terminal's session, as `setsid` does, is beyond
-  the close's reach. That includes a process an AI agent starts that way.
-- The dialog now says *"Backgrounded jobs end too, including jobs run with nohup or disown."* Tests
-  on Linux and macOS now show that such a job is ended by a close.
-
-### Corrected — the terminal's text does not follow your theme colors
-
-Since `0.25.0`, *Configuration* said: *"You cannot configure the window into something you cannot
-read or navigate."* **That is not true of the terminal.**
-- **Its text colors are fixed, chosen for a dark background, and it is drawn on your
-  `background`.** Its ordinary text is a light grey. With a light `background`, which the page
-  itself explained how to set, terminal text can be hard or impossible to read.
-- **The scrollbars take the toolkit's own colors,** which follow your system's light or dark
-  setting, not yours. Their contrast with your colors is not measured.
-- **What the check does cover is unchanged:** the window's own text at 4.5:1 and the focus border
-  at 3:1, against the colors you set.
-- **If you set a light `background`,** keep it dark while you use the terminal.
-- *Configuration*, *What works today* and the README now say exactly this. Making the terminal and
-  the scrollbars follow the theme, and measuring them, is planned work.
-
-### Corrected — the Project Board listed nine blocked automations Tekstide does not have
-
-Since `0.1.0`, a project you have not trusted showed *"9 blocked automations"* on the Project Board.
-Since `0.23.0`, it also named them: automatic LSP startup, workspace plugin loading, automatic task
-execution and six others. **Tekstide has none of these features,** so nothing was being blocked.
-- **The one thing an untrusted project does refuse was not named:** an AI CLI run does not start.
-- **`0.12.0`'s entry said *"nine are actually enforced"*. That was not true either.**
-- **A row now says only that:** *"No AI CLI run starts until you grant trust."* A trusted project's
-  row says nothing there.
-- *Getting started* and *Security decisions* said the same nine. They now say what trust changes
-  today: whether an AI CLI run can start.
-
-### Corrected — Change Review said no run had ever produced changes
-
-Since `0.23.0`, after you reopened a project, Change Review said *"No AI CLI run has produced
-changes in this project yet"*, even when a run had. **The list is kept only while the project is
-open.** The files the run changed stay on disk.
-- **It now says** *"No AI CLI run has produced changes since this project was opened. This list is
-  not kept when the project closes."*
-- *Working with projects* says the same.
-
-### Fixed — a close that cannot happen names only what stops it
-
-Since `0.32.0`, a close blocked by an unsaved file listed a running process as a reason too:
-*"Blocked by: 1 running process, 1 unsaved file"*. **A running process never stops a close;** a
-close you confirm ends it.
-- **The dialog now lists only what blocks:** *"Blocked by: 1 unsaved file"*.
-- **It no longer says that background jobs end too,** because a blocked close ends nothing.
-
-### Changed — Tekstide's own state files are read only up to a size
-
-The recent-projects list and its backup are read only up to 16 MiB, and the interface scale file
-only up to 4 KiB. Each must also be a regular file. These files are written only by your own user
-account, but an AI agent that Tekstide started runs as that account too. Before, an oversized file,
-or a named pipe in its place, could stop Tekstide from starting.
-
-- **An oversized file is handled like a damaged one.** The recent-projects list is moved aside and
-  restored from its backup. The interface scale falls back to the default.
-- **The limits are far above anything Tekstide writes:** about 500 bytes per project, and under 100
-  bytes for the scale.
-- **`tekstide-core`'s reference adapter** now refuses a decision frame over 8 MiB before it allocates
-  anything, as the approval channel itself already did.
-
-### Changed — security advisories are checked when the dependencies change, not on a timer
-
-Security advisories are now checked with `cargo-deny` whenever Tekstide's dependencies change, and
-for every release candidate. Before, a scheduled weekly run checked them, and `cargo audit` checked
-each release. One check now serves every case.
-- **What this gives up:** between releases, a new advisory against dependencies that did not change
-  is found at the next dependency change or release candidate, not within a week.
-- **Why:** the weekly run was red for a week in December and nobody saw it. A fix reaches you only
-  through a release, and every release candidate is checked.
-- The `0.43.0` entry's sentence about a weekly check describes that release's arrangement, and it
-  stays as it shipped.
-
-### Dependencies — `serde_json` updated for three advisories; four withdrawn versions replaced
-
-- **`serde_json` 1.0.151 → 1.0.157**, for RUSTSEC-2026-0649, -0650 and -0659. **None of them could be
-  reached in any released Tekstide.** Two need `serde_json`'s `raw_value` feature, which nothing in
-  Tekstide turns on. The third needs a kind of map Tekstide never reads. Checked by running the
-  advisory's own input against the version we shipped. The update means a future dependency that
-  turned the feature on could not expose us.
-- **Withdrawn ("yanked") versions replaced:** `serde`, `serde_core` and `serde_derive` 1.0.229 →
-  1.0.230; `ab_glyph` 0.2.32 → 0.2.33; `owned_ttf_parser` 0.25.1 → 0.25.3.
-
-### For `tekstide-core` users: ending the process is opt-in
-
-`tekstide-core` adds `install_exit_containment()`, `sweep_all_live_sessions()`,
-`sweep_all_live_sessions_for_exit()`, `ExitSweepReport` and `ExitContainmentInstallError`. The
-library installs no process-wide hook by itself: an application calls `install_exit_containment()`
-once, early in `main`. The macOS `Cmd+Q` observer is in the `tekstide` application, not the library.
-
-### For `tekstide-core` users: what a quit would lose (RFC-081)
-
-- **New:** `tekstide_core::quit`, with `assess_quit` and its types. It is the predicate the
-  application's quit question reads.
-- **New:** `TerminalRuntime::terminal_activity`, which tells an idle shell from a terminal running
-  something.
-- **New:** `sweep_all_live_sessions_for_exit_detailed`, which also names the sessions it did not
-  confirm.
-- **Changed:** `sweep_all_live_sessions_for_exit` now waits up to 3 s after its 200 ms grace, not
-  1 s. `Drop`'s own deadline is unchanged.
-
-### For `tekstide-core` users: a trust grant no longer depends on the audit store
-
-`AuditCoordinator::grant_project_trust` now returns `AuditActionResult<()>` instead of
-`Result<AuditActionResult<()>, AuditIntegrationError>`. A grant always takes effect, and
-`audit_status` is `Persisted` only when its `Applied` row was written. **This is a breaking change
-for any caller of `grant_project_trust`.**
-
-`tekstide-core` also adds `audit::grant_project_trust_without_a_store()` and
-`audit::revoke_project_trust_without_a_store()`, for when the audit store will not open.
-
-### For `tekstide-core` users: no agent run validates in a project that is not trusted
-
-`AgentRunLaunchValidator::validate` now refuses every profile in a project that is not `Trusted`.
-When no earlier, more specific refusal applies, it returns the new
-`AgentRunLaunchValidationError::ProjectNotTrusted`. `config::to_ai_cli_profile` now returns
-`AiCliWorkspaceDiscoveryPolicy::MayDiscoverWorkspaceFiles`.
-
-**`AiCliProfile::new` now assumes a profile reads the workspace** (`MayDiscoverWorkspaceFiles`).
-Before, it assumed the opposite. A profile that reads nothing must now say so, by setting
-`workspace_discovery_policy`. Without that, a Restricted project refuses it with
-`WorkspaceDiscoveryBlocked` rather than `ProjectNotTrusted`. Either way, it does not start.
-
-**This is a breaking change for anything matching `AgentRunLaunchValidationError` exhaustively**: a
-`match` with no wildcard arm no longer compiles without handling the new variant.
-
-### For `tekstide-core` users: Restricted Mode no longer lists features
-
-The Project Board's list of blocked automations is gone (see *Corrected* above), and so is the
-public API it was built from:
-- `RestrictedModeFeature::ENFORCED`;
-- `RestrictedModeSummary::blocked_features` and `RestrictedModeSummary::blocked_feature_labels`;
-- `ProjectBoardRow::blocked_automation_count` and `ProjectBoardRow::blocked_automation_labels`;
-- the `| blocked automation: N` field of `ApplicationShell::render_text`'s output.
-
-`RestrictedModeFeature`, `RestrictedModeFeature::ALL` and `assess_restricted_mode_feature` are
-kept as the policy a future feature is held to. **No feature in Tekstide uses them yet.** Do not
-present them as what Tekstide refuses. **This is a breaking change** for code that used any of the
-removed items.
+- **Trust you grant now survives a restart.** Since `0.10.0`, the grant dialog said it would.
+  - A grant was never saved, so every project came back Restricted. Trust was lost, never gained.
+  - **A grant or a revoke is now saved at once.**
+  - Trust comes back only when the saved list and the audit store's own record agree, so editing
+    the file grants nothing.
+  - [*Security decisions*](docs/src/contributors/security-decisions.md#workspace-trust) has the rest.
+- **A grant while the audit store is not recording lasts for this session, and says so.** Before,
+  such a grant was sometimes refused without a word, and sometimes lost at the next start.
+  Sometimes the dialog warned of a failure that did not happen.
+- **"Decline Future Capture" now survives a restart.** Since `0.12.0`, it lasted only until
+  Tekstide quit.
+  - **If you declined capture for a project,** runs since your last restart may have been recorded.
+  - *Purge Project Transcripts* in Trust Settings (`Ctrl+Alt+U`) removes them.
+- **A dialog's text can be read to the end by keyboard.** `Page Up`/`Page Down` scroll it, and
+  `Home`/`End` go to its start and end.
+  - The folder browser and the recovery offer keep the highlighted row in view. Before, `Enter`
+    could act on a row you could not see.
+  - The [*Keyboard reference*](docs/src/users/keyboard-reference.md) has the keys.
+- **Closing a terminal repeats its sweep until nothing is left** (RFC-080). Before, it signalled
+  once, and a process started while it ran could survive.
+  - **Measured:** a window close left one running in 25 to 40 of 100 trials before, and in none
+    now.
+  - This supersedes `0.43.0`'s correction.
+  - **What it still does not claim:** a process that keeps starting a child and exiting, faster than
+    the session can be listed, can go unseen.
+  - **The cost:** each sweep takes at least 10 ms longer, for its second reading. RFC-080 has the
+    measurements.
+- **Quitting now ends what the terminals started** (RFC-080). Before, only closing the window ran
+  any cleanup. `Cmd+Q` and the signals `SIGTERM`, `SIGINT` and `SIGHUP` ran none.
+  - A forced kill (`kill -9`), a crash or a power loss can still end Tekstide without it.
+  - Quitting records nothing in the audit history.
+- **`nohup` and `disown` do not keep a job running after a close.** Since `0.15.0`, the close
+  dialog, *Working with projects* and this changelog said they did.
+  - To keep something running, run it outside Tekstide's terminals.
+  - A process that leaves its terminal's session, as `setsid` does, is beyond the close's reach.
+- **The terminal's text does not follow your theme colors.** Since `0.25.0`, *Configuration* said
+  that you cannot configure the window into something you cannot read.
+  - The terminal's text colors are fixed for a dark background, and it is drawn on your
+    `background`.
+  - The scrollbars take the toolkit's colors, which follow your system's light or dark setting.
+  - **If you set a light `background`,** keep it dark while you use the terminal. Making both follow
+    the theme is planned (RFC-083).
+- **The Project Board listed nine blocked automations Tekstide does not have.** It counted them
+  since `0.1.0`, and named them since `0.23.0`: automatic LSP startup, workspace plugin loading and
+  others.
+  - **Nothing was being blocked,** because Tekstide has none of these features. `0.12.0`'s entry
+    saying *"nine are actually enforced"* was not true either.
+  - The one real refusal was not named. A row now says *"No AI CLI run starts until you grant
+    trust."*
+- **Change Review said no run had ever produced changes** after a project was reopened (since
+  `0.23.0`). The list is kept only while the project is open. It now says *"since this project was
+  opened"*, and that the list is not kept when the project closes.
+- **A close that cannot happen named a running process as a reason** (since `0.32.0`). A running
+  process never stops a close. The dialog now lists only what blocks, and no longer says that
+  background jobs end.
 
 ## 0.43.0 - Nothing To Confirm Is Not A Failure
 
