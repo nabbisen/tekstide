@@ -260,7 +260,7 @@ protocol.**
 | D4 | The approval dialog shows mimlys's declared effect, said to be mimlys's, and no risk level of Tekstide's own. The alternative, rating every action *High* because Tekstide cannot read it, would teach users to ignore the rating. | Yes |
 | D5 | The promotion: one review, decided after slice B. | Decide then |
 | D6 | **Order.** Slice 0 goes into the next release after 0.44.0. Slice A needs mimlys's frozen contract (its 0.16) and its answer on approving by id. The design of the protocol's second kind starts now, in parallel. | Yes |
-| D7 | The letter to the mimlys team (`.git-exclude/tmp/to-mimlys-team-approval-binding-2026-12-19.md`): send it. | Yes |
+| D7 | The letter to the mimlys team (`.git-exclude/upstream/mimlys/send/tekstide-to-mimlys-approving-the-card-that-was-shown-2026-12-19.md`): send it. | Yes |
 
 ## Verified on acceptance, 2026-12-19
 
@@ -332,3 +332,64 @@ decision.** Each is now part of the RFC.
 
 **Unchanged on re-reading:** D1 (the revision of Appendix A), D3's choice of interface, D5 (later),
 D6 (the order), and D7. **The letter is the owner's to send;** this RFC does not send it.
+
+## Revised by the mimlys team's answer, 2026-12-19
+
+The letter is `.git-exclude/upstream/mimlys/send/tekstide-to-mimlys-approving-the-card-that-was-shown-2026-12-19.md`.
+The answer is `.git-exclude/upstream/mimlys/receive/2026-12-19-approving-the-card-that-was-shown.md`.
+
+**Item 1, accepted by mimlys as its own defect.**
+- `approve` and `reject` take the `approval_id` they answer. A stale id is refused with the error
+  kind `state`, naming the request that waits now.
+- Their own prompt always sends the id of the card it showed.
+- **Timing: mimlys 0.16, before its freeze,** subject to the owner, who owns mimlys too (open list
+  D9).
+
+**Item 2, the means declined, and the reason is ours too.** A decision that reached mimlys through
+a forwarding channel would come from an end mimlys cannot verify. The approval is the point where a
+person stands between the model and an action, and one channel there is the safer design. mimlys
+would also carry one application's protocol.
+
+**Slice A, revised: Tekstide answers with mimlys's own commands.**
+- **Start** with `mimlys run --detach --json` or `task new --json`. A task with no terminal is never
+  asked in one, so the question is in one place by construction.
+- **See** each request with `mimlys events <task> --follow --json` (`approval.requested`), and
+  `mimlys task show <task> --json` (`pending_approval`: `approval_id`, `rendered`,
+  `model_reason`, `arguments` in full).
+- **Answer** with `mimlys approve <task> --approval <id> [--note …]`, or
+  `mimlys reject <task> --approval <id> [--note …] [--halt]`. Each decision is a run of the user's
+  own `mimlys`.
+  - **A refusal** (the card is no longer the one pending) shows the new card and says that the
+    request was asked again, as mimlys's own prompt does.
+  - **The first answer wins,** wherever it came from.
+- **What changes in this RFC:**
+  - **RFC-021's protocol gains no second kind.** Tekstide's approval socket is not used for mimlys
+    at all. D3 now reads: *mimlys's `--json` command line, and its approve and reject commands.*
+  - Its V4 (a disconnect) is satisfied without code: nothing is sent, and the request stays pending.
+- **mimlys's rules for every place a card is shown,** adopted as slice A's acceptance:
+  - `rendered` unchanged, and as mimlys's;
+  - the model's reason apart from it, and marked as the model's, not trusted;
+  - every argument visible in full before deciding;
+  - a note of at most 500 characters.
+- **Kept from *Verified on acceptance*:**
+  - V3: no screen takeover, and no rating Tekstide did not make;
+  - V5: what a quit does, told per mode;
+  - V6: tasks mapped by canonical scope;
+  - V7: mimlys 0.16 and later.
+- **Slice A's design must also settle:**
+  - **`--detach` needs mimlys's daemon.** Slice A decides whether Tekstide requires the daemon, or
+    also drives an embedded task, whose `approve` runs the task's next steps until it waits again.
+    Whichever it is, the book says it, and a refusal is shown as mimlys words it.
+  - **Tekstide's own audit** records that the user decided in its dialog, the `approval_id`, and
+    mimlys's answer: done, or refused as stale.
+  - **The cost of one follower process per task,** measured.
+
+**Checked against the owner's philosophy.**
+- *Clean:* no new protocol on either side; one frozen contract.
+- *Safe:* one channel for a decision, bound to the exact card.
+- *Robust:* a stale answer is refused, not misapplied. A closed Tekstide leaves the question to
+  mimlys's own commands.
+- *Not misunderstood:* mimlys's rules for showing a card are the dialog's.
+
+**No reply to mimlys is needed.** They asked to be told only if something is lacking, and nothing
+is, before slice A's design.
