@@ -33,8 +33,7 @@ before a thing the product does not yet do.*
     (`0.10.0`–`0.43.0`).
 - **Landed, 2026-12-19:** the advisory check runs on a dependency change, for each release
   candidate, and by hand. It no longer runs on a weekly timer. That is your decision of
-  2026-12-19 (`advisory-check-work-order.md`, review 749). One comment line in `deny.toml` is
-  ordered as round 2.
+  2026-12-19 (`advisory-check-work-order.md`, review 749, done).
 - **Nothing else is ordered.** The dev team is idle.
 
 ## 2. Waiting for your decision

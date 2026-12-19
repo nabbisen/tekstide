@@ -94,3 +94,12 @@ exactly:
   run. Name it and its conclusion.
 - No local build.
 - Report it as a dated heading in `749-…md`.
+
+## Done, 2026-12-19 (review 749 round 2)
+
+`a376f28c` is accepted: `deny.toml`'s header says what is true.
+- The commit started the check through `deny.toml`'s own path: `50450760578`, green.
+- So the trigger is shown firing on the workflow file, firing on a configuration file, and *not*
+  firing on a commit outside the list (`ff01512d`).
+- **`ci` `50450760650` was still queued at acceptance.** Its `dependencies` job reads `deny.toml`.
+  The reviewer reads its conclusion when it finishes, and a red reopens this order.
