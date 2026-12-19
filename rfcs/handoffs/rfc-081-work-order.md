@@ -851,6 +851,12 @@ accepted.
 **The page, the privacy bullet and the changelog for slice E are written** (review 748 round 3).
 After round 4, RFC-081 is complete, and it moves to `done/` with the release that ships it.
 
+**Slice E: done, 2026-12-19.** Round 4 (`9f11fdca`) is accepted. CI `50410526545` and `50410526594`
+are green.
+
+**RFC-081: every slice is done** (A to E). Its text is written. It moves to `done/` with the
+release that ships it, by the release checklist.
+
 ## After this order
 
 - **`applicationShouldTerminate:`,** the finally clean end state for every macOS route, is future
