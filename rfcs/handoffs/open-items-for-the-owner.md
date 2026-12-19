@@ -31,8 +31,10 @@ before a thing the product does not yet do.*
   - **a configured AI CLI could run in a project you had not trusted** (`0.12.0`–`0.43.0`);
   - **Revoke Trust silently did nothing when the audit store could not be opened**
     (`0.10.0`–`0.43.0`).
-- **In progress:** the advisory check, changed from a weekly timer to purposeful triggers. That is
-  your decision of 2026-12-19, ordered in `advisory-check-work-order.md`.
+- **Landed, 2026-12-19:** the advisory check runs on a dependency change, for each release
+  candidate, and by hand. It no longer runs on a weekly timer. That is your decision of
+  2026-12-19 (`advisory-check-work-order.md`, review 749). One comment line in `deny.toml` is
+  ordered as round 2.
 - **Nothing else is ordered.** The dev team is idle.
 
 ## 2. Waiting for your decision

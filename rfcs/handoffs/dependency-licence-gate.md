@@ -124,3 +124,15 @@ These stay tracked by hand in `NOTICE`. The claim we can make, **corrected on ac
   is to be said in any public sentence.
 
 The README and docs wording goes in with the item's CHANGELOG line, at the 0.43.0 cut.
+
+## Superseded in part, 2026-12-19
+
+**Item 3's weekly job is withdrawn** by the owner's decision: *"It shouldn't be something you run
+on a regular basis."* The advisory check now runs when the dependency set or the check changes, for
+every release candidate, and by hand on a specific signal. `cargo audit` left the release gate. The
+definition is in `dependency-advisories.md`, *2026-12-19 -- the advisory check is defined by its
+purpose, not by a timer*.
+
+**The claim above is corrected** in `README.md` and *Security decisions* to: *"Security advisories
+are checked with `cargo-deny` whenever the dependencies change, and for every release candidate."*
+The quoted sentence above is left as it was accepted, as the record.

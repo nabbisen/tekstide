@@ -214,6 +214,18 @@ or a named pipe in its place, could stop Tekstide from starting.
 - **`tekstide-core`'s reference adapter** now refuses a decision frame over 8 MiB before it allocates
   anything, as the approval channel itself already did.
 
+### Changed — security advisories are checked when the dependencies change, not on a timer
+
+Security advisories are now checked with `cargo-deny` whenever Tekstide's dependencies change, and
+for every release candidate. Before, a scheduled weekly run checked them, and `cargo audit` checked
+each release. One check now serves every case.
+- **What this gives up:** between releases, a new advisory against dependencies that did not change
+  is found at the next dependency change or release candidate, not within a week.
+- **Why:** the weekly run was red for a week in December and nobody saw it. A fix reaches you only
+  through a release, and every release candidate is checked.
+- The `0.43.0` entry's sentence about a weekly check describes that release's arrangement, and it
+  stays as it shipped.
+
 ### Dependencies — `serde_json` updated for three advisories; four withdrawn versions replaced
 
 - **`serde_json` 1.0.151 → 1.0.157**, for RUSTSEC-2026-0649, -0650 and -0659. **None of them could be

@@ -103,5 +103,6 @@ a GPL-family one is used under the permissive licence.
 
 The licence of every Rust crate Tekstide can be built with is checked in CI with `cargo-deny`,
 against an allow-list of permissive licences and MPL-2.0; GPL and LGPL are refused. Security
-advisories are checked with `cargo-deny` every week and with `cargo audit` before every release.
+advisories are checked with `cargo-deny` whenever the dependencies change, and for every release
+candidate.
 Bundled assets and C sources are listed by hand in `NOTICE`.

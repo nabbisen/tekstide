@@ -69,3 +69,28 @@ Report as one review request, with its own number.
 **The rule that every review request names the latest scheduled `advisories` run** (`rfc-081-work-
 order.md`, item 745.4). From now on, a review request names an advisories run only when its own
 commits changed the dependency set or the check.
+
+## Round 1: done, 2026-12-19 (review 749)
+
+`ce15e89a` is accepted.
+- Its own push ran the check by path (`50417659722`, green), and a dispatch at it is green
+  (`50417708485`).
+- CI `50417659685` and docs `50417659803` are green at the same commit.
+- **The root `Cargo.toml` line: kept.** It is redundant only if `**/` matches the root. An extra
+  line costs nothing; a missed root manifest is the failure this change must not have.
+
+## Round 2 (ordered in review 749): `deny.toml`'s header
+
+`deny.toml:5` still says the advisories are checked weekly. Replace that line with these two,
+exactly:
+
+```toml
+# - `.github/workflows/advisories.yml` checks `advisories` when the dependency set or this file
+#   changes, for every release candidate, and by hand on a specific signal; never on a timer.
+```
+
+- **Change nothing else in the file.**
+- **Evidence:** `deny.toml` is in the check's own path list, so this commit starts an advisories
+  run. Name it and its conclusion.
+- No local build.
+- Report it as a dated heading in `749-…md`.

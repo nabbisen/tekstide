@@ -22,12 +22,18 @@ told us if it had gone the other way.
 
 ## The gate
 
-`cargo audit` (installed; no config file, defaults are correct). It **exits non-zero on a
-vulnerability** and **warns** on `unmaintained` and `unsound` advisories.
+**Since 2026-12-19: `cargo deny --locked check advisories`,** configured by `deny.toml`, in
+`.github/workflows/advisories.yml`. It runs when the dependency set or the check changes, for every
+release candidate, and by hand on a specific signal (*2026-12-19* below). It **fails** on any
+vulnerability, on any unmaintained, unsound or yanked finding that `deny.toml` does not ignore by
+name, and on an ignore that no longer matches anything.
 
-**The pass condition is: zero vulnerabilities, and the warning list matches this register exactly.**
-A warning that is not here is a finding — either a new advisory, or a dependency change that pulled
-one in. A row here that no longer appears has been retired upstream and must be deleted, not left
+*Until 2026-12-19 the release gate was `cargo audit`,* which exits non-zero only on a vulnerability
+and leaves `unmaintained` and `unsound` as warnings to read. The sections below that quote
+`cargo audit` output are that history, and they stay as written.
+
+**The pass condition is: zero vulnerabilities, and every other finding is a row of this register.**
+A finding that is not here is a new advisory, or a dependency change that pulled one in. A row here that no longer appears has been retired upstream and must be deleted, not left
 to rot: a register that keeps rows past their own justification is the state-asserting-text failure
 `ARCHITECTURE.md` records.
 
@@ -317,9 +323,12 @@ The licence gate (`dependency-licence-gate.md`) added `deny.toml`, so the sectio
 condition for a config file is met this way: `crates/tekstide/tests/dependency_policy.rs` fails if
 `unmaintained`, `unsound`, `yanked` or `unused-ignored-advisory` is missing or weakened.
 
-- **Weekly:** `.github/workflows/advisories.yml` runs `cargo deny check advisories`. It fails on any
-  vulnerability, on anything not ignored by name, and on an ignore that no longer matches.
-- **At release:** the `cargo audit` gate above is unchanged.
+- **When it runs** (since 2026-12-19; until then, weekly): `.github/workflows/advisories.yml` runs
+  `cargo deny check advisories` on a push or pull request that changes the dependency set or the
+  check, for every release candidate, and by hand. It fails on any vulnerability, on anything not
+  ignored by name, and on an ignore that no longer matches.
+- **At release:** the same check, dispatched at the candidate's commit. `cargo audit` left the gate
+  on 2026-12-19.
 - **Keeping the two files equal is by hand.** Adding or retiring a row here means changing
   `deny.toml`'s `ignore` list in the same commit. The nine current rows:
 
@@ -394,7 +403,12 @@ release is checked.
 ignore a yanked crate by version, which two rows of this register need. `cargo-deny` already fails on
 anything not ignored by name, and on an ignore that no longer matches.
 
-**The order** is `rfcs/handoffs/advisory-check-work-order.md`. Until it lands, the weekly timer still
-exists. The text that describes it is corrected when the change lands, so that no page describes a
-check that is not yet true: this register's *Weekly* line, the release checklist, `README.md` and
-*Security decisions*.
+**The order** is `rfcs/handoffs/advisory-check-work-order.md`. **Landed 2026-12-19 as `ce15e89a`
+(review 749).**
+- The push that changed the workflow started the check by its own path: run `50417659722`,
+  `advisories ok`.
+- A manual dispatch at the same commit, `50417708485`, is green.
+- The text was corrected after it landed, so no page described a check that was not yet true:
+  this register's lines, the release checklist, the licence-gate specification, `README.md` and
+  *Security decisions*. `deny.toml`'s header comment is corrected by the dev team, with the text
+  given in review 749.

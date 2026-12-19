@@ -345,10 +345,16 @@ above already describes, from the other end.
 
 ## Dependency Advisories
 
-- [ ] **`cargo audit`** — **zero vulnerabilities**, and the `unmaintained`/`unsound` warning list
-      matches `dependency-advisories.md` **exactly**. A warning not in that register is a finding: a
-      new advisory, or a dependency change that pulled one in. A row in the register that no longer
-      appears is retired and must be **deleted** from it.
+- [ ] **The advisory check, at the candidate's commit** (since 2026-12-19; see
+      `dependency-advisories.md`, *2026-12-19*). Dispatch `advisories.yml` at the candidate's
+      exact commit, and check that the run's `headSha` is that commit. **Pass: the run is green.**
+      It fails on any vulnerability, on any unmaintained, unsound or yanked finding that `deny.toml`
+      does not ignore by name, and on an ignore that no longer matches. **Name the run id and its
+      sha in the release record.** A row in the register that no longer appears is retired, and it
+      must be **deleted** from the register and from `deny.toml` in the same commit.
+
+      *Until 2026-12-19 this gate was `cargo audit`. The history below is about that tool, and it
+      stays as written.*
 
       **Added 2026-09-12, before `0.18.0`. There was no advisory scan in this project for seventeen
       releases.** The gap was found because the snora team told five *other* teams that their own
@@ -357,14 +363,15 @@ above already describes, from the other end.
       letter. **We were clean only because the dependency-currency slice's `cargo update` two days
       earlier had already taken the fixed versions.** Nothing would have told us if it had not.
 
-      `cargo audit` exits non-zero on a vulnerability; `unmaintained` and `unsound` are warnings and
-      do not fail it. **Read the warnings — do not trust the exit code alone.** That is the same
+      `cargo audit` exited non-zero on a vulnerability; `unmaintained` and `unsound` were warnings
+      that did not fail it. **Read the warnings — do not trust the exit code alone.** (That is why
+      `cargo-deny`, which fails on them unless a register row ignores them, replaced it.) That is the same
       shape as the filtered-gate rule in `test-process-leak.md`: a green summary that hides what you
       needed to see.
 
 - [ ] **`deny.toml`'s `ignore` list matches `dependency-advisories.md`**, one entry per row. The
-      weekly `advisories` workflow fails on an advisory that is not ignored and on an ignore that no
-      longer matches, but nothing compares the two files with each other.
+      advisory check fails on an advisory that is not ignored and on an ignore that no longer
+      matches, but nothing compares the two files with each other.
 
 ## The Book Against The Changelog
 
