@@ -23697,7 +23697,7 @@ fn every_way_an_appearance_setting_falls_back_has_its_own_sentence() {
         }
     }
     assert!(
-        seen.iter().any(|t| t.contains("must be a colour")),
+        seen.iter().any(|t| t.contains("must be a color")),
         "{seen:?}"
     );
     assert!(

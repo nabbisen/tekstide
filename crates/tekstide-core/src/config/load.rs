@@ -178,7 +178,7 @@ const PERMANENTLY_REFUSED_KEYS: &[(&str, &str, &str)] = &[
 /// `[font]`. "No effect yet, returns with the feature" would be false about a
 /// key whose feature has shipped under another name, so `[ui]` says where they
 /// went.
-const UI_MOVED_MESSAGE: &str = "this section is not read -- colours are set in [theme], and the font family and sizes in [font]";
+const UI_MOVED_MESSAGE: &str = "this section is not read -- colors are set in [theme], and the font family and sizes in [font]";
 
 const NO_CONSUMER_MESSAGE: &str = "this key has no consumer in this build, so it would have no effect yet -- it returns to the \
      file in the same change as the feature that reads it";

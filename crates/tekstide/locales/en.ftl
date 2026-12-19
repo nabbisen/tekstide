@@ -442,9 +442,9 @@ project-board-configuration-fallback = Configuration: { $setting } was not used,
     [not-rebindable-dead] That action has no key at all, so there is nothing to rebind.
     [reserved-chord] That chord is reserved for { $other }.
     [collision] That chord already reaches { $other }.
-    [not-a-string-colour] It must be a colour in quotes, such as "#1E1E24".
+    [not-a-string-colour] It must be a color in quotes, such as "#1E1E24".
     [not-a-string-family] It must be a font family name in quotes, such as "Inter".
-    [colour-malformed] It is not a colour; write # and six hex digits, such as "#1E1E24".
+    [colour-malformed] It is not a color; write # and six hex digits, such as "#1E1E24".
     [colour-alpha-not-allowed] Only the scrim can be transparent; write # and six hex digits.
     [low-contrast] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 4.5:1 that keeps text readable.
     [low-contrast-focus] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 3:1 that keeps the focus border visible.
