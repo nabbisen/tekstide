@@ -291,3 +291,51 @@ heaviest claims:
   - T1's *unchanged* was written about the seven roles of the chrome, which do not change.
 - **The alternative,** to name them as dark's exemptions, keeps compiler error text in red at 3.11:1
   on the default theme.
+
+## Decided 2026-12-19: D8, U9 and the cursor, each verified against the owner's philosophy
+
+The owner accepted the three recommendations of review 751's turn. Each was checked again before it
+was written down.
+
+**D8: dark's three dim terminal colors become readable, and each stays distinct from its bright
+twin.**
+- *Found on checking:* the proposed Red, about `[0.89, 0.27, 0.27]`, reaches 4.5:1 but comes within
+  ΔE 9.6 (CIE76) of Bright Red `[1.0, 0.3, 0.3]`. Today they are 23.7 apart. A program uses the two
+  as different signals; making one readable must not make the two one color.
+- *Now, a rule:* **a named color made readable stays at least ΔE 15 from its bright twin.**
+  - Bright Black, which has no darker twin here, stays at least ΔE 15 from White.
+  - **The test checks the rule.** The values are T0's to set, and the test holds them.
+- *Shown possible:* Red about `[0.96, 0.15, 0.15]` gives 4.52:1, and ΔE 16.0 from an unchanged Bright
+  Red. Magenta at `[0.785, 0.275, 0.785]` is 18.9 from its twin, and Bright Black at `[0.495]` is
+  33.7 from White.
+- *Check:* readable, and the meaning a program gives by its choice of color is kept. Nothing in the
+  chrome changes.
+
+**U9: the words now, in the release under preparation.**
+- *What works today*, *Terminals*, now lists what the terminal does not draw: no cursor, no
+  backgrounds or reverse video, no bold, dim or underline, hidden text shown, and only the first 16
+  numbered colors.
+- **Each item was read in the code by the reviewer before it was written:**
+  - `resolve_color`: `Indexed(_)` above 15 gives `DEFAULT_FOREGROUND`, and `Spec` is drawn as asked;
+  - no reading of `cell.flags`, `cell.bg` or the cursor in the terminal's files;
+  - the captures of review 751.
+- *Check:* nothing published is untrue, and nothing is promised by date. When a fix ships, its item
+  is rewritten in the same change.
+
+**F9: the cursor, right after the release, before the rest of T0.**
+- *Found on checking:* the output filter (RFC-009's conservative subset) blocks `set_mode` and
+  `set_cursor_style` (`filter.rs`). No program can hide the cursor or change its shape here, so the
+  first cursor is a block, always shown, and the book says so.
+- **Its color does not wait for T0's roles:**
+  - it is the color the terminal's text is drawn in today;
+  - the character under it is drawn in the window's background;
+  - so the cursor is never less readable than the text beside it.
+
+  T0 then moves both to roles. No configuration key is added ahead of T0, so no key exists only to
+  be replaced.
+- **No blinking.** A blink is motion that cannot be turned off, and it says nothing a steady block
+  does not.
+- **Which pane has the keyboard:** the cursor is a filled block only in the terminal that has the
+  keyboard, and a hollow box in one that does not. It is a second cue for focus, beside the border
+  (U10).
+- The order is `rfcs/handoffs/terminal-cursor-work-order.md`. It starts when the release is cut.

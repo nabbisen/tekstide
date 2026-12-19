@@ -142,6 +142,21 @@ both without a dialog. A multi-line paste opens a real confirmation dialog showi
 preview; accepting is the only thing that writes it, and every other way out leaves the terminal
 untouched.
 
+**What the terminal does not draw yet.** It draws each character in its text color, and nothing
+else a program asks for:
+- **No cursor.** Nothing marks where the next character goes.
+- **No background colors, and no reverse video.** Text a program puts on a colored background sits
+  on the window's own background. Black text on a yellow highlight, for example, becomes black on
+  the window's dark background.
+- **No bold, dim or underline.**
+- **Hidden text is shown.** Text a program marks as hidden is drawn like any other text.
+- **Only the first 16 numbered colors.** A color numbered 16 to 255 is drawn in the default text
+  color. A color a program gives as an exact value (`#RRGGBB`) is drawn as asked.
+
+So a program's output can look plainer here than in another terminal, and a color in it may tell
+you nothing. All of these are planned work, the cursor first. Until they ship, this section says so
+here.
+
 **Terminal input latency is not verified against its 16 ms p95 target.** The structural cause of
 the previous failure — a fixed polling interval — is gone, and the terminal now wakes on PTY
 readiness, but removing a known cause is not the same as measuring the result. The criterion is
