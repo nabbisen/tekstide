@@ -156,7 +156,8 @@ then get only the hang-up, and a job that ignores it keeps running.
 `Ctrl+Alt+D`, or the **Change Review** button on Trust Settings.
 
 After a run exits, this surface lists the files it touched, a count, a detection-status line, and
-a review state. Click a file, or highlight it and press `Enter`, to preview its content.
+a review state. **It lists only the runs since you opened the project.** The list is not kept when
+the project or Tekstide closes; the files stay as they are on disk. Click a file, or highlight it and press `Enter`, to preview its content.
 
 **Read its limits as closely as its existence.** What it shows, what it cannot show, and what
 detection excludes are set out in

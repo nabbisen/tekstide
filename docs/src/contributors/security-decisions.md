@@ -13,12 +13,17 @@ is one wording to keep true.
 
 **Files inside the trusted folder may configure Tekstide and cause programs to run.**
 
-That is the whole grant, in the only form worth reading. Concretely it lifts nine
-restrictions — loading AI CLI profiles, prompts, environment and plugins from the workspace;
-workspace command-palette entries; automatic task execution; Tekstide-initiated git hooks;
-automatic language-server startup; and background project automation. Nobody can weigh a
-nine-item list at a dialog, so the sentence above is what the dialog says and what this page
-means by "trust."
+That is the whole grant, in the only form worth reading, and it is what the dialog says.
+
+**Today it changes one thing: whether an AI CLI run can start.** Tekstide has no other feature
+that a folder's files could use to run a program: no language servers, plugins, tasks or
+workspace configuration. Any such feature that arrives is held to this grant, and this page will
+name it.
+
+**Through `0.43.0`, the Project Board said otherwise.** A Restricted project's row counted nine
+*"blocked automations"*, and named them: language servers, plugins, tasks and others. Tekstide has
+none of them, so nothing was being blocked, and the one thing Restricted refuses, an AI CLI run,
+was not named.
 
 **It is also what every AI CLI run needs.** No run starts in a project that is not trusted,
 whatever its profile: the built-in one, or one defined in your configuration file. An AI CLI reads
