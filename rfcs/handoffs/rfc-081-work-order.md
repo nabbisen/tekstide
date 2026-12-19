@@ -550,6 +550,9 @@ alarms, which D5 exists to report. The decision in the RFC stands.
 4. **From now on, every review request names the latest scheduled `advisories` run and its
    conclusion.** This one went red for a week before anyone saw it. The register's dated note
    (`rfcs/handoffs/dependency-advisories.md`, 2026-12-15) records why.
+   - **Withdrawn 2026-12-19, with the weekly timer itself, by the owner's decision.** See
+     `rfcs/handoffs/advisory-check-work-order.md`. A review request names an advisories run only
+     when its own commits changed the dependency set or the check.
 
 **745, round 2 (ordered in review 745, 2026-12-15). Before slice C.** Round 1 (`3d9004b3`) is
 accepted. `serde_json` is at 1.0.157 and `serde` at 1.0.230, and none of the three advisories was

@@ -362,3 +362,39 @@ something has to be carried, and a vulnerability never is.
   with the feature on.
 - The manual run `49432078460` at `0fe236de` is green. **No row is added.** The next scheduled run
   is the confirmation.
+
+## 2026-12-19 -- the advisory check is defined by its purpose, not by a timer
+
+**Decided by the owner, 2026-12-19:** *"It shouldn't be something you run on a regular basis."* A
+check's content and triggers are defined from its context and purpose.
+
+**Why the timer is withdrawn.** The weekly run existed so that a per-push advisory check would not
+turn unrelated commits red. That was a reason against one trigger, not a reason for a timer.
+- **In practice it warned nobody early.** It was red for a week, and nobody saw it.
+- **The fix for that was another routine.** The 2026-12-15 rule had every review request name the
+  latest weekly run. It is withdrawn with the timer.
+
+**The purpose:** a release's dependencies carry no known vulnerability, and every unmaintained,
+unsound or yanked finding is a row of this register, with its reason. A change to the dependencies
+must not bring in a finding unseen.
+
+**One check, `cargo deny --locked check advisories` with `deny.toml`, run at three triggers:**
+
+| Trigger | Why then | What a red means |
+|---|---|---|
+| **A push or pull request that changes the dependency set or the check itself:** `Cargo.lock`, any `Cargo.toml`, `deny.toml`, the workflow, or the `cargo-deny` installer | That commit chooses the crates. | The crates it chose carry a finding. The red belongs to that commit. |
+| **The release candidate,** dispatched by the release checklist, with the run named in the release record | The candidate decides what users receive. | The release does not go until it is resolved. |
+| **A specific signal,** dispatched by hand: a letter from another team, or a published advisory that names a crate in our graph | There is something particular to check. | Whether a patch release is needed. |
+
+**What this gives up, stated:** between releases, a new advisory against crates we did not change
+is not seen until one of the three triggers. A fix reaches users only through a release, and every
+release is checked.
+
+**`cargo audit` leaves the release gate.** One check with one definition. `cargo audit` cannot
+ignore a yanked crate by version, which two rows of this register need. `cargo-deny` already fails on
+anything not ignored by name, and on an ignore that no longer matches.
+
+**The order** is `rfcs/handoffs/advisory-check-work-order.md`. Until it lands, the weekly timer still
+exists. The text that describes it is corrected when the change lands, so that no page describes a
+check that is not yet true: this register's *Weekly* line, the release checklist, `README.md` and
+*Security decisions*.
