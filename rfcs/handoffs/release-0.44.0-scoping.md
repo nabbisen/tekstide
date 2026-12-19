@@ -100,3 +100,13 @@ the product's code, so I recommend doing it here rather than delaying it a relea
 - **Housekeeping (3):** in this release.
 - **Title (2):** open. It is needed only for the release record, at the end.
 - **What does not enter** is unchanged, except that the blocked close question is now fixed (752).
+
+## Decided 2026-12-20: three defects enter (D10)
+
+The documentation audit (review 753) found three product defects in the frozen code: a paste of
+non-Latin text blocked, a background project's run never marked ended, and a deleted
+configuration weakening without a question. **The owner decided to fix them before `0.44.0`.**
+`packaging/aur/` is deleted too.
+- **The freeze is lifted for those changes only**
+  (`before-0-44-0-three-defects-work-order.md`).
+- The new frozen commit is the one that lands them.
