@@ -45,6 +45,8 @@ before a thing the product does not yet do.*
 | D3 | **The keyboard-reach audit of every button.** In `iced` 0.14 a button cannot take keyboard focus by itself, and nobody has checked that every button can be reached by keyboard. | Schedule it as its own scoped audit. Until then, no page may claim every control is keyboard-reachable. | `0.43.0-work-order.md`, *Not in this order* |
 | D4 | **The scrollbar contrast gap.** Scrollbars use `iced`'s default colours, which this project neither sets nor measures. Their contrast is unknown. | **It matters more now.** Since 743, some dialogs rely on the scrollbar to show there is more text (with a hint line). A fix is a real change to the theme, not one line. | `derived-contrast-pairs.md:496-520` |
 | D5 | **Flathub,** named 2026-11-22 as the replacement for the AUR. Two findings: Flathub rejects broad permissions, which Tekstide needs; and its policy forbids an AI-written manifest, so the manifest would be yours alone to write. | Yours to weigh; nothing is planned until you do. | `flathub-distribution-assessment.md` |
+| D6 | **Extensions (plugins).** Tekstide has none. Your Appendix A (2026-07-04) sets the direction: WebAssembly, capabilities denied by default, data not UI, nine RFCs, none written. | **Not before 1.0.** It is the largest attack surface Tekstide could add, and the security review has not started. Decide only Appendix A's question 8 now: themes are plain data files, outside the plugin model. | `extensions-and-themes-assessment.md` |
+| D7 | **A theme switcher:** built-in dark, light and high-contrast themes, chosen in the configuration or the window. | Worth doing for accessibility. **It comes after D4,** because a light theme would expose the unmeasured scrollbar. | `extensions-and-themes-assessment.md` |
 
 ## 3. Open items
 
@@ -56,6 +58,7 @@ before a thing the product does not yet do.*
 | U3 | **The *"can't be closed yet"* dialog says *"Blocked by: 1 running process, 1 unsaved file"*.** A running process never blocks a close. | RFC-066 | review 748 | Small. It is in the same code RFC-081 just changed. |
 | U4 | **The Project Board's Restricted row lists nine *"blocked automations"*,** and does not say that an AI CLI run is refused there too. It is a user action, not an automation. *Getting started* says it. | 741 | review 745 | Misleading by omission, not false. |
 | U5 | **`ROADMAP.md` still calls RFC-060 a 1.0 blocker that *"no user can reach … today"*.** RFC-060 shipped in `0.36.0`. | 2026-10-12 | found writing this file | The roadmap tidy-up at the next release cut corrects it. |
+| U7 | **A Restricted project's board lists *"workspace plugin loading"* as a blocked automation.** Tekstide has no plugins, so the line blocks a feature that does not exist, and can be read as a sign that plugins exist. | RFC-004 | found 2026-12-19 | Small: one entry in `security.rs`'s list. It is a wording decision, the same kind as U3. |
 | U6 | **One unreleased changelog line may be stale:** a quit's cost, measured before RFC-081 changed how a quit runs. | RFC-081 | reviewer's own text | Mine. It is checked in the documentation audit before the release. |
 
 ### 3.2 Defects
