@@ -1,9 +1,11 @@
 # RFC-083: Themes, And A Theme Switcher
 
-Status: **Proposed 2026-12-19 by the reviewer.** The owner accepted a theme switcher the same day:
-*"Accepted. Verify each of them matches my fundamental philosophy."* Each part below is checked that
-way, and the decisions are in *For the owner* at the end. Number taken from the tree's own maximum
-plus one. Nothing here is implemented.
+Status: **Accepted 2026-12-19 by the owner, with every recommendation** (D1 three themes; D2 (a),
+the picker writes the configuration file; D3; D4 decided with the release). Proposed the same day by
+the reviewer, after the owner accepted a theme switcher: *"Accepted. Verify each of them matches my
+fundamental philosophy."* Checked again on acceptance: see *Verified on acceptance*, whose
+corrections are part of what was accepted. Number taken from the tree's own maximum plus one.
+Nothing here is implemented; T0's inventory may start.
 
 ## Summary
 
@@ -171,3 +173,49 @@ and do not misunderstand.**
 | D2 | Where the picker keeps the choice: (a) it writes `base` into the configuration file, preserving everything else, or (b) in Tekstide's own state. | (a), because the file stays the one place the theme is set |
 | D3 | The terminal's sixteen named colours are held to 4.5:1, except the background's own. | Yes |
 | D4 | U8 (terminal text on a light theme) is fixed by T0. If it should be fixed before the release under preparation, T0's terminal part moves into it. | Decide with the release (open list, D1) |
+
+## Verified on acceptance, 2026-12-19
+
+Each decision was re-read against the code it depends on. **Four corrections, none reversing a
+decision.**
+
+**V1. D2 (a), the picker writes the file: the conditions that make it safe and robust.**
+- **One key, `base`,** edited with `toml_edit`, which leaves every other line and comment as it was.
+  `toml_edit` is already in `Cargo.lock` through `toml`, but a direct dependency still goes through
+  the licence gate and the advisory check.
+- **No file yet:** the picker creates one holding only that section, and says where.
+- **Refused, with the reason and the line to add by hand,** when the file:
+  - does not parse;
+  - changed since it was read;
+  - cannot be written. A dotfile manager can make it a link into a read-only store.
+
+  The theme then returns to the file's. **It is never kept in memory alone**: that would be a
+  second, unsaved source of truth, lost at the next start without a word.
+- **Written whole or not at all:** written beside its target, and renamed over it with the target's
+  permissions. Through a symbolic link, the target is written, not the link replaced.
+- **The picker names the file it wrote.**
+
+**V2. D3, the terminal's named colours: which colours are exempt.**
+- *Proposed:* "the one that is the background's own".
+- *Found:* that is one colour on a dark theme (Black), and two on a light one (White and Bright
+  White).
+- *Now:* **each theme's exemptions are named, and its test lists them,** never decided by a rule
+  that reads differently per theme.
+
+**V3. Cell backgrounds and reverse video are not drawn today.** Found by reading, not run.
+- The grid draws each cell's text colour only (`grid_colors.rs`, `styled_rows`). It ignores the
+  cell's background and the reverse-video flag.
+- So text a program meant to sit on a coloured background sits on the theme's. Black text on a
+  yellow highlight, for example, becomes black on dark.
+- **T0's inventory covers it,** and decides whether T0 draws backgrounds. It is item F8 in the open
+  list.
+
+**V4. The picker's key.** It is a rebindable action. The configuration page lists it with its
+default chord; the docs test already requires that of every rebindable action.
+
+**Unchanged on re-reading:**
+- D1. Dark stays the default, and the high-contrast theme's name is earned at 7:1.
+- T4: never chosen silently.
+- T5: data only, from the user's own directory.
+- T6: meaning in words.
+- D4 waits for the release decision.

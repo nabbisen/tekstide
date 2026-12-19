@@ -1,8 +1,10 @@
 # RFC-082: Extensions, And mimlys The First
 
-Status: **Proposed 2026-12-19 by the reviewer,** on the owner's direction of the same day. The
-decisions are in *For the owner* at the end. Number taken from the tree's own maximum plus one.
-Nothing here is implemented.
+Status: **Accepted 2026-12-19 by the owner, with every recommendation** (D1–D4, D6, D7; D5 is
+decided after slice B, as recommended). Proposed the same day by the reviewer, on the owner's
+direction of that day. Checked against the owner's philosophy on acceptance, as the owner asked: see
+*Verified on acceptance*, whose corrections are part of what was accepted. Number taken from the
+tree's own maximum plus one. Nothing here is implemented.
 
 ## The owner's direction, 2026-12-19
 
@@ -151,7 +153,9 @@ Read in their sources, `.git-exclude/projects/refs-fn-extensions-plugins/` (Zed 
 - **It is documented in Tekstide's book,** with what it does and what it does not.
 - **Tekstide does not bundle, download or install mimlys.**
   - The user installs it as mimlys's own book says, with its checksums and its attestation.
-  - Tekstide finds it on `PATH`, or at a path in the configuration, and checks that its version is
+  - Tekstide finds it by **Tekstide's existing rule for an AI CLI's program**: an absolute path in
+    the configuration, or a bare name looked for only in `/opt/homebrew/bin`, `/usr/local/bin` and
+    `/usr/bin`, never along `PATH` (*Verified on acceptance*, V1). It checks that the version is
     one Tekstide supports.
   - Otherwise Tekstide says so, naming the version found and the supported range. It never acts on
     a guess.
@@ -257,3 +261,74 @@ protocol.**
 | D5 | The promotion: one review, decided after slice B. | Decide then |
 | D6 | **Order.** Slice 0 goes into the next release after 0.44.0. Slice A needs mimlys's frozen contract (its 0.16) and its answer on approving by id. The design of the protocol's second kind starts now, in parallel. | Yes |
 | D7 | The letter to the mimlys team (`.git-exclude/tmp/to-mimlys-team-approval-binding-2026-12-19.md`): send it. | Yes |
+
+## Verified on acceptance, 2026-12-19
+
+The owner accepted with every recommendation and asked that each be verified carefully against the
+philosophy. Each was re-read against the code it depends on. **Seven corrections, none reversing a
+decision.** Each is now part of the RFC.
+
+**V1. Finding mimlys (D2): not along `PATH`.**
+- *Proposed:* "on `PATH`".
+- *Found:* Tekstide already refuses `PATH` for an AI CLI's program. A bare name is looked for only
+  in three system directories (`configuration.md`, `command =`). A `PATH` entry can point into a
+  project's own folder, and a planted `mimlys` there would be run.
+- *Now:* the existing rule, unchanged.
+  - `cargo install` puts mimlys in `~/.cargo/bin`, which is not one of the three directories. The
+    book tells the user to give its absolute path.
+  - *Safe,* and *not misunderstood:* one rule for every program Tekstide starts.
+
+**V2. The release CI tests against (D2): pinned by its hash.**
+- The workflow downloads the pinned mimlys release, checks its SHA-256 and its attestation before
+  it runs anything, and holds no secret.
+- mimlys is not a Cargo dependency, so the licence gate and the advisory check do not see it.
+  Tekstide distributes nothing of it, so neither applies, and the book says that.
+
+**V3. Risk (D4): the risk level also decides interruption and the audit record.**
+- *Found:* a proposal rated High or Destructive takes over the screen; Low and Medium wait
+  (`approval/arrival.rs`: *"habituation is a security property"*). The audit record of a decision
+  carries a risk level.
+- *Now:*
+  - **An action proposal never takes over the screen.** It waits where a Low or Medium proposal
+    waits, counted on the board.
+  - Why: mimlys waits without a timeout, and nothing approves itself, so nothing is lost by
+    waiting. Deciding how loudly to ask from mimlys's declared effect would let a declaration lower
+    Tekstide's guard, which RFC-021's rule 2 forbids.
+  - **The audit says that Tekstide did not rate the action,** never a rating it did not make. How
+    the durable record holds that (a new value, and what every older reader of the record does with
+    it) is designed in slice A, and checked against every reader.
+  - *Safe,* and *not misunderstood:* no invented rating, and no false record.
+- **The owner may object to "never takes over the screen"**; it is the reviewer's resolution, under
+  D4.
+
+**V4. A disconnect (slice A): no record says "rejected" for what was not decided.**
+- *Found:* RFC-021 audits an adapter that disconnects as rejected-by-disconnect. For an action
+  proposal, mimlys's approval is still pending after Tekstide goes.
+- *Now:*
+  - Tekstide records the request as **withdrawn without a decision.**
+  - mimlys's own commands still answer it, by its `approval_id` (the letter's item 1).
+  - The question is in one place **at a time**: Tekstide's dialog while Tekstide asks, mimlys's own
+    commands otherwise. A task is never stranded.
+  - *Robust,* and *not misunderstood:* the two records never disagree.
+
+**V5. Quitting (slice A): two modes, two truths.**
+- *Found:* under mimlys's daemon, a task outlives the process that started it.
+- *Now:* the quit question says, for each mimlys task, what a quit does to it:
+  - embedded: it pauses at its next step boundary, or what the sweep leaves of it;
+  - served: it goes on under mimlys's daemon, and its approvals return to mimlys's own commands.
+- Both are measured in slice A, not assumed.
+
+**V6. Which project a task belongs to (slice B).**
+- *Found:* `task list --json` does not carry a task's scope; `task show --json` does (`Task::scope`).
+- *Now:*
+  - A task belongs to a project when its scope's **canonical** path is the project's canonical path.
+    That is how trust is bound (*Security decisions*).
+  - A task of any other folder is shown under no project.
+  - Reading `task show` once per task is measured in slice B. If it costs too much, a `scope` field
+    in `task list` is asked of mimlys then; their policy counts it as minor.
+
+**V7. The supported releases (D3).** mimlys's contract is frozen from its 0.16. **Tekstide supports
+0.16 and later, and nothing before it.** An older mimlys is refused, by its version.
+
+**Unchanged on re-reading:** D1 (the revision of Appendix A), D3's choice of interface, D5 (later),
+D6 (the order), and D7. **The letter is the owner's to send;** this RFC does not send it.

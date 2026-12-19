@@ -45,8 +45,8 @@ before a thing the product does not yet do.*
 | D3 | **The keyboard-reach audit of every button.** In `iced` 0.14 a button cannot take keyboard focus by itself, and nobody has checked that every button can be reached by keyboard. | Schedule it as its own scoped audit. Until then, no page may claim every control is keyboard-reachable. | `0.43.0-work-order.md`, *Not in this order* |
 | D4 | **The scrollbar contrast gap.** Scrollbars use `iced`'s default colours, which this project neither sets nor measures. Their contrast is unknown. | **Folded into RFC-083's T0** (2026-12-19): the scrollbar gets theme roles, measured like the focus border. It is decided with RFC-083. | `derived-contrast-pairs.md:496-520`; `rfcs/proposed/083-themes-and-a-theme-switcher.md` |
 | D5 | **Flathub,** named 2026-11-22 as the replacement for the AUR. Two findings: Flathub rejects broad permissions, which Tekstide needs; and its policy forbids an AI-written manifest, so the manifest would be yours alone to write. | Yours to weigh; nothing is planned until you do. | `flathub-distribution-assessment.md` |
-| D6 | **Extensions, and mimlys as the first official one.** **Your direction, 2026-12-19:** start now or soon, and Appendix A may be revised. My *"not before 1.0"* is withdrawn. | **RFC-082, proposed,** with seven decisions (its *For the owner*). In short: data extensions and *integrations* (separate programs behind a protocol) first. No third-party code inside Tekstide. mimlys asks its approvals in Tekstide's dialog and shows its tasks on the board. A letter to the mimlys team goes with it. | `rfcs/proposed/082-extensions-and-mimlys-the-first.md`; `.git-exclude/tmp/to-mimlys-team-approval-binding-2026-12-19.md` |
-| D7 | **The theme switcher. Accepted by you, 2026-12-19,** with each part to be checked against your philosophy. | **RFC-083, proposed,** each part checked, with four decisions. The main one is where the picker keeps the choice. Its first part fixes U8 and D4. | `rfcs/proposed/083-themes-and-a-theme-switcher.md` |
+| D6 | **Extensions, and mimlys the first. Decided 2026-12-19: RFC-082 accepted with every recommendation,** checked on acceptance (seven corrections, none reversing a decision). | **Yours, still:** (1) send the letter to the mimlys team. Slice A waits for its answer. (2) You may object to V3, that a mimlys approval never takes over the screen, as a low-risk one does not. | `rfcs/accepted/082-extensions-and-mimlys-the-first.md`; `.git-exclude/tmp/to-mimlys-team-approval-binding-2026-12-19.md` |
+| D7 | **The theme switcher. Decided 2026-12-19: RFC-083 accepted with every recommendation,** checked on acceptance (four corrections). | **Ordered:** T0's inventory (`rfcs/handoffs/rfc-083-work-order.md`), reading only. RFC-083's D4 (U8 before the release, or after) waits for D1. | `rfcs/accepted/083-themes-and-a-theme-switcher.md` |
 
 ## 3. Open items
 
@@ -73,6 +73,7 @@ before a thing the product does not yet do.*
 | F5 | **A trust downgrade made at startup is not written back.** Harmless, because the check runs at every start. | review 742 |
 | F6 | **macOS, two copies with different state folders holding one project:** the second removes the first's attention socket. It costs an attention flash, not a lock. | review 730 |
 | F7 | **A key-repeat overshoot** in the dialog scrolling, reported once and never reproduced. | review 743 |
+| F8 | **The terminal draws no cell backgrounds and ignores reverse video.** Text a program meant to sit on a coloured background sits on the theme's: black on a yellow highlight becomes black on dark. Found by reading, not run. RFC-083's T0 inventory covers it. | RFC-083, V3 |
 
 ### 3.3 Not tested, and stated as such in the documentation
 
