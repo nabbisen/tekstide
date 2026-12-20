@@ -153,9 +153,11 @@ fn setting_tmpdir_changes_the_directory_the_macos_approval_socket_is_under() {
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );
+        // Anywhere in the line, not at its start: with `--nocapture` libtest prints the child's
+        // own `test <name> ... ` before whatever the test printed.
         let line = stdout
             .lines()
-            .find_map(|line| line.strip_prefix("PROBE_CHANNEL_DIR="))
+            .find_map(|line| line.split_once("PROBE_CHANNEL_DIR=").map(|(_, dir)| dir))
             .unwrap_or_else(|| panic!("the probe child printed no directory:\n{stdout}"));
         PathBuf::from(line)
     };
