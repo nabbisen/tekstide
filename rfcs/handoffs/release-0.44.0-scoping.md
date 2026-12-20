@@ -98,7 +98,7 @@ the product's code, so I recommend doing it here rather than delaying it a relea
   the roadmap, the changelog and the release record. A product defect the audit finds goes to the
   owner, not into this release by default.
 - **Housekeeping (3):** in this release.
-- **Title (2):** open. It is needed only for the release record, at the end.
+- **Title (2):** decided 2026-12-21: *"Asking Before Quitting"*. It is the changelog heading, `## 0.44.0 - Asking Before Quitting`; the GitHub release's label stays the version.
 - **What does not enter** is unchanged, except that the blocked close question is now fixed (752).
 
 ## Decided 2026-12-20: three defects enter (D10)
