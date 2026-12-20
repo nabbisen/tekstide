@@ -2398,6 +2398,45 @@ fn project_session_rejects_duplicate_launch_plan_without_extra_attachment() {
     cleanup_root(bin);
 }
 
+/// A project with `agent_run_limit` of 1 and nothing launched. Shared by the limit tests below.
+fn project_with_an_agent_run_limit_of_one(root: &Path) -> ProjectSession {
+    let mut project = trusted_project(ProjectId::for_test(1), root);
+    project.set_resource_limits(crate::project::ProjectResourceLimits {
+        visible_terminal_limit: None,
+        terminal_session_limit: None,
+        agent_run_limit: Some(1),
+        approval_request_limit: None,
+        agent_run_approval_limit: None,
+        approval_history_limit: None,
+
+        open_document_limit: None,
+    });
+    project
+}
+
+/// Attaches a run whose plan has been moved to `status` first, through the transitions the
+/// domain allows (`Ready -> Preparing -> Running -> status`). A real launch attaches at
+/// `Running`; this reaches the other statuses a run has later without a process.
+fn attach_a_run_in_status(
+    project: &mut ProjectSession,
+    profile: &AiCliProfile,
+    status: AgentRunStatus,
+) -> Result<AgentRunId, ProjectAgentLaunchError> {
+    let mut plan = launch_plan_for(project, profile);
+    let terminal = terminal_from_plan(&plan);
+    plan.transition_agent_run_to(AgentRunStatus::Preparing)
+        .expect("Ready -> Preparing");
+    if status != AgentRunStatus::Preparing {
+        plan.transition_agent_run_to(AgentRunStatus::Running)
+            .expect("Preparing -> Running");
+    }
+    if !matches!(status, AgentRunStatus::Preparing | AgentRunStatus::Running) {
+        plan.transition_agent_run_to(status)
+            .expect("Running -> the status under test");
+    }
+    project.attach_agent_launch_plan(plan, terminal)
+}
+
 /// RFC-022 PR-022-D: mirrors `project::tests::collections::terminal_session_limit_is_enforced_with_a_typed_refusal`
 /// -- the review gate's own required pattern, applied to `agent_run_limit`
 /// (previously declared on `ProjectResourceLimits` but read by nothing).
@@ -2412,23 +2451,10 @@ fn agent_run_limit_is_enforced_with_a_typed_refusal() {
     let root = test_root("agent-run-limit-root");
     let bin = test_root("agent-run-limit-bin");
     let executable = executable_file(&bin, "ai-cli");
-    let mut project = trusted_project(ProjectId::for_test(1), &root);
-    project.set_resource_limits(crate::project::ProjectResourceLimits {
-        visible_terminal_limit: None,
-        terminal_session_limit: None,
-        agent_run_limit: Some(1),
-        approval_request_limit: None,
-        agent_run_approval_limit: None,
-        approval_history_limit: None,
-
-        open_document_limit: None,
-    });
+    let mut project = project_with_an_agent_run_limit_of_one(&root);
     let profile = built_in_profile(&executable);
 
-    let plan = launch_plan_for(&project, &profile);
-    let terminal = terminal_from_plan(&plan);
-    project
-        .attach_agent_launch_plan(plan, terminal)
+    attach_a_run_in_status(&mut project, &profile, AgentRunStatus::Running)
         .expect("the first agent run must be accepted, under the limit");
 
     let second_plan = launch_plan_for(&project, &profile);
@@ -2442,6 +2468,116 @@ fn agent_run_limit_is_enforced_with_a_typed_refusal() {
         1,
         "a refused agent run must not be added"
     );
+
+    cleanup_root(root);
+    cleanup_root(bin);
+}
+
+/// **The limit counts runs that are still active, which is what its refusal says** ("N running --
+/// close one to start another"). `agent_runs` is never pruned in a session, so counting its
+/// length counted every run since the project was opened, and closing one could not make room.
+/// A second launch is allowed once the first run has ended -- `Completed`, `Failed` and
+/// `Cancelled` each -- and a `ReviewReady` run does not count.
+///
+/// The ablation: put `self.agent_runs.len()` back in `attach_agent_launch_plan`, and every case
+/// here fails at "allowed once ended".
+#[test]
+fn a_second_agent_run_is_allowed_once_the_first_has_ended_or_is_ready_for_review() {
+    for ended in [
+        AgentRunStatus::Completed,
+        AgentRunStatus::Failed,
+        AgentRunStatus::Cancelled,
+        AgentRunStatus::ReviewReady,
+    ] {
+        let root = test_root("agent-run-limit-ended-root");
+        let bin = test_root("agent-run-limit-ended-bin");
+        let executable = executable_file(&bin, "ai-cli");
+        let mut project = project_with_an_agent_run_limit_of_one(&root);
+        let profile = built_in_profile(&executable);
+
+        attach_a_run_in_status(&mut project, &profile, ended)
+            .expect("the first run is under the limit");
+        let second = attach_a_run_in_status(&mut project, &profile, AgentRunStatus::Running);
+
+        assert!(
+            second.is_ok(),
+            "a second launch must be allowed once the first run is {ended:?}: {second:?}"
+        );
+        assert_eq!(project.agent_runs().len(), 2);
+
+        cleanup_root(root);
+        cleanup_root(bin);
+    }
+}
+
+/// The other half of the rule: a run that has not ended does count, whichever active status it
+/// is in -- `Preparing`, `Running` and `AwaitingApproval` are `agent_run_status_is_active`'s three.
+#[test]
+fn a_run_that_is_preparing_running_or_awaiting_approval_counts_against_the_limit() {
+    for active in [
+        AgentRunStatus::Preparing,
+        AgentRunStatus::Running,
+        AgentRunStatus::AwaitingApproval,
+    ] {
+        let root = test_root("agent-run-limit-active-root");
+        let bin = test_root("agent-run-limit-active-bin");
+        let executable = executable_file(&bin, "ai-cli");
+        let mut project = project_with_an_agent_run_limit_of_one(&root);
+        let profile = built_in_profile(&executable);
+
+        attach_a_run_in_status(&mut project, &profile, active)
+            .expect("the first run is under the limit");
+        let second = attach_a_run_in_status(&mut project, &profile, AgentRunStatus::Running);
+
+        assert!(
+            matches!(
+                second,
+                Err(ProjectAgentLaunchError::AgentRunLimitExceeded { limit: 1 })
+            ),
+            "a {active:?} run must count against the limit: {second:?}"
+        );
+
+        cleanup_root(root);
+        cleanup_root(bin);
+    }
+}
+
+/// The ending a user actually causes: the run's process exits, the runtime reports it, and the
+/// project applies the outcome. After that the limit has room again.
+#[test]
+fn a_run_ended_by_its_process_exit_makes_room_under_the_limit() {
+    let root = test_root("agent-run-limit-exit-root");
+    let bin = test_root("agent-run-limit-exit-bin");
+    let executable = executable_file(&bin, "ai-cli");
+    let mut project = project_with_an_agent_run_limit_of_one(&root);
+    let profile = built_in_profile(&executable);
+
+    let first = attach_a_run_in_status(&mut project, &profile, AgentRunStatus::Running)
+        .expect("the first run is under the limit");
+    let first_terminal = project.agent_runs()[0]
+        .terminal_id
+        .clone()
+        .expect("an attached run has its terminal");
+    assert!(matches!(
+        attach_a_run_in_status(&mut project, &profile, AgentRunStatus::Running),
+        Err(ProjectAgentLaunchError::AgentRunLimitExceeded { limit: 1 })
+    ));
+
+    // The fixture's terminal was never started; a process that exits was running.
+    project
+        .transition_terminal_status(&first_terminal, TerminalStatus::Running)
+        .expect("Starting -> Running");
+    project
+        .apply_agent_terminal_outcome(
+            &first,
+            &first_terminal,
+            &TerminationOutcome::Exited { exit_status: 0 },
+        )
+        .expect("the outcome applies to the run it belongs to");
+
+    assert_eq!(project.agent_runs()[0].status, AgentRunStatus::Completed);
+    attach_a_run_in_status(&mut project, &profile, AgentRunStatus::Running)
+        .expect("room under the limit once the first run has ended");
 
     cleanup_root(root);
     cleanup_root(bin);

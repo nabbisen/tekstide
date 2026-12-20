@@ -97,6 +97,95 @@ fn resolve_creates_the_macos_approval_directory_under_the_temp_anchor() {
     );
 }
 
+/// What the child process of
+/// [`setting_tmpdir_changes_the_directory_the_macos_approval_socket_is_under`] looks for. Unset in
+/// an ordinary run, which makes [`the_tmpdir_probe_child`] do nothing.
+#[cfg(target_os = "macos")]
+const TMPDIR_PROBE_VARIABLE: &str = "TEKSTIDE_TEST_APPROVAL_TMPDIR_PROBE";
+
+/// The entry point the parent runs the test binary at, as `--exact` names it.
+#[cfg(target_os = "macos")]
+const TMPDIR_PROBE_ENTRY_POINT: &str = "approval::tests::channel::the_tmpdir_probe_child";
+
+/// The child half of the `TMPDIR` test below: resolves the approval channel directory with whatever
+/// `TMPDIR` this process was started with and prints it. Does nothing unless the parent started it,
+/// so an ordinary run passes through it without effect.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_tmpdir_probe_child() {
+    if std::env::var_os(TMPDIR_PROBE_VARIABLE).is_none() {
+        return;
+    }
+    let state_root = temp_state_root("tmpdir-probe");
+    let directory = resolve_directory(&state_root);
+    println!("PROBE_CHANNEL_DIR={}", directory.channel_dir().display());
+}
+
+/// **On macOS, `TMPDIR` is what decides where the approval socket is.** The refusal for a socket
+/// path that is too long tells the user to start Tekstide with `TMPDIR` set to a shorter path
+/// (`agent-run-launch-refused-socket-path-macos`); this is the test that the advice works: the
+/// same code, started with two different `TMPDIR` values, resolves two different directories, each
+/// under the `TMPDIR` it was given.
+///
+/// A child process, not `set_var`: the environment is process-wide, and every other test in this
+/// binary reads `std::env::temp_dir()` while it runs. The child is this test binary, run at
+/// [`the_tmpdir_probe_child`] only.
+#[cfg(target_os = "macos")]
+#[test]
+fn setting_tmpdir_changes_the_directory_the_macos_approval_socket_is_under() {
+    let channel_dir_with_tmpdir = |tmpdir: &Path| -> PathBuf {
+        let output = Command::new(std::env::current_exe().expect("the test binary's path"))
+            .args([
+                "--exact",
+                TMPDIR_PROBE_ENTRY_POINT,
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(TMPDIR_PROBE_VARIABLE, "1")
+            .env("TMPDIR", tmpdir)
+            .stdin(Stdio::null())
+            .output()
+            .expect("the probe child should run");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "the probe child failed: {}\n{stdout}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let line = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("PROBE_CHANNEL_DIR="))
+            .unwrap_or_else(|| panic!("the probe child printed no directory:\n{stdout}"));
+        PathBuf::from(line)
+    };
+
+    let first = temp_state_root("tmpdir-first");
+    let second = temp_state_root("tmpdir-second");
+    assert_ne!(
+        first, second,
+        "test precondition: two different TMPDIR values"
+    );
+
+    let under_first = channel_dir_with_tmpdir(&first);
+    let under_second = channel_dir_with_tmpdir(&second);
+
+    assert_eq!(
+        under_first,
+        first.join("tekstide"),
+        "with TMPDIR={first:?} the approval directory must be TMPDIR/tekstide"
+    );
+    assert_eq!(
+        under_second,
+        second.join("tekstide"),
+        "with TMPDIR={second:?} the approval directory must be TMPDIR/tekstide"
+    );
+    assert_ne!(
+        under_first, under_second,
+        "changing TMPDIR must change the approval socket's directory"
+    );
+}
+
 #[test]
 fn resolve_rejects_a_relative_state_root() {
     let result = ApprovalChannelPathResolver.resolve(ApprovalChannelPathRequest::new(

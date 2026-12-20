@@ -7303,6 +7303,101 @@ fn an_unresolvable_configuration_path_is_a_diagnostic_not_an_exit() {
     assert!(lines[0].contains("ignored"), "{}", lines[0]);
 }
 
+/// A bad file at **startup** keeps the startup line: nothing was in force before, so the compiled
+/// defaults are what applies, and "defaults in force" is true there.
+#[test]
+fn a_bad_file_at_startup_says_defaults_in_force() {
+    let (configuration, _config_home) = configuration_from_file(
+        "config-bad-at-startup",
+        "[agent]\ntranscript_retention_days = \"soon\"\n",
+    );
+    let state = state_with_configuration(ApplicationShell::new(), configuration);
+
+    let lines = project_board_configuration_lines(&state);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("Configuration: ignored, defaults in force. The problem is at "),
+        "{}",
+        lines[0]
+    );
+}
+
+/// A good file, then a bad file **reloaded**: the settings from the good file stay in force, so the
+/// board must not say "defaults in force". It says the file was not reloaded and that the settings
+/// from before stay in force, which is what happened.
+///
+/// The ablation: always pick the startup line in `project_board_configuration_notifications`, and
+/// this goes red at the line's text.
+#[test]
+fn a_bad_file_at_reload_says_the_settings_from_before_stay_in_force() {
+    let state_dir = temp_audit_state_dir("config-bad-at-reload");
+    let _audit_state_dir = test_audit_state_dir(&state_dir);
+    let (configuration, config_home) = configuration_from_file(
+        "config-bad-at-reload",
+        "[agent]\ntranscript_retention_days = 7\n",
+    );
+    let mut state = state_with_configuration(ApplicationShell::new(), configuration);
+    assert_eq!(state.configuration.transcript_retention_days(), 7);
+    assert!(
+        project_board_configuration_lines(&state).is_empty(),
+        "a good file at startup says nothing"
+    );
+
+    rewrite_config(
+        &config_home,
+        "[agent]\ntranscript_retention_days = \"soon\"\n",
+    );
+    press_reload_configuration(&mut state);
+
+    let lines = project_board_configuration_lines(&state);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with(
+            "Configuration: the file was not reloaded. The settings from before stay in force. \
+             The problem is at "
+        ),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        !lines[0].contains("defaults in force"),
+        "the reload line must not claim the defaults: {}",
+        lines[0]
+    );
+    assert_eq!(
+        state.configuration.transcript_retention_days(),
+        7,
+        "the settings from the good file are still in force, which is what the line says"
+    );
+}
+
+/// The reload line goes away with the problem: a good file reloaded afterwards clears it, and a
+/// startup problem followed by another failed reload is described as the reload's.
+#[test]
+fn the_reload_line_clears_when_a_good_file_is_reloaded() {
+    let state_dir = temp_audit_state_dir("config-bad-then-good-reload");
+    let _audit_state_dir = test_audit_state_dir(&state_dir);
+    let (configuration, config_home) = configuration_from_file(
+        "config-bad-then-good-reload",
+        "[agent]\ntranscript_retention_days = \"soon\"\n",
+    );
+    let mut state = state_with_configuration(ApplicationShell::new(), configuration);
+    assert!(project_board_configuration_lines(&state)[0].contains("defaults in force"));
+
+    press_reload_configuration(&mut state);
+    let lines = project_board_configuration_lines(&state);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("not reloaded"), "{}", lines[0]);
+
+    rewrite_config(&config_home, "[agent]\ntranscript_retention_days = 7\n");
+    press_reload_configuration(&mut state);
+    assert!(
+        project_board_configuration_lines(&state).is_empty(),
+        "{:?}",
+        project_board_configuration_lines(&state)
+    );
+}
+
 /// D6, through the **real launch path**: a configured `agent_run_limit`
 /// of 1 lets the first launch through and refuses the second. Not an
 /// assertion that `set_resource_limits` was called — the refusal a user
@@ -7355,6 +7450,107 @@ fn a_configured_agent_run_limit_refuses_the_second_launch_in_a_project_opened_af
         state.terminal_panes.len(),
         1,
         "the refused launch must not have spawned anything"
+    );
+}
+
+/// **The limit is on runs that are running, through the real launch path.** The refusal says
+/// "Agent run limit reached (1 running) -- close one to start another"; once the first run has
+/// ended, the project has no run running, and the next launch must be allowed. The shell checks
+/// the limit itself, before a plan exists, so this fails if that check counts `agent_runs()`
+/// (every run since the project opened) and not the runs still active.
+#[test]
+fn a_launch_is_allowed_again_once_the_run_that_filled_the_limit_has_ended() {
+    let (configuration, _config_home) = configuration_from_file(
+        "config-run-limit-ended",
+        "[resources]\nagent_run_limit = 1\n",
+    );
+
+    let mut app_shell = ApplicationShell::new();
+    let project_dir = fresh_project_dir("config-run-limit-ended-project");
+    app_shell
+        .add_project_from_path(&project_dir)
+        .expect("a freshly created directory is a valid project root");
+    let mut state = state_with_configuration(app_shell, configuration);
+    trust_the_active_project(&mut state);
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project_id()
+        .cloned()
+        .unwrap();
+
+    let bin_dir = fresh_project_dir("config-run-limit-ended-bin");
+    let executable = bin_dir.join("fake-ai-cli");
+    std::fs::write(&executable, "#!/bin/sh\n").expect("test executable should be written");
+    let mut permissions = std::fs::metadata(&executable).unwrap().permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&executable, permissions).unwrap();
+    let profile = || {
+        tekstide_core::agent::AiCliProfile::new(
+            "fake-ai-cli",
+            "Fake AI CLI",
+            tekstide_core::agent::AiCliProfileSource::BuiltIn,
+            tekstide_core::agent::AiCliExecutable::Absolute {
+                path: executable.clone(),
+                provenance: tekstide_core::agent::AiCliExecutableProvenance::SystemPathReviewed,
+            },
+            tekstide_core::domain::AgentCompatibilityLevel::Supervised,
+        )
+    };
+
+    attempt_agent_run_launch_with_profile(&mut state, profile())
+        .expect("the first launch is within the configured limit of 1");
+    let refusal = attempt_agent_run_launch_with_profile(&mut state, profile())
+        .expect_err("while the first run is running the limit is full");
+    assert!(
+        matches!(
+            refusal,
+            AgentRunLaunchRefusal::RunLimitExceeded { limit: 1 }
+        ),
+        "{refusal:?}"
+    );
+
+    // The run ends the way a real one does: its process exits and the outcome is applied.
+    let (agent_run_id, terminal_id) = {
+        let run = &state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .agent_runs()[0];
+        (run.id.clone(), run.terminal_id.clone().unwrap())
+    };
+    super::apply_agent_terminal_outcome_and_record(
+        &mut state,
+        &project_id,
+        &agent_run_id,
+        &terminal_id,
+        &tekstide_core::runtime::terminal::TerminationOutcome::Exited { exit_status: 0 },
+        &mut None,
+    );
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .agent_runs()[0]
+            .status,
+        tekstide_core::domain::AgentRunStatus::Completed,
+        "the fixture must really have ended the first run"
+    );
+
+    attempt_agent_run_launch_with_profile(&mut state, profile())
+        .expect("the first run has ended, so nothing is running and a launch is allowed");
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .agent_runs()
+            .len(),
+        2
     );
 }
 
@@ -8321,6 +8517,58 @@ fn a_managed_launch_whose_state_root_is_too_deep_for_the_approval_socket_names_t
         !lower.contains("couldn't start an agent run."),
         "this refusal has a named reason now -- it must not render the generic catch-all \
          text: {notice_text:?}"
+    );
+}
+
+fn the_socket_path_too_long_refusal() -> AgentRunLaunchRefusal {
+    AgentRunLaunchRefusal::Runtime(
+        tekstide_core::project::ProjectAgentRuntimeLaunchError::AdapterApproval(
+            tekstide_core::project::AgentAdapterApprovalError::Bind(
+                tekstide_core::approval::ApprovalChannelErrorReason::SocketPathTooLong,
+            ),
+        ),
+    )
+}
+
+/// **Linux keeps its text.** The approval socket is under the state directory there, which
+/// `XDG_STATE_HOME` moves, so that advice is right and nothing about it changed.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_too_long_approval_socket_path_names_xdg_state_home_where_the_state_directory_decides_it() {
+    let catalog = Catalog::resolve(LocalePreference::default());
+    let text = agent_run_launch_refusal_text(&catalog, &the_socket_path_too_long_refusal());
+    assert_eq!(
+        text,
+        "Couldn't start: your state directory's path is too long for the approval socket. Set \
+         XDG_STATE_HOME to a shorter path and try again."
+    );
+    assert!(!text.contains("TMPDIR"), "{text}");
+}
+
+/// **macOS names what decides the path there**: the temporary folder, by `TMPDIR`. `XDG_STATE_HOME`
+/// changes nothing on macOS, so the Linux text would be advice that cannot help.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_too_long_approval_socket_path_names_tmpdir_where_the_temporary_folder_decides_it() {
+    let catalog = Catalog::resolve(LocalePreference::default());
+    let text = agent_run_launch_refusal_text(&catalog, &the_socket_path_too_long_refusal());
+    assert_eq!(
+        text,
+        "Couldn't start: the path of your temporary folder is too long for the approval socket. \
+         Start Tekstide with TMPDIR set to a shorter path, and try again."
+    );
+    assert!(!text.contains("XDG_STATE_HOME"), "{text}");
+}
+
+/// The macOS text exists in the catalog with exactly the words the order gives, on every platform
+/// -- so the Linux CI, which cannot choose it, still checks what a macOS user would read.
+#[test]
+fn the_macos_socket_path_text_is_in_the_catalog_as_ordered() {
+    let catalog = Catalog::resolve(LocalePreference::default());
+    assert_eq!(
+        catalog.get("agent-run-launch-refused-socket-path-macos"),
+        "Couldn't start: the path of your temporary folder is too long for the approval socket. \
+         Start Tekstide with TMPDIR set to a shorter path, and try again."
     );
 }
 

@@ -1614,6 +1614,26 @@ pub struct State {
 /// slice reaches rather than changes: refusing to start would turn a
 /// typo into a denial of service. What D1 adds is that the user can
 /// *see* it happened (`project_board_configuration_lines`).
+/// Why the file on disk was not used, **and when that happened**, because the two moments have
+/// different consequences and the board must say which one it is describing. At startup nothing
+/// was in force before, so the compiled defaults are what applies. After a reload the settings
+/// from before the reload stay in force (`ConfigStore::reload` leaves `current` untouched), and
+/// saying "defaults in force" there would be untrue. Recorded where the diagnostic is stored, so
+/// the board reads the fact and does not infer it.
+#[derive(Debug)]
+struct ConfigurationProblem {
+    diagnostic: tekstide_core::config::ConfigDiagnostic,
+    when: ConfigurationProblemWhen,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ConfigurationProblemWhen {
+    /// Found while the configuration was first loaded: the defaults are in force.
+    AtStartup,
+    /// Found by a reload (`Ctrl+Alt+C`): the settings from before the reload stay in force.
+    AtReload,
+}
+
 #[derive(Debug)]
 pub struct ConfigurationState {
     /// `None` only when the configuration **path** could not be
@@ -1626,7 +1646,7 @@ pub struct ConfigurationState {
     /// either "loaded fine" or "there is no file", which are the same
     /// thing to every reader here: the defaults are in force and
     /// nothing is wrong.
-    diagnostic: Option<tekstide_core::config::ConfigDiagnostic>,
+    diagnostic: Option<ConfigurationProblem>,
     /// Keys this build has never heard of. Non-fatal by RFC-023's own
     /// forward-compatibility rule — **and the reason D1's board line
     /// must name them** (response 376): since PR-045-A a typo like
@@ -4517,7 +4537,27 @@ fn agent_run_launch_refusal_text(catalog: &Catalog, refusal: &AgentRunLaunchRefu
             .untrusted("command", &quoted_command)
             .untrusted("searched", &quoted_searched);
     }
+    if agent_run_launch_refusal_symbol(refusal) == "approval-socket-path-too-long" {
+        return approval_socket_path_too_long_text(catalog, &args);
+    }
     catalog.get_with_args("agent-run-launch-refused", &args)
+}
+
+/// What a too-long approval socket path tells the user to change, which depends on the platform
+/// because the platform decides where the socket is. On Linux it is under the state directory,
+/// which `XDG_STATE_HOME` moves (the `approval-socket-path-too-long` case of
+/// `agent-run-launch-refused`). On macOS it is under the per-user temporary folder, which
+/// `std::env::temp_dir()` reads from `TMPDIR` each time the channel is resolved
+/// (`approval/channel.rs`, `channel_dir_under`), and `XDG_STATE_HOME` changes nothing there.
+/// Chosen with `cfg`, where the platform is known, and not by reading an environment variable.
+#[cfg(target_os = "macos")]
+fn approval_socket_path_too_long_text(catalog: &Catalog, _args: &CatalogArgs) -> String {
+    catalog.get("agent-run-launch-refused-socket-path-macos")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn approval_socket_path_too_long_text(catalog: &Catalog, args: &CatalogArgs) -> String {
+    catalog.get_with_args("agent-run-launch-refused", args)
 }
 
 /// Turns a validation failure into the refusal the shell shows. Only
@@ -5192,7 +5232,7 @@ fn attempt_prepared_agent_run_launch(
             return Ok(());
         };
         if let Some(limit) = project.resource_limits().agent_run_limit
-            && project.agent_runs().len() as u32 >= limit
+            && project.active_agent_run_count() >= limit
         {
             return Err(AgentRunLaunchRefusal::RunLimitExceeded { limit });
         }
@@ -8264,11 +8304,14 @@ pub(crate) fn load_configuration_at_boot(
         Err(_) => {
             return ConfigurationState {
                 store: None,
-                diagnostic: Some(tekstide_core::config::ConfigDiagnostic {
-                    path: None,
-                    key: "<config-path>".to_owned(),
-                    location: None,
-                    message: "the configuration directory could not be resolved",
+                diagnostic: Some(ConfigurationProblem {
+                    diagnostic: tekstide_core::config::ConfigDiagnostic {
+                        path: None,
+                        key: "<config-path>".to_owned(),
+                        location: None,
+                        message: "the configuration directory could not be resolved",
+                    },
+                    when: ConfigurationProblemWhen::AtStartup,
                 }),
                 warnings: Vec::new(),
                 fallbacks: Vec::new(),
@@ -8301,7 +8344,10 @@ pub(crate) fn load_configuration_at_boot(
     let theme = appearance_in_force(&store, &mut fallbacks, crate::theme::installed_family);
     ConfigurationState {
         store: Some(store),
-        diagnostic: report.diagnostic,
+        diagnostic: report.diagnostic.map(|diagnostic| ConfigurationProblem {
+            diagnostic,
+            when: ConfigurationProblemWhen::AtStartup,
+        }),
         warnings: report.warnings,
         fallbacks,
         keybinding_policy,
@@ -11106,12 +11152,17 @@ fn project_board_configuration_notifications(state: &State) -> Vec<Notification>
         lifetime: NotificationLifetime::WhileConditionHolds,
     };
 
-    if let Some(diagnostic) = &state.configuration.diagnostic {
-        let key = tekstide_core::text_safety::quote_untrusted(&diagnostic.key);
-        notifications.push(notify(state.catalog.get_with_args(
-            "project-board-configuration-ignored",
-            &CatalogArgs::new().untrusted("key", &key),
-        )));
+    if let Some(problem) = &state.configuration.diagnostic {
+        let key = tekstide_core::text_safety::quote_untrusted(&problem.diagnostic.key);
+        let line = match problem.when {
+            ConfigurationProblemWhen::AtStartup => "project-board-configuration-ignored",
+            ConfigurationProblemWhen::AtReload => "project-board-configuration-reload-ignored",
+        };
+        notifications.push(notify(
+            state
+                .catalog
+                .get_with_args(line, &CatalogArgs::new().untrusted("key", &key)),
+        ));
     }
 
     // Each warned key gets its own line. A file with several unknown
@@ -13169,9 +13220,13 @@ fn reload_configuration(state: &mut State) {
         Err(diagnostic) => {
             // The file is now invalid. `reload` left `current` entirely
             // untouched, so what is in force is what was in force
-            // before -- the board line says the file was ignored, and
-            // that is the whole truth of it.
-            state.configuration.diagnostic = Some(diagnostic);
+            // before. Recorded as a reload's problem, so the board says
+            // "the settings from before stay in force" and not the
+            // startup line's "defaults in force", which would be untrue.
+            state.configuration.diagnostic = Some(ConfigurationProblem {
+                diagnostic,
+                when: ConfigurationProblemWhen::AtReload,
+            });
             state.configuration.warnings = Vec::new();
             state.configuration.fallbacks = Vec::new();
             return;

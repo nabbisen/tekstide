@@ -369,6 +369,10 @@ project-board-run-record-left-in-place = { $count ->
 # rather than conclude they imagined pressing the chord.
 project-board-interface-scale-save-failed = Interface scale: the last change could not be saved. It is still in effect now, but the next launch will start from the previous one. Try the chord again.
 project-board-configuration-ignored = Configuration: ignored, defaults in force. The problem is at { $key }.
+# The same problem found by a reload (`Ctrl+Alt+C`) and not at startup. A reload that fails leaves the
+# settings that were in force before it untouched, so the startup line's "defaults in force" would be
+# untrue here: they are the previous settings, which are the defaults only if nothing better was loaded.
+project-board-configuration-reload-ignored = Configuration: the file was not reloaded. The settings from before stay in force. The problem is at { $key }.
 # RFC-058 D8/D9, corrected RFC-028 review 603: a second attempt to open a
 # project another live Tekstide process already holds. Deliberately
 # never says "switched to", "raised", "focused" or any synonym -- on
@@ -551,6 +555,11 @@ agent-run-launch-refused = { $reason ->
     [approval-socket-path-too-long] Couldn't start: your state directory's path is too long for the approval socket. Set XDG_STATE_HOME to a shorter path and try again.
    *[error] Couldn't start an agent run.
 }
+# The macOS version of `approval-socket-path-too-long` above, chosen by platform at compile time
+# (`approval_socket_path_too_long_text`). On macOS the approval socket is under the per-user
+# temporary folder, which `TMPDIR` decides; `XDG_STATE_HOME` changes nothing there, so the Linux
+# advice cannot help.
+agent-run-launch-refused-socket-path-macos = Couldn't start: the path of your temporary folder is too long for the approval socket. Start Tekstide with TMPDIR set to a shorter path, and try again.
 
 # RFC-018 PR-018-B: same shape as `terminal-launch-refused` above --
 # `$reason` a compile-time symbol (`TerminalPasteRefusal`'s own shape),

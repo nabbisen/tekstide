@@ -831,8 +831,14 @@ impl ProjectSession {
         if !terminal_matches_launch_spec(&terminal, &plan) {
             return Err(ProjectAgentLaunchError::TerminalDoesNotMatchLaunchSpec);
         }
+        // The limit is on runs *running*, which is what the refusal says
+        // ("N running -- close one to start another"). `agent_runs` is never
+        // pruned within a session, so counting its length counted every run
+        // since the project was opened, finished ones included, and closing a
+        // run could never make room. This is the same rule the quit question
+        // counts by (`quit_inventory`): one definition of a running run.
         if let Some(limit) = self.resource_limits.agent_run_limit
-            && self.agent_runs.len() as u32 >= limit
+            && self.active_agent_run_count() >= limit
         {
             return Err(ProjectAgentLaunchError::AgentRunLimitExceeded { limit });
         }
@@ -2357,6 +2363,21 @@ impl ProjectSession {
         self.runtime_summary.close_resources.dirty_files = dirty_files;
         self.runtime_summary.close_resources.pending_approvals = pending_approvals;
         self.runtime_summary.close_resources.review_ready_changes = review_ready_changes;
+    }
+
+    /// How many of this session's agent runs are still active, by
+    /// [`agent_run_status_is_active`]. The count `agent_run_limit` is checked
+    /// against. Restored runs are records of an earlier session with no
+    /// process, and are not counted. `pub` so a caller that checks the limit
+    /// before it plans a launch (the shell) asks this and does not count
+    /// `agent_runs()` a second way.
+    pub fn active_agent_run_count(&self) -> u32 {
+        len_as_u32(
+            self.agent_runs
+                .iter()
+                .filter(|run| agent_run_status_is_active(run.status))
+                .count(),
+        )
     }
 
     /// RFC-081 D1: what a quit counts in this project, apart from `assess_close`'s counts. The
