@@ -122,3 +122,14 @@ configuration weakening without a question. **The owner decided to fix them befo
 
 **D11's fixes landed in `bf39c760` and `92089a49` (review 755).** The code is frozen at `92089a49`. Only
 text enters now: the audit's fixes, the changelog and the release record.
+
+## Decided 2026-12-21: the quit dialog's claim (D12)
+
+- **Review 756's candidate is `c4fb1891`.** Its gates are green, and the Book check found ten points.
+  Nine of them are corrected in the text, in `2b8f622e`.
+- **The tenth is a product string.** The quit dialog says *"everything started from them ends"*, and a
+  process started with `setsid` does not. The owner decided to fix it before the tag (D12). The freeze
+  is lifted for that one line of `en.ftl`.
+- **Finding 6 is a comment in `en.ftl`** that quotes an old dialog. It changes no output, so it is fixed in
+  the same commit.
+- The commit that lands it becomes the candidate.
