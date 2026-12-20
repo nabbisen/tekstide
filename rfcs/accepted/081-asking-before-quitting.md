@@ -1,10 +1,12 @@
 # RFC-081: Asking Before Quitting
 
-Status: **Accepted 2026-12-07 by the owner, with all five acceptance-time decisions as
-recommended.** See *Decided on acceptance* at the end. Proposed the same day by the reviewer, as
+Status: **Implemented 2026-12-19 (slice E, `9f11fdca`, review 748 round 4; every slice A to E done), in
+the `0.44.0` candidate cut 2026-12-21 (not yet published); moves to `done/` only at the publish.**
+Accepted 2026-12-07 by the owner, with all five acceptance-time decisions as recommended. See
+*Decided on acceptance* at the end. Proposed the same day by the reviewer, as
 RFC-080 *Decided on acceptance* item 3 asked, and revised the same day against the owner's design
 philosophy (see *Checked against the owner's philosophy*). Number taken from the tree's own maximum
-plus one. Nothing here is implemented yet; slice A may start.
+plus one. Nothing here was implemented yet when it was accepted (true then).
 
 ## Summary
 

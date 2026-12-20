@@ -4,7 +4,9 @@ From `0.44.0`, each release follows [Keep a Changelog 1.1.0](https://keepachange
 Its date is on its `Status:` line, and a `tekstide-core:` bullet is for the library's users.
 Earlier releases stay as they shipped.
 
-## Unreleased
+## 0.44.0 - Asking Before Quitting
+
+Status: **candidate, not yet published.**
 
 ### Security
 

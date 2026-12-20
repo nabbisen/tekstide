@@ -31,7 +31,7 @@ not go away when you do.
 
 <img src="https://raw.githubusercontent.com/nabbisen/tekstide/main/assets/screenshots/workspace.png" alt="A Tekstide project open, with the file explorer on the left and a running terminal on the right" width="860">
 
-*Both screenshots are from `0.36.0`, taken against a throwaway demo project.*
+*Both screenshots are from `0.44.0`, taken against a throwaway demo project.*
 
 ## What it does
 
