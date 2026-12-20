@@ -110,3 +110,10 @@ configuration weakening without a question. **The owner decided to fix them befo
 - **The freeze is lifted for those changes only**
   (`before-0-44-0-three-defects-work-order.md`).
 - The new frozen commit is the one that lands them.
+
+## Decided 2026-12-20: three messages enter (D11)
+
+- **Review 754's two rounds landed D10's fixes.** `0681cf76` was the frozen commit.
+- **The owner then decided to fix three product messages that say something untrue** (D11,
+  `before-0-44-0-three-messages-work-order.md`). The freeze is lifted for those only.
+- The commit that lands them becomes the frozen commit.
