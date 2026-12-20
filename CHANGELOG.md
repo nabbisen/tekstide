@@ -79,6 +79,13 @@ Earlier releases stay as they shipped.
   1 s. `Drop`'s deadline is unchanged.
 - `tekstide-core`: the reference adapter refuses a decision frame over 8 MiB before it allocates
   anything, as the approval channel already did.
+- `tekstide-core`: **the agent-run limit counts only active runs,** by
+  `agent_run_status_is_active`: `Preparing`, `Running` and `AwaitingApproval`.
+  - A `Detached` run, whose outcome could not be determined, no longer holds a place.
+  - Neither does a plan attached while still `Ready`.
+- `tekstide-core`: **`ConfigStore::reload` with the file missing** now returns the defaults as its
+  candidate, with any weakening in `pending_security_sensitive_changes`. Before, it applied them to
+  `current` at once.
 
 ### Added
 
@@ -92,9 +99,12 @@ Earlier releases stay as they shipped.
   terminal running something, and `sweep_all_live_sessions_for_exit_detailed`.
 - `tekstide-core`: `audit::grant_project_trust_without_a_store()` and
   `audit::revoke_project_trust_without_a_store()`, for when the audit store will not open.
+- `tekstide-core`: `ProjectSession::active_agent_run_count()`.
 
 ### Removed
 
+- **`packaging/aur/`.** AUR support was dropped on 2026-11-22, and nothing was ever published
+  there. The book no longer offers it.
 - **The Project Board's count and list of *"blocked automations"*.** They named nine features
   Tekstide does not have (see *Fixed*).
 - `tekstide-core`: the public API that list was built from. **Breaking** for code that used any of
@@ -109,6 +119,30 @@ Earlier releases stay as they shipped.
   refuses.
 
 ### Fixed
+
+- **A paste of Japanese, Cyrillic, Greek or accented text was refused as *"control characters"*,**
+  since `0.5.1`. The check read UTF-8 byte by byte, and those characters' encodings contain bytes
+  that look like controls.
+  - Text is now checked by character.
+  - **Still refused:** every control character, including the C1 controls, and the twelve characters
+    that change the direction of text (Unicode's *Bidi_Control*). With those, a pasted command can
+    read differently from what runs.
+  - **Their cost:** some Arabic and Hebrew text carries U+200E or U+200F, and a paste of it is
+    refused.
+- **An AI CLI run that ended while another project was active was never marked ended.** What it
+  changed was never detected, and the Git status of the project on screen was refreshed instead.
+  An exit is now handled for the project that owns the terminal.
+- **`agent_run_limit` counted runs that had ended.** Its refusal says *"close one to start
+  another"*, but only reopening the project helped. It now counts the runs still in progress.
+- **Deleting `config.toml` and reloading weakened settings without asking.** For example, a
+  transcript retention of 7 days became 30. A missing file at reload now goes through the same
+  question as any other weakening.
+- **After a reload that failed, the board said *"defaults in force"*.** The settings from before
+  the reload stay in force, and the line now says so. At startup it still says *"defaults in
+  force"*, which is true there.
+- **On macOS, a socket path too long for the approval socket advised setting `XDG_STATE_HOME`,**
+  since `0.38.0`. That cannot help there: the socket is under the per-user temporary folder. The
+  advice now names `TMPDIR`.
 
 - **Trust you grant now survives a restart.** Since `0.10.0`, the grant dialog said it would.
   - A grant was never saved, so every project came back Restricted. Trust was lost, never gained.

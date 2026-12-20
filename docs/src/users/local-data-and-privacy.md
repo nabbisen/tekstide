@@ -1,7 +1,8 @@
 # Local data and privacy
 
 Tekstide is local-first: **it does not send project data anywhere.** This chapter lists every
-file it writes, what each one can contain, and how to remove it.
+file it keeps, what each one can contain, and how to remove it. The files it writes only in
+passing are listed at the end, in [Files written in passing](#files-written-in-passing).
 
 **On macOS, every *durable* path below is under `~/Library/Application Support/tekstide/`
 instead** — there is no `XDG_STATE_HOME` there, and macOS draws no distinction between
@@ -37,6 +38,10 @@ always takes effect**, recorded or not.
 
 There is no in-app command to clear it. Delete the file to reset it.
 
+**It is read only up to 16 MiB, and only if it is a regular file.** That is far above anything
+Tekstide writes: about 500 bytes per project. A larger file, or something else in its place, is
+handled like a damaged one, below.
+
 **Tekstide keeps one previous-good copy of this file**, `recent-projects.json.bak`, written whenever
 it saves a list it really loaded. If the live file is ever damaged or unreadable, it is moved aside
 and the list is restored from that copy **with its project identities intact** — which is what keeps
@@ -54,11 +59,19 @@ Support/tekstide/interface-scale.json` on macOS), written the first time you pre
 [Interface scale](./configuration.md#interface-scale)'s six chords — not created on an ordinary
 launch that never touches them.
 
-It holds one number: the scale you last chose. **Never `config.toml`** — a runtime zoom is not a
-setting you hand-wrote, and this application does not rewrite a file you edited yourself. There is
-no backup copy and no recovery step for this file: if it is ever missing, unreadable, or written by
-a future version this one does not understand, the scale silently resets to 100% rather than
-refusing to start or showing an error — the control that set it is one keypress away again.
+It holds the scale you last chose, and the version of the file. **Never `config.toml`**: a
+runtime zoom is not a setting you hand-wrote, and this application does not rewrite a file you
+edited yourself.
+- **There is no backup copy and no recovery step for this file.** The scale resets to 100%, with
+  no message, if the file is any of these:
+  - missing or unreadable;
+  - larger than 4 KiB, or not a regular file;
+  - a scale that is not one of the five steps;
+  - written by a future version this one does not understand.
+
+  The control that set it is one keypress away again.
+- **A change that cannot be saved is named on the Project Board.** It stays in effect for now, and
+  the next launch starts from the previous one.
 
 There is no in-app command to clear it. Delete the file to reset it.
 
@@ -71,7 +84,7 @@ Support/tekstide/audit/audit.sqlite3` on macOS).
 **`0.43.0` upgrades the store to schema 4, and there is no way back for that file.** An earlier
 Tekstide then refuses the whole store as *"written by a newer version of Tekstide"*.
 
-**Pressing `Ctrl+Alt+T` to open a terminal creates this database**, the first time you do it.
+**Adding a project creates this database,** the first time you do it.
 
 What it records, and what its schema makes impossible:
 
@@ -174,10 +187,13 @@ This happens at exactly two moments, both of which you cause: **opening a projec
 Tekstide is not doing one of those two things, nothing is being deleted. **The project board says
 what was removed**, and says separately when a transcript could not be deleted.
 
-A transcript a run may still be writing is **never** removed, at any pressure. When that means the
-byte budgets cannot be brought under their limits, the next run starts **without a transcript**
-rather than deleting a live one — the launch confirmation says so before you start it, and the
-run's own AgentRun Report says why it has none.
+**Retention never removes a transcript a run may still be writing,** at any pressure. When that
+means the byte budgets cannot be brought under their limits, the next run starts **without a
+transcript** rather than deleting a live one. A notice beside the Launch button says so before you
+start it, and the run's own AgentRun Report says why it has none.
+
+**A purge you ask for is different** (below). It deletes the transcript of a run that may still be
+in progress, and its dialog says so before you confirm. Deleting it does not stop the run.
 
 **Each run also leaves a small record, `run.json`, in the same folder as its transcript.** It holds
 references and no output: the run's id, its profile, its prompt summary, timestamps and the ids of the
@@ -229,8 +245,8 @@ project paths and quotes the run, so treat it as you would any file you made fro
   across a restart.
 - **Purge this project's transcripts**, including those from earlier runs. **Delete** opens a
   confirmation naming the scope (this project; other projects are unaffected) and stating that it
-  cannot be undone. A content-free tombstone record remains after a purge, as does the audit entry
-  above.
+  cannot be undone. **The run's record (`run.json`) is deleted with its transcript.** The audit
+  entry above remains.
 
 **Purge leaves two kinds of file in place.** A transcript that was still being written when the
 project opened — by a second Tekstide on the same state directory, for example — is never deleted
@@ -314,25 +330,23 @@ process's own diagnostic output can name which process is holding a project it w
 pid means nothing to a person reading the screen, and the lock file's content plays no part in the
 exclusivity decision itself, which belongs to the lock primitive alone.
 
-**A second window's refusal asks the first window for your attention, over a small local socket**
-at `<project-locks>/<short-id>.sock`
+**Each open project also has a small local socket,** at `<project-locks>/<short-id>.sock`
 (`$TMPDIR/tekstide-attention/<short-id>.sock` on macOS — **not** under
 `~/Library/Application Support/`, for the same socket-length reason [The approval
-socket](#the-approval-socket) explains below), also removed when its project closes. `<short-id>`
+socket](#the-approval-socket) explains below). **It is meant for a second window to ask the first
+for your attention. No Tekstide sends that request yet:** the socket is listened on, and nothing is
+sent to it. **It is not removed when its project closes.** The next window to hold the project
+removes a stale one before it listens again. `<short-id>`
 is the last 12 characters of the project's id once its hyphens are removed, not the full
 identifier — the filename is built the same way on both platforms, chosen for the macOS case
 below where the full id does not reliably leave room under the length limit, and carried over to
-Linux rather than giving the two platforms two different names for the same thing. This only ever
-*asks*; a Wayland
-window cannot bring itself to the front on its own, so nothing here claims the first window was
-raised, switched to, or focused — only that it was asked.
+Linux rather than giving the two platforms two different names for the same thing.
 
 **This socket is best-effort, by design, on every platform.** Binding it is attempted alongside
 taking the lock above, but nothing about opening a project depends on it succeeding: a path too
 long for the same length limit the approval socket names below, a bind error, or a permission
 error all fail the same way — silently, with no message on screen. Losing it never loses the
-lock itself; it only means a second instance's own "please look" has nowhere to land. Treated the
-same as a compositor that declines to surface the request at all.
+lock itself.
 
 **If the mechanism cannot tell who, if anyone, holds a project** — an unreadable state directory,
 for instance — **opening proceeds unprotected rather than refusing.** A text editor that will not
@@ -367,10 +381,31 @@ otherwise describes.** A Unix domain socket's path is capped at a small, fixed s
 bytes on both Linux and macOS), shared with the rest of the path. **On Linux, if
 `XDG_STATE_HOME` points somewhere with an unusually long or deeply nested path, a `Managed`
 launch can fail to start, naming this directly rather than failing silently.** Pointing
-`XDG_STATE_HOME` at a shorter path resolves it. **On macOS, where there is no equivalent setting
-to point elsewhere, the same failure is possible if the per-user temporary directory macOS
-itself chose is long enough** — and a `Managed` launch refuses to start by name
-(`SocketPathTooLong`) rather than silently, exactly as on Linux, if it is.
+`XDG_STATE_HOME` at a shorter path resolves it. **On macOS, the same failure is possible if the
+per-user temporary directory is long enough.** A `Managed` launch then refuses to start, and says
+to start Tekstide with `TMPDIR` set to a shorter path. Two things to know:
+- **What counts is the resolved path.** A short `TMPDIR` that is a link to a long one does not help.
+- **With `TMPDIR` unset or empty, the directory is `/tmp`,** which is short.
+
+## Files written in passing
+
+These hold nothing the files above do not, and most are gone a moment after they appear.
+- **A temporary copy while a file is saved:**
+  - `recent-projects.json.tmp`, `interface-scale.json.tmp`, `run.json.tmp` and others beside the
+    file being saved, renamed over it once complete;
+  - **in your project,** `.<name>.tekstide-save-<process>-<number>.tmp` beside a document you save,
+    for the moment the save takes.
+
+  One is left behind only if Tekstide stops in the middle of a save.
+- **A damaged recent-projects list is kept, not deleted:** `recent-projects.json.corrupt`, then
+  `.corrupt-1`, `.corrupt-2` and so on. Delete them when you no longer need them.
+- **The audit store's own working files:**
+  - SQLite keeps `audit.sqlite3-wal` and `audit.sqlite3-shm` beside the store;
+  - `audit/recovery/` and `.audit.sqlite3.recovery-new` are used while Tekstide repairs a store that
+    was interrupted.
+- **Diagnostic modes,** turned on only by a `TEKSTIDE_*_DEMO` or `TEKSTIDE_MEASURE_*` environment
+  variable, write files of their own. One of them, `TEKSTIDE_CHANGESET_DEMO`, writes into the
+  project. None is on unless you set it.
 
 ## Where the full policies live
 

@@ -117,3 +117,8 @@ configuration weakening without a question. **The owner decided to fix them befo
 - **The owner then decided to fix three product messages that say something untrue** (D11,
   `before-0-44-0-three-messages-work-order.md`). The freeze is lifted for those only.
 - The commit that lands them becomes the frozen commit.
+
+## Frozen again, 2026-12-20
+
+**D11's fixes landed in `bf39c760` and `92089a49` (review 755).** The code is frozen at `92089a49`. Only
+text enters now: the audit's fixes, the changelog and the release record.

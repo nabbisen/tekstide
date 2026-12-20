@@ -37,8 +37,10 @@ a terminal you are watching.
 visible without stepping into `src/`; there is no "go up" row. Each folder is read **when you open it**
 (and again each time you reopen it), on a background thread, so opening a huge folder never freezes the
 window — the row says *Loading…* until it arrives. **Nothing is hidden silently:** a folder with more
-than 256 entries shows the first 256 and a row saying how many more there are; only the rows that fit
-the sidebar are drawn, and a line says which rows those are (*Rows 18–60 of 272*). Folders that are ignored (or, outside a Git repository, on a built-in list) are marked *(collapsed)* and can still be opened (see *Ignored files* below).
+than 256 entries shows the first 256 and a row saying how many more there are. A whole tree is
+bounded at 10,000 rows, and past that a last row says how many more are not shown, and to collapse
+a folder to see them. Only the rows that fit the sidebar are drawn, and a line says which rows
+those are (*Rows 18–60 of 272*). Folders that are ignored (or, outside a Git repository, on a built-in list) are marked *(collapsed)* and can still be opened (see *Ignored files* below).
 A folder that cannot be read says so, and a link that points outside the project is marked *(blocked)*
 and cannot be opened. Folders are listed first. A folder is `▣` (open: `▢`) and a file `▫`; these are text symbols, so a machine
 without those glyphs shows a blank box, and everything the row says is still in words. **Every open
@@ -106,23 +108,22 @@ dirty documents behind — a crash, or simply quitting without saving — reopen
 each one by its own path and lets you accept or leave it, one document at a time; declining leaves
 every file and every record exactly as it was. A recovered document comes back with its text,
 cursor and viewport exactly as last written, but never its undo history. If the file on disk has
-not changed since, it comes back dirty, ready to save; if it has changed, or is gone, it comes back
-through the same *(conflict)*/*(deleted on disk, not reloaded)* states any other open document
-would reach, **Reload** button included — never a silent overwrite of a file it never read. See
+not changed since, it comes back dirty, ready to save. If it has changed, it comes back as
+*(conflict)*, with **Reload**, as any other open document would. If it is gone, it comes back as
+*(deleted on disk, not reloaded)*, with no **Reload**, since there is nothing to reload. Never a
+silent overwrite of a file it never read. See
 *Unsaved-buffer recovery data* in
 [Local data and privacy](./local-data-and-privacy.md#unsaved-buffer-recovery-data) for what gets
 written, where, and how to turn it off.
 
 **A project can be held by only one Tekstide window at a time.** Opening a project root that
-another Tekstide process already has open does not open a second copy of it: the attempt is
-refused, that window is asked for your attention, and the board says so — *"This project is
-already open in another Tekstide window. It has been asked for your attention."* The first window
-keeps working, unaffected. The request for attention is best-effort and may do nothing visible:
-Wayland does not let a window bring itself to the front, so you may still need to switch to it
-yourself, and nothing claims otherwise. See [Local data and
+another Tekstide process already has open does not open a second copy of it. The attempt is
+refused, and the board says *"This project is already open in another Tekstide window."* **The
+other window is not asked for your attention:** switch to it yourself. It keeps working,
+unaffected. See [Local data and
 privacy](./local-data-and-privacy.md#the-project-lock-and-attention-socket) for what makes the
-refusal real — a lock file, not an in-memory flag — and why it is what stops two windows from
-racing to write the same recovery records above.
+refusal real (a lock file, not an in-memory flag), and why it stops two windows from racing to
+write the same recovery records above.
 
 File **names** in the explorer and the editor header are escaped, because they are untrusted,
 attacker-influenced text. File **contents** are deliberately not: the editor shows a file as it
@@ -137,8 +138,15 @@ drag, and exit detection — so the session bar reflects what is actually runnin
 was last launched. Up to **six** concurrent terminals per project.
 
 Clipboard paste (`Ctrl+Shift+V`) goes through the same policy as everything else that reaches a
-PTY. Single-line and empty pastes go through and control-containing pastes are blocked outright,
-both without a dialog. A multi-line paste opens a real confirmation dialog showing an escaped
+PTY. Single-line and empty pastes go through, without a dialog. **A paste is refused outright**,
+also without a dialog, when it is larger than 256 KiB, or when it contains a control character:
+- a control character other than tab, line feed and carriage return, including the C1 controls;
+- or one of the twelve characters that change the direction of text (Unicode's *Bidi_Control*).
+  With those, a pasted command can read differently from what runs. **Some Arabic and Hebrew text
+  carries two of them, U+200E and U+200F, and a paste of it is refused.**
+
+Text in any script is otherwise pasted as it is: Japanese, Cyrillic, Greek, accented letters,
+emoji. A multi-line paste opens a real confirmation dialog showing an escaped
 preview; accepting is the only thing that writes it, and every other way out leaves the terminal
 untouched.
 
@@ -165,8 +173,9 @@ recorded as still unmet rather than assumed fixed.
 ## AI CLI runs
 
 With workspace trust granted, `Ctrl+Alt+A` launches an AI CLI run in a project-owned terminal,
-with honest `Plain` / `Supervised` / `Managed` labels and active-file safety checked before the
-process starts. AI CLI profiles are reviewed launch contracts. **No run starts in a project that
+with active-file safety checked before the process starts. **No screen shows a run's level**
+(`Plain`, `Supervised` or `Managed`). The core library defines them, and the interface does not
+display them yet. AI CLI profiles are reviewed launch contracts. **No run starts in a project that
 is not trusted, whatever its profile**, including one defined in your configuration file: an AI CLI
 reads the folder's own configuration files, and that is what Restricted Mode keeps away.
 
@@ -201,7 +210,7 @@ run's terminal exits, the two are compared into a change set naming the files th
 touched. `Ctrl+Alt+D` opens Change Review: the files, a count, a detection-status line, and a
 review state.
 
-Four limits are deliberate and disclosed:
+Five limits are deliberate and disclosed:
 
 - **No two-sided diff.** Clicking a file shows whole content for an added file, and **current
   content, explicitly labelled not a diff**, for a modified one. There is no before/after
@@ -215,8 +224,10 @@ Four limits are deliberate and disclosed:
   watching `.git/config` already reports that the hook location changed.
 - **Detection runs only at exit**, so a long-lived interactive session reports nothing until it
   ends, and the baseline lives in memory, so it does not survive the application closing mid-run.
-- A scan that hits its entry limit is recorded as **truncated**, never as "nothing changed" —
-  those are different facts and the product does not collapse them.
+- A scan that hits its entry limit says **Partial**, and that more changes may exist, never
+  "nothing changed". Those are different facts, and the product does not collapse them.
+- **The list holds only the runs since the project was opened.** It is not kept when the project or
+  Tekstide closes. The files stay as they are on disk.
 
 A preview is bounded at 4 MiB and 4,000 lines, and refused whole above either, never truncated.
 Previewed content renders with its real line structure — every character other than the line
@@ -256,10 +267,9 @@ actually behaves like an adapter, because the protocol is cooperative by design.
 
 ## Dialogs you can trust, and how far that goes
 
-The modal layer is real for the paste-confirmation, file-changed-on-disk, workspace-trust,
-transcript-purge, command-approval, and project-close dialogs. `Esc` dismisses, `Enter` activates
-the focused choice, and every choice also has a real clickable button routed through the same code
-the keyboard handling uses, not a second parallel path.
+Every dialog is on the modal layer, from the paste confirmation to the quit question. `Esc`
+dismisses, `Enter` activates the focused choice, and every choice also has a real clickable button
+routed through the same code the keyboard handling uses, not a second parallel path.
 
 Two checkable properties distinguish the real paste dialog from terminal output imitating it.
 Keystrokes typed while it is open never reach the terminal, verified with a positive control
@@ -286,8 +296,8 @@ without being classified, or the crate fails to compile.
 A durable local SQLite audit store records trust decisions, managed AgentRun lifecycle, blocked
 root/symlink access, audit-store recovery outcomes, plain-terminal session starts and
 terminations, paste refusals, command-approval decisions, restricted-feature refusals,
-project-added opens, safe-close decisions, and configuration changes. **All twelve event families
-have a real producer.**
+project-added opens, safe-close decisions, configuration changes, and transcript purges. **All
+twelve event families have a real producer.**
 
 What each family can and cannot contain is in
 [Local data and privacy](./local-data-and-privacy.md), which is the chapter to read if the
@@ -323,8 +333,10 @@ still exist on disk, and a deleted file has none left to show a badge on. If the
 and the number of badges in the tree ever disagree by exactly the number of files you deleted,
 that is why.
 
-A wholly new, entirely untracked folder is marked untracked as a whole, the same as a single file
-— the files inside it are not marked individually until something inside is tracked or staged.
+A wholly new, entirely untracked folder is marked untracked as a whole, the same as a single file.
+The files inside it are not marked individually until something inside is tracked or staged. That
+is Git's default; a repository whose own `status.showUntrackedFiles` says otherwise is shown as
+Git reports it.
 Git-based change detection does not feed the Change Review surface.
 
 ## Settings
