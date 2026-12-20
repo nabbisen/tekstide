@@ -754,9 +754,7 @@ fn sweep_session_capped(
                     run_sweep_test_hook(passes, &members);
                     signals_sent += signal_candidates(
                         session_id,
-                        members
-                            .into_iter()
-                            .take(allowance.saturating_sub(allowance)),
+                        members.into_iter().take(allowance),
                         libc::SIGKILL,
                     );
                 }
