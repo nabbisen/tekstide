@@ -23,7 +23,7 @@ The Project Board: every project you have opened, what each one is allowed to do
 doing right now. A project starts **Restricted**, and the board says what that means: no AI CLI run
 starts until you grant trust.
 
-<img src="https://raw.githubusercontent.com/nabbisen/tekstide/main/assets/screenshots/project-board.png" alt="Tekstide's Project Board, showing one Restricted project with its branch, its counts of terminals, runs and unsaved files, and the line saying no AI CLI run starts until trust is granted" width="860">
+<img src="https://raw.githubusercontent.com/nabbisen/tekstide/main/assets/screenshots/project-board.png" alt="Tekstide's Project Board, showing one Restricted project with its branch, its counts of terminals, agent runs, pending approvals, reviews and unsaved files, and the line saying no AI CLI run starts until trust is granted" width="860">
 
 Inside a project: the file tree stays beside whatever you are doing, and terminals run in the same
 window. `Ctrl+Alt+M` switches the main area between the editor and the terminals; the explorer does

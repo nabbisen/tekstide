@@ -300,7 +300,8 @@ default stands. `Ctrl+Alt+C` applies a change without a restart.
 designed but has no code that reads it yet is refused, and returns to the file in the same change
 as the feature that honours it.
 
-**What refuses the whole file,** so that it is reported as ignored, with the key that broke it:
+**What refuses the whole file,** so that it is reported as ignored (at a re-read: not reloaded),
+with the key that broke it:
 - **a withdrawn key:** `agent.max_concurrent_global`, `agent.max_concurrent_per_project`,
   `agent.default_environment_policy`, `agent.capture_changed_files`,
   `resources.max_terminal_output_mb_per_session`, `resources.max_agent_transcript_mb_per_run`,

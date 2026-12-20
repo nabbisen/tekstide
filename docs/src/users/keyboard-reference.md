@@ -89,7 +89,8 @@ browser and the recovery offer are the exceptions: those keys do nothing there, 
 scroll away from the highlighted row that `Enter` acts on.
 
 **The quit question starts with focus on Cancel,** so a stray `Enter` cannot quit. It appears when
-you close the window, or press `Cmd+Q` on macOS, while quitting would lose something. See
+you close the window, or press `Cmd+Q` on macOS (tested through the menu on CI's macOS runner, not
+by a real key press), while quitting would lose something. See
 [Quitting Tekstide](./working-with-projects.md#quitting-tekstide). In *"Some processes may still be
 running"*, the last step of a quit, `Enter` and `Escape` both close Tekstide.
 

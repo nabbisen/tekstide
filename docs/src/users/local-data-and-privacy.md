@@ -30,9 +30,10 @@ user-writable, so editing it cannot grant a project anything: a project it marks
 checked against the audit store's own record of your grant. Deleting the file, or a project's entry
 in it, makes that project Restricted at the next start.
 
-**A grant that cannot be recorded lasts for this session only.** While the audit store is not
-recording, granting trust still works, but nothing is written for the next start to check. That
-project opens Restricted then, and the file does not say otherwise. The grant dialog warns of this
+**A grant that cannot be recorded, or saved, lasts for this session only.** While the audit store
+is not recording, granting trust still works, but nothing is written for the next start to check.
+The same holds when this file cannot be written. Either way, that project opens Restricted at the
+next start, and the file does not say otherwise. The grant dialog warns of this
 when the store has already stopped recording, and Trust Settings says so after the grant. **A revoke
 always takes effect**, recorded or not.
 

@@ -11,7 +11,7 @@ does not yet do.**
 - **The latest release is `0.43.0`** (2026-12-05). **`0.44.0` is being prepared.**
   - It carries **two security fixes** for released versions. It also asks before quitting or closing
     loses anything, and corrects what the product said untruly.
-  - The [changelog](CHANGELOG.md)'s *Unreleased* section lists it all.
+  - The [changelog](CHANGELOG.md)'s `0.44.0` section lists it all.
 - **Milestones M4 to M13 are complete.** **M14, Release Readiness, is the current one.**
 - **1.0 is not near.** Windows support and the final security review are each large, and neither
   has started.
