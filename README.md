@@ -20,10 +20,10 @@ capabilities.
 ## What it looks like
 
 The Project Board: every project you have opened, what each one is allowed to do, and what it is
-doing right now. A project starts **Restricted** — the chips under it are the automations Tekstide
-refuses to run until you grant trust, named individually rather than summarised.
+doing right now. A project starts **Restricted**, and the board says what that means: no AI CLI run
+starts until you grant trust.
 
-<img src="https://raw.githubusercontent.com/nabbisen/tekstide/main/assets/screenshots/project-board.png" alt="Tekstide's Project Board, showing one project with its trust state, counts, and the automations blocked until trust is granted" width="860">
+<img src="https://raw.githubusercontent.com/nabbisen/tekstide/main/assets/screenshots/project-board.png" alt="Tekstide's Project Board, showing one Restricted project with its branch, its counts of terminals, runs and unsaved files, and the line saying no AI CLI run starts until trust is granted" width="860">
 
 Inside a project: the file tree stays beside whatever you are doing, and terminals run in the same
 window. `Ctrl+Alt+M` switches the main area between the editor and the terminals; the explorer does
@@ -50,7 +50,7 @@ not go away when you do.
 It is early. Read these before relying on it:
 
 - **Linux, and macOS on Apple Silicon.** macOS is verified by its full test suite and a rendered
-  window capture on real hardware in CI; no human has interactively used it yet.
+  window capture on GitHub's hosted macOS runners in CI; no human has interactively used it yet.
 - **No screen-reader support**, for the life of the `iced` substrate decision.
 - **The real Claude Code CLI has never been exercised by this project's tests.** Every automated
   proof uses a controlled test executable.
@@ -81,11 +81,8 @@ curl -fsSL https://raw.githubusercontent.com/nabbisen/tekstide/main/install.sh |
 tekstide /path/to/project
 ```
 
-Arch Linux users can build the `PKGBUILD` in
-[`packaging/aur/`](https://github.com/nabbisen/tekstide/tree/main/packaging/aur) (not yet
-published to the AUR itself). `cargo install` and
-the step-by-step verified form are documented **equivalents**, not a safer choice, since every form
-here fetches code from the same server:
+`cargo install` and the step-by-step verified form are documented **equivalents**, not a safer
+choice, since every form here fetches code from the same project:
 
 ```sh
 cargo install tekstide
@@ -116,7 +113,8 @@ board. You can open several at once:
 tekstide /path/to/project /path/to/another
 ```
 
-`tekstide --help` prints usage and every key binding. More in
+`tekstide --help` prints usage and every key binding, `--version` the version, and `--licenses`
+the license notices of the code built into it. More in
 [Getting started](https://nabbisen.github.io/tekstide/users/getting-started.html).
 
 ### Building from a checkout
@@ -143,10 +141,16 @@ in-app Help modal, and the
 ## Local data and privacy
 
 Tekstide is local-first: **it does not send project data anywhere.** It writes under
-`$XDG_STATE_HOME/tekstide` (`~/.local/state/tekstide` if `XDG_STATE_HOME` is unset):
+`$XDG_STATE_HOME/tekstide` (`~/.local/state/tekstide` if `XDG_STATE_HOME` is unset;
+`~/Library/Application Support/tekstide` on macOS):
 
-- **`recent-projects.json`**: the projects you opened, and a display-only hint of their trust state;
-- **an audit store**, created the first time you open a terminal;
+- **`recent-projects.json`**, with one previous copy, `recent-projects.json.bak`: the projects you
+  opened, whether you declined transcript capture for each, and their last-known trust state, which
+  counts at the next start only when the audit store confirms it;
+- **an audit store**, created when you first add a project;
+- **`interface-scale.json`**, once you change the interface scale;
+- **recovery records of unsaved documents**, under `recovery/`, and **project locks**, under
+  `project-locks/`;
 - **transcripts of AI CLI runs**, containing whatever the AI CLI printed — **including anything it
   quoted from your files.** Plain terminals are not recorded. Capture is bounded: 32 MiB per
   transcript, 256 MiB per project, 1 GiB overall;
@@ -159,9 +163,9 @@ transcripts **and their run records**, including those from earlier runs. Purge 
 transcript that was still being written when the project opened, and transcripts whose project is no
 longer in the recent list. **Deleting the `transcripts/` directory removes everything.**
 
-Transcripts are also removed **without being asked**: one past the configured retention age
-(`transcript_retention_days`, 30 by default) is deleted when you open its project or launch an AI CLI
-run in it. Nothing runs on a timer. The project board says what was removed. **Retention removes the
+Transcripts are also removed **without being asked**, when you open their project or launch an AI
+CLI run in it: one past the configured retention age (`transcript_retention_days`, 30 by default),
+and that project's oldest ones while it, or all projects together, are over the size limits above. Nothing runs on a timer. The project board says what was removed. **Retention removes the
 transcript and leaves the run's record**, which holds your notes; a purge removes it.
 
 A report you **export** from the AgentRun Report is written where you say, as a new file, and is then
@@ -189,8 +193,5 @@ change without a restart. See
 
 Licensed under the terms in [LICENSE](https://github.com/nabbisen/tekstide/blob/main/LICENSE); see also [NOTICE](https://github.com/nabbisen/tekstide/blob/main/NOTICE).
 
-The licence of every Rust crate Tekstide can be built with is checked in CI with `cargo-deny`,
-against an allow-list of permissive licences and MPL-2.0; GPL and LGPL are refused. Security
-advisories are checked with `cargo-deny` whenever the dependencies change, and for every release
-candidate.
-Bundled assets and C sources are listed by hand in `NOTICE`.
+How the licences of the crates Tekstide is built with are checked, and its security advisories:
+[Dependencies and licences](https://nabbisen.github.io/tekstide/contributors/security-decisions.html#dependencies-and-licences).

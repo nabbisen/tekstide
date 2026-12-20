@@ -17,11 +17,13 @@ acceptance checklist, and a risk document to read before writing code. Evidence 
 
 ## The gate
 
-Run this before asking for review. Every step must pass:
+Run this before asking for review. Every step must pass. CI runs each of these with the same
+flags, and more besides: the macOS suite, the licence check, and the measurements.
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 for run in 1 2 3; do cargo test --workspace > "test-run-$run.log" 2>&1; done
 ```
 

@@ -2,7 +2,7 @@
 
 Tekstide is a local-first, multi-project workbench for supervising terminal-based AI
 development workflows. It runs on Linux, and macOS on Apple Silicon — macOS is verified by its
-full test suite and a rendered window capture on real hardware in CI; no human has interactively
+full test suite and a rendered window capture on GitHub's hosted macOS runners in CI; no human has interactively
 used it yet.
 
 ## What you need first
@@ -33,13 +33,9 @@ curl -fsSL https://raw.githubusercontent.com/nabbisen/tekstide/main/install.sh |
 tekstide /path/to/project
 ```
 
-Three other forms are documented too, as **equivalents** — never as the safer choice, since every
-one of them fetches code from the same server as the one-liner above:
+Two other forms are documented too, as **equivalents** — never as the safer choice, since each
+of them fetches code from the same project as the one-liner above:
 
-- **Arch Linux**: the `PKGBUILD` in
-  [`packaging/aur/`](https://github.com/nabbisen/tekstide/tree/main/packaging/aur) builds from
-  the published crate, for anyone who prefers to build it themselves. Not yet published to the AUR
-  itself.
 - **`cargo install`**, for anyone who already has a Rust toolchain:
 
   ```sh
@@ -69,7 +65,8 @@ one of them fetches code from the same server as the one-liner above:
   above say more than *verified against its published checksum*.
 
 **On macOS, clicking the asset link in a browser instead of using one of the forms above will
-not work without one extra step.** `curl` (what every form above uses) does not set the
+not work without one extra step.** `curl`, which the installer and the hand-checked steps use,
+does not set the
 `com.apple.quarantine` attribute a browser download does, so only a browser-downloaded binary is
 affected: macOS refuses to run it ("cannot be verified") until you allow it once in **System
 Settings → Privacy & Security**. There is no developer certificate behind this release, so that
@@ -110,8 +107,13 @@ binding, and the running application lists them all on the Project Board and in 
 ## Before an AI CLI run will start
 
 Opening a folder never grants trust. A project starts **Restricted**: **no AI CLI run starts,
-whatever its profile**, including one you defined in your configuration file. `Ctrl+Alt+U` opens Workspace Trust, and granting takes two deliberate
-acts: the confirmation dialog's focus defaults to **Cancel**.
+whatever its profile**, including one you defined in your configuration file. `Ctrl+Alt+U` opens
+Workspace Trust, and granting takes two deliberate acts: the confirmation dialog's focus defaults
+to **Cancel**.
+
+**A grant is kept for the next time you open the project,** when the audit store confirms it. If
+the store could not record the grant, it lasts for this session only; [Local data and
+privacy](./local-data-and-privacy.md#the-recent-projects-list) says how this works.
 
 What the grant covers, and what revoking does not undo, is set out in
 [Security decisions](../contributors/security-decisions.md#workspace-trust) — that page is the
@@ -132,7 +134,7 @@ cargo run -p tekstide -- /path/to/project
   plainly as the capabilities.
 - [Working with projects](./working-with-projects.md) — tabs, closing, reviewing what an agent
   changed.
-- [Configuration](./configuration.md) — the four settings that take effect, and why the file is
+- [Configuration](./configuration.md) — the settings that take effect, and why the file is
   narrow.
 - [Local data and privacy](./local-data-and-privacy.md) — every file Tekstide writes, and how to
   remove it.

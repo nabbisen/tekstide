@@ -8,8 +8,8 @@ made, the RFCs in [`rfcs/`](./rfcs/) are the record; this file is the map.
 
 ```
 crates/
-  tekstide-core/   state, domain, and policy.  Never renders.
-  tekstide/        the GUI shell.  Renders, routes input, owns I/O resources.
+  tekstide-core/   state, domain, policy, and the I/O they need.  Never renders.
+  tekstide/        the GUI shell.  Renders, routes input, owns the window and clipboard.
 ```
 
 The names do not say this, so it is written down here.
@@ -21,7 +21,7 @@ turned on it. Concretely:
 
 | | `tekstide-core` | `tekstide` |
 | --- | --- | --- |
-| Owns | domain models, security policy, the audit schema, project/session state | window, layout, widgets, input routing, clipboard, PTY panes |
+| Owns | domain models, security policy, the audit schema, project/session state, and the I/O behind them: PTYs, transcripts, the audit store, configuration, `git`, file watching | window, layout, widgets, input routing, clipboard, the terminal panes drawn from core's PTYs |
 | Decides | which ANSI sequences are accepted, whether a paste is allowed, what a limit is | nothing |
 | Depends on | no GUI substrate, no `vte`, no `alacritty_terminal` | `iced`, and `tekstide-core` |
 | Published as | `tekstide-core` on crates.io | `tekstide` (the installed binary) |
@@ -53,29 +53,29 @@ from diverging: an adapter that cannot decide anything cannot decide differently
 ## The properties that hold the whole thing up
 
 Seven invariants recur across RFCs. Breaking one is a security regression, not a
-refactor.
+refactor. They are numbered so that code can cite one ("the seventh invariant").
 
-**Single ingress.** Every byte from a PTY reaches the emulator through exactly one
+**1. Single ingress.** Every byte from a PTY reaches the emulator through exactly one
 filter entry point, and every byte written *to* a PTY leaves through exactly one gated
 call site. Both are enumerated by tests that resolve each call site's enclosing function
 by name — a new call site fails the test rather than being caught in review.
 
-**Modal exclusivity.** While a dialog is open, terminal input is **not produced** — the
+**2. Modal exclusivity.** While a dialog is open, terminal input is **not produced** — the
 subscription that would produce it is not called at all. A second check at the write site
 is defence in depth behind that, and both are independently tested. Neither substitutes
 for the other.
 
-**Untrusted text is escaped at render.** Project names, branch names, pasted content —
+**3. Untrusted text is escaped at render.** Project names, branch names, pasted content —
 anything the user or a program supplies — goes through `text_safety::quote_untrusted`
 before reaching trusted chrome. **The terminal grid is the one deliberate exception**,
 because escaping terminal output would corrupt it. The exception is the grid, never the
 chrome around it.
 
-**The audit store records what happened, not what was convenient.** Producers write
+**4. The audit store records what happened, not what was convenient.** Producers write
 through `AuditCoordinator`, never to the store directly, and an audit write failing must
 never fail the operation it observes.
 
-**A claim that qualifies content stays visible for as long as that content is
+**5. A claim that qualifies content stays visible for as long as that content is
 visible.** RFC-042's own "not a diff" label sat in the same scroll region as the content
 it qualified — a long enough file scrolled the label away while the content it disclaimed
 stayed on screen, so the label's own accuracy was defeated by layout, not by anything
@@ -85,7 +85,20 @@ short enough for both to fit on screen together. This is the same failure this p
 treats most seriously — a claim that says less than the truth by the time a reader
 actually reaches it — one layer removed from wording into layout.
 
-**A privilege-bearing type's dependency *is* the privilege.** `approval::coordinator`
+**6. A control may record an opinion; it may not assert a fact.** RFC-034 offers exactly
+two buttons over a change set's review state — `Accepted` and `Rejected` — and
+deliberately not the other two the state machine permits. `PartiallyAccepted` has no
+way to be true without a per-file review model this product does not have; a whole-set
+button setting it would record a state nothing else in the product can express or act
+on. `Superseded` is not an opinion at all — it is a fact about a *later* change set
+replacing this one, and a user pressing a button is not that fact's source of truth.
+The same shape as a field named `fully_confirmed` that could not confirm
+(`test-process-leak.md`), arriving from the other direction: there, a name promised more
+than a value could back up; here, a control would let a user assert something they have
+no standing to assert. Before adding a button, ask what it would be claiming on the
+user's behalf, and whether the user is actually in a position to know it.
+
+**7. A privilege-bearing type's dependency *is* the privilege.** `approval::coordinator`
 imports `agent::VerifiedCwd` so that a verified working directory cannot be confused with
 an adapter's own claim about one — `CommandProposal::cwd()` is untrusted, and both are
 `&Path`, so only a distinct type keeps the compiler able to tell them apart. The guarantee
@@ -99,30 +112,18 @@ dependency from `approval` to `agent`. **That edge is deliberate and permanent**
 2026-11-16). Removing it — by taking `&Path` instead, or by widening the constructor to
 `pub(crate)` so the type can move — deletes the guarantee while making the module graph
 look better, which is the one shape of regression the capability gate actively rewards.
-The gate measures cycles and cannot see any of this. Three guards in
-`crates/tekstide-core/tests/capability_graph_gate.rs` do, all landed by RFC-077's stage 7
+The gate measures cycles and cannot see any of this. Four guards in
+`crates/tekstide-core/tests/capability_graph_gate.rs` do. The first three landed in RFC-077's stage 7
 (2026-11-16, after the paragraph above was first written):
 `verified_cwd_from_validated_has_exactly_one_production_call_site` holds the minting
 privilege, `receive_proposal_still_requires_a_verified_cwd_not_a_raw_path` holds the
 parameter's spelling (kept for its failure message, not its coverage), and
 `receive_proposal_verified_cwd_type_pin` holds its *type identity*, enforced by the
 compiler rather than by a string — an integration test, so naming `agent` there costs the
-measurement nothing. What no test holds is the edge itself: the gate's own measurement has
-no positive assertion that `approval -> agent` is still *seen*, so an instrument that went
-blind would read as a cleaner graph (RFC-077 review 686).
-
-**A control may record an opinion; it may not assert a fact.** RFC-034 offers exactly
-two buttons over a change set's review state — `Accepted` and `Rejected` — and
-deliberately not the other two the state machine permits. `PartiallyAccepted` has no
-way to be true without a per-file review model this product does not have; a whole-set
-button setting it would record a state nothing else in the product can express or act
-on. `Superseded` is not an opinion at all — it is a fact about a *later* change set
-replacing this one, and a user pressing a button is not that fact's source of truth.
-The same shape as a field named `fully_confirmed` that could not confirm
-(`test-process-leak.md`), arriving from the other direction: there, a name promised more
-than a value could back up; here, a control would let a user assert something they have
-no standing to assert. Before adding a button, ask what it would be claiming on the
-user's behalf, and whether the user is actually in a position to know it.
+measurement nothing. The fourth holds the edge itself:
+`the_measured_graph_still_sees_the_permanent_residual_edge` asserts that the gate's own
+measurement still *sees* `approval -> agent`, so an instrument that went blind fails instead of
+reading as a cleaner graph (added in answer to RFC-077 review 686).
 
 ## The one piece of process-global interface state
 
@@ -133,7 +134,7 @@ iced fixes its default font when the application is built and offers no way to c
 it while it runs, and RFC-054 D8 says a configured font family applies on `Ctrl+Alt+C`
 without a restart. Threading a face through every text builder would push a `&Theme`
 into helpers this project keeps `iced`-free precisely so their rows can be asserted
-without a renderer (`node_line`, `row_line`, the text builders). So each ordinary text
+without a renderer (`node_line`, `row_lines`, the text builders). So each ordinary text
 widget is built with `theme::text`, which reads the global, and the global is written in
 exactly two places — when `State` is built and when a reload puts a new look in force.
 Two scans keep it that way: no view may import iced's own `text` or `button`, and both
@@ -286,8 +287,8 @@ comment in `board/tests.rs`, another in `i18n::tests`, a third in `shell::tests`
 where the next person looks. Two ways out, both in use: assert with the literal marks
 (`"\u{2068}0\u{2069} terminals"`, which also proves the value went through a placeable), or strip
 U+2066–U+2069 first and assert on words (`plain` in `surface/board/tests.rs`, `plain_words` in
-`shell/tests.rs` — two copies, not one shared helper, because each test module is private to its
-file). Prefer stripping for a wording test and the literal marks for a test whose point is that a
+`shell/tests.rs` and in `surface/explorer/tests.rs` — three copies, not one shared helper, because
+each test module is private to its file). Prefer stripping for a wording test and the literal marks for a test whose point is that a
 value was interpolated at all. Never "fix" the failure by loosening the assertion to a substring
 that happens to skip the marks.
 
@@ -308,8 +309,9 @@ guards "only X may do Y" comes in two shapes, and choosing wrongly silently weak
   `source.contains(..)` against a file allow-list passes it silently. Assert the exact count.
 
 Both shapes look identical when written, which is why this is worth stating: the difference is
-in the property, not the code. `only_boot_calls_add_project_from_path_...` (RFC-031) was
-written in the first shape against a second-shape property — every caller of
+in the property, not the code. RFC-031's test of `add_project_from_path`'s callers (today
+`add_project_from_path_is_called_exactly_once_from_main_rs_and_nowhere_else`, which counts per
+file) was first written in the first shape against a second-shape property — every caller of
 `add_project_from_path` must also write an audit record — so a second call added to `main.rs`
 would have passed a test whose own name promised it could not. Corrected to a count.
 
@@ -335,9 +337,10 @@ RFC owns it" — the actual call site.
 
 This convention exists because it was missing. RFC-020 was scheduled
 as `0.8.0`'s spine, and its handoff pack written and accepted, before anyone checked
-whether an `AgentRun` or a `ChangeSet` could be created at all. Neither can:
-`launch_agent_run_with_runtime` and `add_detected_generated_change_set` have no production
-caller, so both of RFC-020's surfaces would have rendered nothing, forever. RFC-021 and
+whether an `AgentRun` or a `ChangeSet` could be created at all. At the time, neither could:
+`launch_agent_run_with_runtime` and `add_detected_generated_change_set` had no production
+caller, so both of RFC-020's surfaces would have rendered nothing, forever. Both have callers
+now. RFC-021 and
 RFC-024 had already shipped correct, reviewed, unreachable models for the same reason.
 
 Every review gate in every handoff pack asked whether the rendering was **correct**. None
@@ -450,7 +453,7 @@ Terms this codebase uses without explanation. Domain vocabulary first, then hous
 | **Ablation** | Deliberately breaking a property to confirm the test that claims to detect it actually fails. See above. |
 | **Spike** | A throwaway experiment answering one technical question, in a crate marked `publish = false`. Extreme Programming jargon, not Rust vocabulary. Both spike crates were deleted once their properties had product-code equivalents; RFC-014 records the conditions that had to hold first. |
 | **Positive control** | An assertion that a check reaches real data, added so that "nothing found" cannot mean "nothing looked at." |
-| **Handoff pack** | The `rfcs/handoffs/<rfc>/` document set an implementer reads before starting. `README.md` is always the entry point. |
+| **Handoff pack** | The `rfcs/handoffs/<rfc>/` document set an implementer reads before starting. Its `README.md` is the entry point where there is one. Six packs have none (028, 069, 073, 074, 076 and 077); for those, start from the RFC. |
 
 ## Where things live
 
@@ -465,7 +468,7 @@ Terms this codebase uses without explanation. Domain vocabulary first, then hous
 ## Reading order for a new contributor
 
 1. This file.
-2. [`rfcs/delivery-plan.md`](./rfcs/delivery-plan.md) §Standing Constraints — six rules every RFC inherits.
+2. [`rfcs/delivery-plan.md`](./rfcs/delivery-plan.md) §Standing Constraints — seven rules every RFC inherits.
 3. [`rfcs/done/009-terminal-security-boundary.md`](./rfcs/done/009-terminal-security-boundary.md) — the security model most other decisions defer to.
 4. [`rfcs/done/015-application-shell-and-rendered-surface-model.md`](./rfcs/done/015-application-shell-and-rendered-surface-model.md) — the surface contract and input model every rendered surface plugs into.
 5. The handoff pack for whatever you are implementing, starting at its `README.md`.

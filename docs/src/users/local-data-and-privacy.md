@@ -150,7 +150,7 @@ either one project's own audit records or every project's, each behind a confirm
 its scope and says the act cannot be undone. **Purging a project's audit records also revokes its
 trust**, because the trust record this page already describes above (*"the audit store is
 authoritative"*) is itself an audit record: once it is gone, that project is no longer trusted, and
-Tekstide asks for trust again the next time the project is opened. The already-open project keeps
+it opens Restricted the next time it is opened. The already-open project keeps
 working as it was until then — the revocation is not immediate, only unrecoverable. A global purge
 does the same for every currently trusted project, open or closed. The number shown afterwards is
 the real count of rows the deletion removed, not a count taken before it ran. Deleting the `audit/`

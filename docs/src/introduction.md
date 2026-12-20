@@ -3,14 +3,15 @@
 A local-first, multi-project AI-CLI development workbench.
 
 **Linux, and macOS on Apple Silicon.** macOS is verified by its full test suite and a rendered
-window capture on real hardware in CI; no human has interactively used it yet. **No screen-reader
+window capture on GitHub's hosted macOS runners in CI; no human has interactively used it yet. **No screen-reader
 support**, for the life of the `iced` substrate decision. Both hold for every page in this book;
 this is the one a reader reaches first.
 
 This book is assembled from the repository's canonical documents rather than restating
 them. Where a document already has a canonical home in the repository — `ARCHITECTURE.md`,
-`CHANGELOG.md`, `ROADMAP.md`, the RFC tree — its chapter is an `{{#include}}` of that file,
-so there is exactly one place to edit and no copy that can drift.
+`CHANGELOG.md`, `ROADMAP.md`, and from the RFC tree `delivery-plan.md` and `future-work.md` —
+its chapter is an `{{#include}}` of that file, so there is exactly one place to edit and no copy
+that can drift. The RFCs themselves are not in the book.
 
 Chapters the book **owns** are the exception, and what separates them is where the content's
 canonical home is rather than how important the content is: a chapter owns what no file

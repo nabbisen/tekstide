@@ -42,7 +42,10 @@ A trusted project stays trusted after you close and reopen Tekstide. You are not
 
 **Through `0.43.0`, this decision was not carried out.** A grant was never saved, and every project
 came back Restricted at the next start. It now is: a grant or a revoke is saved at once. Trust comes
-back only when the saved list and the audit store's own record agree.
+back only when the saved list and the audit store's own record agree. Two things follow from that:
+- **A grant whose audit record cannot be written lasts for this session only.**
+- **Purging a project's audit records revokes its trust** from the next start, because the record
+  the grant is checked against is gone.
 
 **Why, given it is the less cautious option.** The alternative — asking on every launch —
 trains people to dismiss the prompt without reading it. **A trust prompt users click through

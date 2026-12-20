@@ -35,13 +35,23 @@ is one fixed vocabulary, never translated.
 | `Ctrl+Alt+D` | Open the Change Review surface for the active project's most recent change set |
 | `Ctrl+Alt+K` | Open the keyboard reference, from anywhere |
 | `Ctrl+Alt+C` | Re-read the configuration file |
+| `Ctrl+Alt+V` | Open the Audit View: every recorded event, filterable and paged |
+| `Ctrl+Alt+1` – `Ctrl+Alt+5` | Set the interface scale to 90%, 100%, 115%, 130% or 150% |
+| `Ctrl+Alt+0` | Reset the interface scale to 100% |
 | `Tab` / `Shift+Tab` | Cycle keyboard focus between shell zones |
 
 `Ctrl+Shift+P` is reserved for a command palette that does not exist yet — it is bound in the
-keybinding policy and currently does nothing. That is why `tekstide --help` prints nineteen chords
-while the policy holds twenty.
+keybinding policy and currently does nothing. That is why `tekstide --help` prints twenty-six chords
+while the policy holds twenty-seven.
+
+**These chords work when no dialog is open.** While a dialog is open, its own keys are the only
+ones that act (see [Modals](#modals) below).
 
 ## Within a surface
+
+With `Tab` focused on the tab strip, `Left`/`Right` move the highlight between **Projects** and the
+project tabs, `Enter` switches to the highlighted one, and `Delete` closes the highlighted project
+(the same as its `×`).
 
 With `Tab` focused on the sidebar — in either mode, the file tree is there in both now —
 `Up`/`Down` move the explorer highlight and `Enter` opens the highlighted file, or opens or closes
@@ -51,7 +61,8 @@ always shows the highlighted row in full, because a narrow sidebar clips a long 
 
 On the AgentRun Report (`Ctrl+Alt+R`), with focus on the main area, `1`–`6` classify the run (coding,
 review, documentation, testing, refactoring, release), `c` types a label of your own, `x` clears the
-classification, `n` edits your notes and `e` exports the report. Each has a button that does the same.
+classification, `n` edits your notes and `e` opens a field for the path of a new file to save the
+report to. Each has a button that does the same.
 In a text field `Enter` saves, `Shift+Enter` starts a new line in the notes, `Escape` cancels and `Ctrl+V`
 pastes; while a field is open the number and letter keys are text, not shortcuts.
 

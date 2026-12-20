@@ -8,7 +8,8 @@ config/state distinction the way XDG does.
 
 **A missing file is normal.** An invalid one still starts the application with built-in defaults
 — the Project Board then says the file was ignored and names the key that broke it.
-`Ctrl+Alt+C` re-reads the file without restarting.
+`Ctrl+Alt+C` re-reads the file without restarting. **An invalid file at a re-read is not applied:**
+the settings from before stay in force, and the board says that, and names the key.
 
 ## The settings that take effect
 
@@ -23,7 +24,7 @@ command = "/usr/local/bin/my-cli"   # absolute path; a bare name is looked for o
 adapter = false                     # declares command speaks Tekstide's approval protocol; see below
 
 [resources]
-agent_run_limit = 3                 # per project; omit for no limit
+agent_run_limit = 3                 # AI CLI runs in progress at once, per project; omit for no limit
 
 [keybindings]
 open_help = "Ctrl+Alt+J"            # rebind a shortcut; see below
@@ -110,7 +111,7 @@ terminal, and a dialog still swallows every key but its own.
 `cycle_visible_terminal_session` (there is no handler — a new terminal becomes the one that receives
 keystrokes, and no existing one can be brought back), and `open_safe_close_dialog` (the
 close-project dialog is reached from a project tab's close button and from `Delete` on a focused
-tab; a third route was not built). Naming either in the file is refused with that explanation.
+tab; a third route was not built). Naming either in the file is refused.
 
 **A configuration file inside a project is never read.** The file above is the only one, and it is
 in *your* configuration directory: a repository cannot rebind a key.
@@ -187,22 +188,18 @@ the interface's own text, including the editor's, if you set one; **the terminal
 keep a fixed-width face regardless**, because a column of code has to line up whatever you read
 prose in.
 
-**The editor body's own default is fixed-width, unlike the rest of the interface's.** Ruled
-2026-09-29, after `family` was found to reach the editor's own column arithmetic in a way it had
-not before: the editor's own text takes a configured `family` exactly as the rest of the interface
-does, but with nothing configured, its default is the same fixed-width face the terminal and the
-file tree already use — not the interface's own general default. This corrects the paragraph below
-as it stood before this release: that finding was real, and it was a property of the *proportional*
-default, which no longer ships.
+**The editor's default is fixed-width, unlike the rest of the interface's.** With no `family` set,
+the editor uses the same fixed-width face as the terminal and the file tree. A `family` you set
+applies to the editor too.
 
 **The editor's own horizontal scrolling assumes a roughly even character width, which the shipped
 default now genuinely has.** When a long line scrolls sideways to keep your cursor on screen, the
 width of the window it scrolls within is an approximation, not the family's real, measured metrics
 — but for a fixed-width face every character shares one real advance width, so the approximation
-cannot single out one character the way it could a proportional face. Measured against the shipped
-default: **8.400 pixels per character measured, against 8.400 approximated — exact, zero overflow.**
-**If you configure a proportional family, this approximation returns**, in the same shape it had
-before this release: checked against `Font::DEFAULT`, a line of narrow characters never loses the
+cannot single out one character the way it could a proportional face. **Measured with the shipped
+face, the approximation is exact, with no overflow** (at 14 pixels, the size the test uses, one
+character is 8.4 pixels wide). **If you configure a proportional family, the approximation can
+miss:** checked against `Font::DEFAULT`, a line of narrow characters never loses the
 cursor, but a line of wide characters (a capital `W`, repeated) can leave the cursor **over 50
 columns outside the window that is actually drawn** — effectively off screen, while the status line
 still reports a real column number. This is a known limitation of a proportional editor family
@@ -212,14 +209,16 @@ proportional family, this is why.
 Every one of these falls back **on its own**: one bad color does not cost you the rest of the
 file.
 
-The word `[ui]` in an older draft of this schema is not read; its settings are `[theme]` and
-`[font]`.
+**`[ui]`, from an older draft of this schema, is not read.** Its settings are `[theme]` and
+`[font]`. A `[ui]` section with anything in it refuses the whole file, with a message saying so. An
+empty `[ui]` header is passed over.
 
 ## Interface scale
 
 Six chords, each a fixed, absolute size rather than a step up or down from wherever the scale
 happens to be: `Ctrl+Alt+1` through `Ctrl+Alt+5` set the whole interface — not only text, but
-buttons, focus rings and spacing with it — to exactly one of five sizes, smallest to largest.
+buttons, focus rings and spacing with it — to exactly one of five sizes: 90%, 100%, 115%, 130% and
+150%.
 `Ctrl+Alt+0` resets to exactly 100%, independent of which of the five you last pressed. Rebindable
 like every other action above, under the same names (`set_interface_scale_to_step_1` through
 `set_interface_scale_to_step_5`, `reset_interface_scale`).
@@ -283,8 +282,8 @@ entries of each folder as it is read, so the marks are exactly as old as that re
 personal Git configuration** — the same restriction that keeps a repository from making Tekstide run a program — so
 a global ignore file named by `core.excludesFile` is not applied. A repository whose own configuration names
 something Tekstide does not vouch for (a hook-like setting such as `core.fsmonitor`) is not asked at all, and the
-built-in list decides; so does a repository rooted at your home directory, because a dotfiles repository that
-ignores everything would otherwise hide every project under it.
+built-in list decides; so does a repository rooted at your home directory or above it, because a dotfiles
+repository that ignores everything would otherwise hide every project under it.
 
 ## Crash recovery
 
@@ -297,16 +296,28 @@ default stands. `Ctrl+Alt+C` applies a change without a restart.
 
 ## Why the file is this narrow
 
-**Every other key is refused by name, and the file is reported as ignored.** A much larger schema
-was designed — scrollback, concurrency limits, and more — and settings without code that reads
-them yet are refused (keybindings, colors and fonts have it; see above). **A key the file accepts and the product ignores is a lie you
-read**, so each is refused until the feature that honours it exists, and each returns to the file
-in the same change as that feature.
+**A key the file accepts and the product ignores is a lie you read.** So a setting that was
+designed but has no code that reads it yet is refused, and returns to the file in the same change
+as the feature that honours it.
 
-A key Tekstide has simply never heard of — a typo, or one from a newer version — loads with a
-**warning** instead, named on the board, because then nothing is wrong with the file itself. The
-difference is deliberate: a refusal means *this key was real and was withdrawn*; a warning means
-*this key was never real here*.
+**What refuses the whole file,** so that it is reported as ignored, with the key that broke it:
+- **a withdrawn key:** `agent.max_concurrent_global`, `agent.max_concurrent_per_project`,
+  `agent.default_environment_policy`, `agent.capture_changed_files`,
+  `resources.max_terminal_output_mb_per_session`, `resources.max_agent_transcript_mb_per_run`,
+  `resources.max_file_watch_events_per_batch`, and a profile's `args` or `environment_policy`;
+- **anything in `[core]`, `[ui]`, `[projects]` or `[security]`,** and any key in `[terminal]` other
+  than `scrollback_lines`;
+- **a value out of range:** `agent_run_limit` must be 1 or more, and `transcript_retention_days`
+  must not be `0`;
+- **a profile that cannot be used:** one with no `command`, or with an id that is not 1 to 128
+  characters of `A`–`Z`, `a`–`z`, `0`–`9` and `-_.:`;
+- **a `default_profile` that names a profile the file does not define;**
+- any of the three things below that configuration can never do.
+
+**What only warns,** named on the board while the rest of the file loads: a section Tekstide has
+never heard of, and an unknown key in `[agent]`, a profile, `[resources]`, `[keybindings]`,
+`[theme]`, `[font]`, `[explorer]` or `[recovery]`. A typo there, or a key from a newer version,
+leaves nothing wrong with the file itself.
 
 ## Nothing a configuration file defines runs without a deliberate act
 
@@ -319,7 +330,8 @@ it, so `Ctrl+Alt+A` says the project isn't trusted instead of asking you to appr
 would then be refused.
 
 A reload that **weakens** a security-relevant setting asks the same way. One that **tightens**
-applies immediately.
+applies immediately. **Deleting the file counts:** a reload with no file is a reload to the
+defaults, and asks the same way for anything that weakens.
 
 ## Declaring an adapter
 
@@ -332,9 +344,9 @@ approval machinery (a real socket, a real dialog) without this exact declaration
 and the length constraint it inherits from the OS — an unusually long `XDG_STATE_HOME` can stop a
 `Managed` launch from starting on Linux. **On macOS the socket lives in the per-user temporary
 directory instead**, not under the durable configuration/state path — moved there specifically
-because the durable path is too long for this limit — but the same ~100-byte limit still applies
-to that shorter path, and there is no setting to point it elsewhere if it is somehow still too
-long. Worth knowing before turning this on, not after.
+because the durable path is too long for this limit. The same ~100-byte limit still applies to
+that shorter path. If it is still too long, the launch refuses and says to start Tekstide with
+`TMPDIR` set to a shorter path. Worth knowing before turning this on, not after.
 
 **This is a claim the file makes, not a fact Tekstide checks.** Nothing verifies that the program
 named in `command` actually speaks the protocol — the model is cooperative, so a program that
@@ -369,5 +381,5 @@ product would have enforced the opposite — no age limit at all. To keep no tra
 project, decline transcript capture for it in Trust Settings. A file containing `0` starts
 Tekstide with built-in defaults and a diagnostic naming the key, like any other invalid value.
 
-The only purge is the manual, per-project one on the Trust Settings surface — see
+The only purge you start yourself is the per-project one on the Trust Settings surface — see
 [Local data and privacy](./local-data-and-privacy.md).

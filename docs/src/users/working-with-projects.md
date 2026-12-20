@@ -11,8 +11,8 @@ chooses whatever **Current:** now shows. `Escape` cancels without opening anythi
 
 ## Switching between open projects
 
-Opening more than one project shows a tab strip: one tab per project, a filled dot on the active
-one, plus a permanent **Projects** tab that returns to the board. Click a tab to switch, or press
+The tab strip under the title is always there: a **Projects** tab that returns to the board, then
+one tab per open project, with a filled dot on the active one. Click a tab to switch, or press
 `Ctrl+Alt+N` to cycle to the next with wraparound.
 
 A project you closed earlier is remembered on the board, with its own **Open** button — no
