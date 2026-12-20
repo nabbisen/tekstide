@@ -1429,11 +1429,8 @@ transcript-purge-dialog-hint = Tab/Shift+Tab moves focus; Enter activates; Escap
 # wrong target, unlike switching.
 project-close-dialog-title = Close this project?
 project-close-dialog-body = { $path }
-# §1: prefixes the real counts `assess_project_close` computed
-# ("2 running processes, 1 dirty file"), appended in Rust rather than
-# through this template -- those counts are trusted but not yet
-# catalog-driven text, the same disclosed limitation
-# `surface::board`'s own `trust_label`/`availability_label` already have.
+# §1: prefixes what the close ends, listed by the `project-close-dialog-ends-*` lines below and
+# joined with ", " (for example "This will end: 2 terminals").
 project-close-dialog-live-work-prefix = This will end:
 # RFC-081 slice E round 3 (review 748, round 2): what the close ends, by what it is, after the prefix
 # above and joined with ", ". The same count `assess_close` calls running processes: every active
@@ -1826,7 +1823,7 @@ quit-dialog-agent-runs = { $count ->
     [one] 1 agent run is in progress.
    *[other] { $count } agent runs are in progress.
 }
-quit-dialog-everything-ends = All terminals close, and everything started from them ends, including backgrounded jobs.
+quit-dialog-everything-ends = All terminals close, and the jobs in them end, including backgrounded ones.
 quit-dialog-unsaved-kept = { $count ->
     [one] 1 file has unsaved changes. They are not saved to disk. Tekstide keeps them and offers them back when you reopen the project.
    *[other] { $count } files have unsaved changes. They are not saved to disk. Tekstide keeps them and offers them back when you reopen the project.
