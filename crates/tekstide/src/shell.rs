@@ -9920,6 +9920,21 @@ fn active_terminal_focus(state: &State) -> Option<tekstide_core::domain::Termina
         .map(|session| session.id.clone())
 }
 
+/// RFC-083 F9: the terminal whose cursor is drawn as a filled block -- the one that has the keyboard.
+///
+/// This is [`active_terminal_focus`] **and no dialog open**. The two differ on purpose, and only here:
+/// input routing already refuses a keystroke while a dialog is open (`write_terminal_input` checks
+/// `state.modal`), so [`active_terminal_focus`] keeps answering "which terminal would receive keys if
+/// nothing were in front of it" and must not change. The cursor answers "where do the keys go *now*":
+/// with a dialog open they go to the dialog, and a filled block would tell the user their typing is
+/// reaching the terminal when it is not. The review 757 round 2 order.
+fn terminal_with_the_keyboard(state: &State) -> Option<tekstide_core::domain::TerminalId> {
+    if state.modal.is_some() {
+        return None;
+    }
+    active_terminal_focus(state)
+}
+
 /// The real active project's registered terminal sessions -- visible
 /// and hidden alike, in registration order. Factored out since both
 /// [`active_terminal_focus`] and [`terminal_workspace_view`] need it,
@@ -11917,8 +11932,9 @@ fn terminal_workspace_view(state: &State) -> Element<'_, Message> {
             })
             .unwrap_or(tekstide_core::navigation::TerminalLayoutClass::Wide);
         // RFC-083 F9: the terminal that has the keyboard draws its cursor as a filled block, any other
-        // as a hollow box. "Has the keyboard" is the focus the input routing already uses.
-        let keyboard = active_terminal_focus(state);
+        // as a hollow box. "Has the keyboard" is where the keys go now: the focus input routing uses,
+        // and not while a dialog is open (see `terminal_with_the_keyboard`).
+        let keyboard = terminal_with_the_keyboard(state);
         let shown: Vec<&crate::surface::terminal::TerminalPane> = match class {
             tekstide_core::navigation::TerminalLayoutClass::Wide => visible_panes,
             tekstide_core::navigation::TerminalLayoutClass::Narrow => {

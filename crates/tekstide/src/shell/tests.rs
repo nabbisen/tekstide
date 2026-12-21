@@ -1921,6 +1921,46 @@ fn active_terminal_focus_requires_both_main_area_and_terminal_mode() {
     );
 }
 
+/// RFC-083 F9, review 757 round 2: a dialog hollows the terminal's cursor. A terminal that has the
+/// keyboard (`active_terminal_focus` is `Some`) has it for the cursor only while no dialog is open;
+/// `active_terminal_focus` itself keeps answering `Some` under a dialog, because input routing has its
+/// own gate and reads it. Fails without the `state.modal` condition in `terminal_with_the_keyboard`.
+#[test]
+fn a_dialog_open_over_the_terminal_takes_the_keyboard_from_its_cursor() {
+    let mut state = state_with_a_real_terminal_focused("cursor-keyboard-dialog");
+    let real_id = state
+        .terminal_panes
+        .first()
+        .expect("test precondition")
+        .terminal_id()
+        .clone();
+
+    assert_eq!(
+        super::terminal_with_the_keyboard(&state),
+        Some(real_id.clone()),
+        "no dialog: the focused terminal has the keyboard"
+    );
+
+    state.modal = Some(ModalContent::default());
+    assert_eq!(
+        super::terminal_with_the_keyboard(&state),
+        None,
+        "a dialog is open: the keys go to it, so the cursor is hollow"
+    );
+    assert_eq!(
+        super::active_terminal_focus(&state),
+        Some(real_id.clone()),
+        "input routing's own answer is unchanged by a dialog (it has its own gate)"
+    );
+
+    state.modal = None;
+    assert_eq!(
+        super::terminal_with_the_keyboard(&state),
+        Some(real_id),
+        "the dialog closed: the terminal has the keyboard again"
+    );
+}
+
 /// RFC-017 PR-017-E: `terminal_stream_targets_a_live_terminal` (the
 /// real, core-backed check `#[allow(dead_code)]` in PR-017-D) now has a
 /// real, positive case to recognize -- the demo pane's session is a
