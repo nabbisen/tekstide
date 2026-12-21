@@ -294,9 +294,23 @@ fn is_bare_theme_role_accessor(value: &str) -> bool {
 ///   `Span::new(text).color(..)` painting a terminal cell -- ANSI colours
 ///   the running program chose, not a theme role at all, out of scope by
 ///   the start file's own §6 ("Terminal cell colours are out of scope").
+/// - `("grid_colors.rs", "own")` (RFC-083 F9): `run_span`'s `.color(own)` is the same cell colour as the
+///   entry above, held in a local because the span is built in a `match` on how the cursor is drawn
+///   (an ordinary run, or the character under a hollow box). Not a theme role, by the same §6.
+/// - `("grid_colors.rs", "window_background")` (RFC-083 F9): the character under the keyboard
+///   terminal's filled cursor block, drawn in the window's background so it reads against the block.
+///   It is a parameter of `grid_colors::view`; its one call site, `shell.rs`'s
+///   `terminal_workspace_view`, passes a bare `theme.background()` and nothing else -- verified by
+///   reading, and **measured**: the block is `DEFAULT_FOREGROUND`, so the pair is the terminal's own
+///   default text on the window's background with the two swapped, which
+///   `surface::terminal::tests::the_cursor_blocks_character_is_as_readable_as_the_text_beside_it`
+///   holds at 4.5:1. The same gap as `Some(foreground)` above: a future call site that passes
+///   anything else is not seen by this test.
 const DECLARED_TEXT_COLOUR_EXCEPTIONS: &[(&str, &str)] = &[
     ("shell.rs", "Some(foreground)"),
     ("grid_colors.rs", "Color::from_rgb(rgb[0], rgb[1], rgb[2])"),
+    ("grid_colors.rs", "own"),
+    ("grid_colors.rs", "window_background"),
 ];
 
 /// **PR-076-D3, review 669 required-1, round 2 required-5/-6.** Enumerates

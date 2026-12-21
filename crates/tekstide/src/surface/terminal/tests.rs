@@ -894,3 +894,304 @@ fn changing_the_scrollback_of_a_pane_that_holds_output_trims_the_oldest() {
         "raising the limit keeps what is there and invents nothing"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// RFC-083 F9: the terminal's cursor. Each property at the cheapest level that can show it: the cell
+// the block covers is a pure function of a bare `Term`; how a run is drawn is a pure function of a
+// run; which pane is filled is the shell's one `active_terminal_focus` predicate (the capture
+// shows it). Nothing here starts a pane.
+// ---------------------------------------------------------------------------------------------
+
+use super::grid_colors::{CursorCells, Run, cursor_cells, styled_rows, styled_runs};
+
+fn cursor_term(rows: usize, cols: usize) -> Term<VoidListener> {
+    Term::new(pane_config(), &PaneSize { rows, cols }, VoidListener)
+}
+
+#[test]
+fn the_cursor_covers_the_cell_where_the_next_character_goes() {
+    let mut term = cursor_term(24, 80);
+    assert_eq!(
+        cursor_cells(&term, 24, 80),
+        Some(CursorCells {
+            row: 0,
+            first_column: 0,
+            width: 1
+        }),
+        "a fresh terminal's cursor is in the first cell"
+    );
+    feed(&mut term, b"abc\r\nde");
+    assert_eq!(
+        cursor_cells(&term, 24, 80),
+        Some(CursorCells {
+            row: 1,
+            first_column: 2,
+            width: 1
+        })
+    );
+}
+
+#[test]
+fn a_cursor_on_a_double_width_character_covers_both_of_its_cells() {
+    let mut term = cursor_term(24, 80);
+    feed(&mut term, "x漢y".as_bytes());
+    // After "x漢y" the next character goes in column 4. Go back to the wide character's first cell,
+    // then to its second (the spacer): the emulator reports both as the first.
+    feed(&mut term, b"\x1b[2G");
+    assert_eq!(
+        cursor_cells(&term, 24, 80),
+        Some(CursorCells {
+            row: 0,
+            first_column: 1,
+            width: 2
+        }),
+        "on the character's first cell"
+    );
+    feed(&mut term, b"\x1b[3G");
+    assert_eq!(
+        cursor_cells(&term, 24, 80),
+        Some(CursorCells {
+            row: 0,
+            first_column: 1,
+            width: 2
+        }),
+        "on its spacer cell the block still covers both"
+    );
+    feed(&mut term, b"\x1b[4G");
+    assert_eq!(
+        cursor_cells(&term, 24, 80),
+        Some(CursorCells {
+            row: 0,
+            first_column: 3,
+            width: 1
+        }),
+        "on the next character it is one cell again"
+    );
+}
+
+#[test]
+fn the_cursor_follows_the_visible_row_when_the_view_is_scrolled_and_vanishes_when_it_scrolls_out() {
+    use alacritty_terminal::grid::Scroll;
+    let mut term = cursor_term(10, 40);
+    // Forty lines of history, then the cursor to row 4 (line 3).
+    for line in 0..40 {
+        feed(&mut term, format!("line {line}\r\n").as_bytes());
+    }
+    feed(&mut term, b"\x1b[4;1H");
+    assert_eq!(cursor_cells(&term, 10, 40).map(|c| c.row), Some(3));
+
+    term.scroll_display(Scroll::Delta(2));
+    assert_eq!(
+        cursor_cells(&term, 10, 40).map(|c| c.row),
+        Some(5),
+        "scrolled back two lines, the cursor's line is two rows lower in view"
+    );
+
+    term.scroll_display(Scroll::Delta(6));
+    assert_eq!(
+        cursor_cells(&term, 10, 40),
+        None,
+        "scrolled until its line is below the view, it is not drawn"
+    );
+
+    term.scroll_display(Scroll::Bottom);
+    assert_eq!(cursor_cells(&term, 10, 40).map(|c| c.row), Some(3));
+}
+
+#[test]
+fn a_cursor_outside_the_pane_after_a_resize_is_not_drawn() {
+    let mut term = cursor_term(24, 80);
+    feed(&mut term, b"\x1b[12;60H");
+    assert_eq!(
+        cursor_cells(&term, 24, 80),
+        Some(CursorCells {
+            row: 11,
+            first_column: 59,
+            width: 1
+        })
+    );
+    assert_eq!(
+        cursor_cells(&term, 10, 80),
+        None,
+        "the pane now has fewer rows than the cursor's row"
+    );
+    assert_eq!(
+        cursor_cells(&term, 24, 40),
+        None,
+        "the pane now has fewer columns than the cursor's column"
+    );
+}
+
+#[test]
+fn a_program_cannot_hide_the_cursor_or_change_its_shape() {
+    // The filter blocks `set_mode` and `set_cursor_style` (RFC-009), so these reach the emulator as
+    // nothing; the cursor is still where it was and is still drawn. Through the real filter, not
+    // around it.
+    let mut term = cursor_term(24, 80);
+    let mut processor = Processor::<StdSyncHandler>::new();
+    let mut filtered = super::filter::SecurityFilter::new(&mut term);
+    // Hide cursor (DECTCEM), a block-to-bar shape change (DECSCUSR), and a blink on.
+    processor.advance(&mut filtered, b"ab\x1b[?25l\x1b[6 q\x1b[?12h");
+    assert_eq!(
+        cursor_cells(&term, 24, 80),
+        Some(CursorCells {
+            row: 0,
+            first_column: 2,
+            width: 1
+        })
+    );
+}
+
+fn plain(text: &str, rgb: [f32; 3]) -> Run {
+    Run {
+        text: text.to_string(),
+        rgb,
+        cursor: false,
+    }
+}
+
+const DEFAULT_RGB: [f32; 3] = [0.85, 0.85, 0.85];
+
+#[test]
+fn the_cursors_cells_are_their_own_run_and_the_rest_of_the_row_is_unchanged() {
+    let mut term = cursor_term(3, 8);
+    feed(&mut term, b"abc");
+    // Cursor at column 3, the blank after "abc".
+    let runs = styled_runs(&term, 3, 8);
+    assert_eq!(
+        runs[0],
+        vec![
+            plain("abc", DEFAULT_RGB),
+            Run {
+                text: " ".to_string(),
+                rgb: DEFAULT_RGB,
+                cursor: true
+            },
+            plain("    ", DEFAULT_RGB),
+        ],
+        "the cell under the cursor is split out; the cells around it keep their run"
+    );
+    // On a character in the middle of a run: the run is split around it.
+    feed(&mut term, b"\x1b[2G");
+    let runs = styled_runs(&term, 3, 8);
+    assert_eq!(
+        runs[0],
+        vec![
+            plain("a", DEFAULT_RGB),
+            Run {
+                text: "b".to_string(),
+                rgb: DEFAULT_RGB,
+                cursor: true
+            },
+            plain("c     ", DEFAULT_RGB),
+        ]
+    );
+    // Rows without the cursor are exactly what `styled_rows` gives.
+    assert_eq!(
+        runs[1]
+            .iter()
+            .map(|r| (r.text.clone(), r.rgb))
+            .collect::<Vec<_>>(),
+        styled_rows(&term, 3)[1]
+    );
+}
+
+#[test]
+fn the_cursor_changes_no_character_the_terminal_draws() {
+    let mut term = cursor_term(5, 20);
+    feed(
+        &mut term,
+        "plain \x1b[31mred\x1b[0m 漢字 end\r\nsecond line".as_bytes(),
+    );
+    for column_count in [20usize, 3] {
+        let with: Vec<String> = styled_runs(&term, 5, column_count)
+            .into_iter()
+            .map(|runs| runs.into_iter().map(|r| r.text).collect())
+            .collect();
+        let without: Vec<String> = styled_rows(&term, 5)
+            .into_iter()
+            .map(|runs| runs.into_iter().map(|(t, _)| t).collect())
+            .collect();
+        assert_eq!(with, without, "text is the same with the cursor split out");
+    }
+}
+
+#[test]
+fn a_double_width_cursor_is_one_run_of_both_cells() {
+    let mut term = cursor_term(2, 10);
+    feed(&mut term, "漢x\r".as_bytes());
+    let runs = styled_runs(&term, 2, 10);
+    let cursor_runs: Vec<&Run> = runs[0].iter().filter(|r| r.cursor).collect();
+    assert_eq!(cursor_runs.len(), 1);
+    assert_eq!(
+        cursor_runs[0].text, "漢 ",
+        "the character and its spacer cell"
+    );
+}
+
+#[test]
+fn the_keyboard_terminals_cursor_is_a_filled_block_and_any_other_is_a_hollow_box() {
+    use iced::{Background, Color};
+    let window = Color::from_rgb(0.1, 0.1, 0.1);
+    let default_fg = Color::from_rgb(0.85, 0.85, 0.85);
+    let red = [0.8, 0.0, 0.0];
+    let cursor = Run {
+        text: "r".to_string(),
+        rgb: red,
+        cursor: true,
+    };
+
+    let filled = super::grid_colors::run_span(cursor.clone(), true, window);
+    let highlight = filled.highlight.expect("a filled block has a background");
+    assert_eq!(highlight.background, Background::Color(default_fg));
+    assert_eq!(
+        filled.color,
+        Some(window),
+        "its character is in the window's background color"
+    );
+
+    let hollow = super::grid_colors::run_span(cursor, false, window);
+    let highlight = hollow.highlight.expect("a hollow box has a border");
+    assert_eq!(
+        highlight.background,
+        Background::Color(Color::TRANSPARENT),
+        "nothing is filled"
+    );
+    assert_eq!(highlight.border.width, 1.0, "one pixel wide");
+    assert_eq!(
+        highlight.border.color, default_fg,
+        "in the same color as the block"
+    );
+    assert_eq!(
+        hollow.color,
+        Some(Color::from_rgb(0.8, 0.0, 0.0)),
+        "the character keeps its own color"
+    );
+
+    let text = super::grid_colors::run_span(plain("t", red), true, window);
+    assert!(text.highlight.is_none(), "ordinary text has neither");
+}
+
+#[test]
+fn the_cursor_blocks_character_is_as_readable_as_the_text_beside_it() {
+    use super::grid_colors::DEFAULT_FOREGROUND;
+    use crate::theme::{Theme, contrast::contrast_ratio};
+    let theme = Theme::default();
+    let text = iced::Color::from_rgb(
+        DEFAULT_FOREGROUND[0],
+        DEFAULT_FOREGROUND[1],
+        DEFAULT_FOREGROUND[2],
+    );
+    // The terminal's own default text, on the window's background.
+    let beside = contrast_ratio(text, theme.background());
+    // The block's character: the window's background, on a block of that text color.
+    let on_block = contrast_ratio(theme.background(), text);
+    assert!(
+        (beside - on_block).abs() < 1e-4,
+        "the two pairs are the same pair, swapped: {beside} vs {on_block}"
+    );
+    assert!(
+        on_block >= 4.5,
+        "the character under the block must clear 4.5:1, measured {on_block:.2}:1"
+    );
+}

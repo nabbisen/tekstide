@@ -32,7 +32,7 @@ use tekstide_core::config::{Colour, FontSettings, Palette, ThemeSettings};
 // production render path needs a contrast ratio, so this is test-only
 // rather than a dead-code-suppressed always-compiled module.
 #[cfg(test)]
-mod contrast;
+pub(crate) mod contrast;
 
 // "GUI evidence prerequisites" (PR-076-D3 follow-up): a real text-extent
 // harness, matching what `text`/`ui_font` actually render -- no production

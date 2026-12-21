@@ -11916,6 +11916,9 @@ fn terminal_workspace_view(state: &State) -> Element<'_, Message> {
                 crate::surface::terminal::layout_class_for(panes_width, font_size)
             })
             .unwrap_or(tekstide_core::navigation::TerminalLayoutClass::Wide);
+        // RFC-083 F9: the terminal that has the keyboard draws its cursor as a filled block, any other
+        // as a hollow box. "Has the keyboard" is the focus the input routing already uses.
+        let keyboard = active_terminal_focus(state);
         let shown: Vec<&crate::surface::terminal::TerminalPane> = match class {
             tekstide_core::navigation::TerminalLayoutClass::Wide => visible_panes,
             tekstide_core::navigation::TerminalLayoutClass::Narrow => {
@@ -11924,7 +11927,14 @@ fn terminal_workspace_view(state: &State) -> Element<'_, Message> {
         };
         row(shown
             .into_iter()
-            .map(|pane| crate::surface::terminal::view(pane, font_size))
+            .map(|pane| {
+                crate::surface::terminal::view(
+                    pane,
+                    font_size,
+                    keyboard.as_ref() == Some(pane.terminal_id()),
+                    theme.background(),
+                )
+            })
             .collect::<Vec<Element<'_, Message>>>())
         .spacing(8)
         .into()

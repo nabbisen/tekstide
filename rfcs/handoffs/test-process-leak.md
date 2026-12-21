@@ -5614,3 +5614,30 @@ time, not by a race. Read from `iced_winit` 0.14.0 and `winit` 0.30.13, not run.
 - The full first-run log is kept at `.git-exclude/tmp/review-754/round2-core-first-run-with-flake.log`.
 
 Recorded as a datum, not a verdict, as the row asks. Not disposed.
+
+
+## 2026-12-21 (review 757) -- the containment guard fired again locally, in the first run of the terminal cursor's tests
+
+**Row:** *the containment guard, firing locally* (`assert_session_is_empty`, `runtime/terminal/launch.rs`), in the table above.
+
+**Captured verbatim**, on the dev team's own Linux machine, in a full `cargo test --locked -p tekstide -- --test-threads=4` run
+(`TMPDIR=/tmp/t750`), the commit under test changing only the terminal grid's drawing (`grid_colors.rs` and its tests,
+one call in `shell.rs`) and a test-only module's visibility; nothing in `runtime/terminal/`:
+
+- Test: `shell::tests::terminal_session_limit_headless_n_pane_wake_throughput_benchmark`
+  (904 passed, 2 failed, 8 ignored; the other failure was this change's own, a text-colour policy test, fixed).
+- From `runtime/terminal/launch.rs:851`: *"RunningTerminal::drop's own containment sequence for session 4072233 finished, but a real re-enumeration afterward still found: Some([4072233])."*
+- The diagnostic's own line: *"[p-stat-at-assertion] pid 4072233: getsid=4072233, matches session 4072233 -- not a session escape; state='D', ppid=4069370; gone within 30.835493678s of this diagnostic's own poll starting -- candidate 1, an exit-path read earlier than this enumeration"*.
+- **The survivor pid equals the session id**: the leader's own pid, in uninterruptible sleep, the same shape as the Linux captures in
+  the row above. **What is new in the datum: 30.8 s** until it was gone (the 2026-12-20 capture above: about 150 ms).
+- **The run was heated.** `heat-guard.sh` reported **4 pauses, 54.8 s paused in total, peak Tctl 91.9 C**, the run having started at
+  66.0 C. The guard pauses the command's process group, so a test that was mid-drop may have been stopped while the leader was
+  still exiting. **That is a hypothesis about this capture, not a finding**: the guard's pauses were not timestamped against the
+  test, so which test was stopped cannot be read from the log.
+- **Cleared with no code change:** the whole run again, **907 passed, 0 failed** (peak 84.0 C, no pause); and the test alone
+  (`--test-threads=1`), 1 passed.
+- The full first-run log is kept at `.git-exclude/release-evidence/cursor-757/logs/test-tekstide-full.log` (copy:
+  `.git-exclude/tmp/review-756/cursor-first-run-with-flake.log`).
+
+Recorded as a datum, not a verdict, as the row asks. Not disposed. **A thing worth a standing line if it recurs:** a capture in which
+the heat guard paused the run, to be told apart from one in which it did not.
