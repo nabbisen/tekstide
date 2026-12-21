@@ -1,6 +1,6 @@
 ---
 title: "0.44.0 scoping"
-status: "**Authorised by the owner, 2026-12-19 (open item D1).** The code is frozen at `4cc7f18e`: the three corrections of review 752 entered before the freeze. The housekeeping is in this release. The title is still the owner's to choose."
+status: "**Released 2026-12-21 as `0.44.0` - Asking Before Quitting** ([release-0.44.0.md](./release-0.44.0.md)), from `873d7aaa`. Authorised by the owner on 2026-12-19 (D1); D10, D11 and D12 entered after the first freeze."
 target_milestone: "M14"
 created: "2026-12-19"
 ---
@@ -127,9 +127,14 @@ text enters now: the audit's fixes, the changelog and the release record.
 
 - **Review 756's candidate is `c4fb1891`.** Its gates are green, and the Book check found ten points.
   Nine of them are corrected in the text, in `2b8f622e`.
-- **The tenth is a product string.** The quit dialog says *"everything started from them ends"*, and a
+- **One of those nine is also a product string** (finding 9). The quit dialog says *"everything started from them ends"*, and a
   process started with `setsid` does not. The owner decided to fix it before the tag (D12). The freeze
   is lifted for that one line of `en.ftl`.
-- **Finding 6 is a comment in `en.ftl`** that quotes an old dialog. It changes no output, so it is fixed in
+- **Finding 6, the tenth, is a comment in `en.ftl`** that quotes an old dialog. It changes no output, so it is fixed in
   the same commit.
 - The commit that lands it becomes the candidate.
+
+## Released, 2026-12-21
+
+`0.44.0` was published from `873d7aaa`, the commit that landed D12. The record is
+[release-0.44.0.md](./release-0.44.0.md).

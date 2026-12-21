@@ -72,10 +72,10 @@ and ten findings from the *Book Against The Changelog*:
   recorded, a failed re-read is *not reloaded*, the close paragraph no longer uses *running* undefined,
   the quit section says a process that left its session is beyond reach, the board's alt text names every
   count.
-- **Two items were product text and became D12** (`873d7aa`): the dialog's claim that *everything
-  started from them ends* (finding 9's string) was stronger than the code, and a comment in the same
-  file (finding 6) still quoted an old dialog. Both were fixed in `crates/tekstide/locales/en.ftl`, the
-  only edits to the frozen code after the candidate. Round 2 accepted it as the release commit.
+- **One was also a product string, and became D12** (`873d7aa`): the dialog's claim that *everything
+  started from them ends* (finding 9) was stronger than the code. In the same commit, a comment in the
+  same file (finding 6) that still quoted an old dialog was replaced. These two edits to
+  `crates/tekstide/locales/en.ftl` are the only edits to the frozen code after the candidate. Round 2 accepted it as the release commit.
 - The status bar's *running* (any live session) against the quit text's *running something* is left as it
   is for this release: a lifecycle word, not untrue.
 

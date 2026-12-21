@@ -6,12 +6,14 @@ history is at the end.** The ordered schedule lives in
 there. Its rule: **a thing the product says that is not true is fixed before a thing the product
 does not yet do.**
 
-## Where we are, 2026-12-19
+## Where we are, 2026-12-21
 
-- **The latest release is `0.43.0`** (2026-12-05). **`0.44.0` is being prepared.**
+- **The latest release is `0.44.0`, *Asking Before Quitting*** (2026-12-21).
   - It carries **two security fixes** for released versions. It also asks before quitting or closing
     loses anything, and corrects what the product said untruly.
   - The [changelog](CHANGELOG.md)'s `0.44.0` section lists it all.
+- **Next:** the terminal's cursor, which no screen draws today, then the first slice of themes
+  (RFC-083).
 - **Milestones M4 to M13 are complete.** **M14, Release Readiness, is the current one.**
 - **1.0 is not near.** Windows support and the final security review are each large, and neither
   has started.
@@ -28,7 +30,7 @@ does not yet do.**
 | --- | --- |
 | macOS support | Shipped in `0.38.0` (RFC-028), tested on CI runners. No Apple hardware is available to this project. |
 | **Windows support** | **Not started.** No RFC is written. |
-| Documentation | The book exists. Its full audit is part of `0.44.0`. |
+| Documentation | The book exists. Its first full audit was done for `0.44.0` (review 753). |
 | CI and release automation | In place (RFC-029, `0.37.0`). |
 | **The final security review** | **A scope note only** (`rfcs/handoffs/security-review-m14.md`). The review itself has not started. |
 | NFR verification, and end-to-end scenario QA | Not yet assessed as a whole. |
