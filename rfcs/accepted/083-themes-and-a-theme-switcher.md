@@ -339,3 +339,27 @@ twin.**
   keyboard, and a hollow box in one that does not. It is a second cue for focus, beside the border
   (U10).
 - The order is `rfcs/handoffs/terminal-cursor-work-order.md`. It starts when the release is cut.
+
+## Decided 2026-12-22: T0's order
+
+The reviewer's work order is `rfcs/handoffs/rfc-083-t0-work-order.md`. It has two slices: the
+terminal (review 758), then the window around it (759). Four choices in it refine this RFC, and
+each is checked against the owner's philosophy.
+
+- **The terminal's colors have no configuration key in T0.**
+  - The terminal paints its own background, in the dark theme's colors, whatever the window's
+    `background` is. So a light `[theme]` leaves the terminal readable: **U8 is fixed without a
+    key,** and themes (T1, T2) set the two together later.
+  - *Safe:* no setting can make terminal text unreadable.
+  - *Not misunderstood:* the page says the terminal keeps its own colors.
+- **The scrollbar gets one role, not two.** `scrollbar_handle` is a `[theme]` key, measured at 3:1
+  against `background` and `surface_elevated`. The rail is not drawn, so the handle sits on the
+  surface it is measured against.
+  - A track role would be a second color that a light window could show as a dark band, with nothing
+    measured.
+  - *Clean:* one role and two rules.
+  - The default, `[0.45]` grey, passes on today's dark surfaces and on white, so a light `[theme]`
+    that passes today still passes.
+- **The handle is one color in every state.** A hover carries no fact.
+- **Bold, dim and underline stay outside T0, and dim colors draw as their ordinary colors.** Dim is
+  type (F10). Until it is drawn, a dim color drawn darker would be a second, unmeasured color.
