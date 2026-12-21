@@ -150,9 +150,18 @@ emoji. A multi-line paste opens a real confirmation dialog showing an escaped
 preview; accepting is the only thing that writes it, and every other way out leaves the terminal
 untouched.
 
+**The cursor is a block where the next character goes.**
+- **It is filled while the terminal has the keyboard,** and the character under it is drawn in the
+  window's background color, so it can still be read.
+- **It is a hollow box while the keyboard is elsewhere in the window:** the sidebar, the tab strip,
+  or a dialog.
+- **Another program's window does not change it.** When you switch to another window, the cursor
+  stays as it was.
+- **It is always shown, never blinks, and is always a block.** A program cannot hide it, make it
+  blink, or change its shape.
+
 **What the terminal does not draw yet.** It draws each character in its text color, and nothing
 else a program asks for:
-- **No cursor.** Nothing marks where the next character goes.
 - **No background colors, and no reverse video.** Text a program puts on a colored background sits
   on the window's own background. Black text on a yellow highlight, for example, becomes black on
   the window's dark background.
@@ -162,8 +171,7 @@ else a program asks for:
   color. A color a program gives as an exact value (`#RRGGBB`) is drawn as asked.
 
 So a program's output can look plainer here than in another terminal, and a color in it may tell
-you nothing. All of these are planned work, the cursor first. Until they ship, this section says so
-here.
+you nothing. All of these are planned work. Until they ship, this section says so here.
 
 **Terminal input latency is not verified against its 16 ms p95 target.** The structural cause of
 the previous failure — a fixed polling interval — is gone, and the terminal now wakes on PTY

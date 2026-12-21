@@ -4,6 +4,15 @@ From `0.44.0`, each release follows [Keep a Changelog 1.1.0](https://keepachange
 Its date is on its `Status:` line, and a `tekstide-core:` bullet is for the library's users.
 Earlier releases stay as they shipped.
 
+## Unreleased
+
+### Added
+
+- **The terminal draws a cursor,** a block where the next character goes. It is filled while the
+  terminal has the keyboard, and a hollow box while the keyboard is elsewhere in the window, a dialog
+  included. A program cannot hide it, make it blink or change its shape. See
+  [What works today](docs/src/users/what-works-today.md#terminals).
+
 ## 0.44.0 - Asking Before Quitting
 
 Status: **released 2026-12-21.**
