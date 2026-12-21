@@ -6,3 +6,4 @@ mod path;
 mod profile;
 mod sensitive;
 mod terminal;
+mod terminal_palette;

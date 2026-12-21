@@ -11948,7 +11948,6 @@ fn terminal_workspace_view(state: &State) -> Element<'_, Message> {
                     pane,
                     font_size,
                     keyboard.as_ref() == Some(pane.terminal_id()),
-                    theme.background(),
                 )
             })
             .collect::<Vec<Element<'_, Message>>>())

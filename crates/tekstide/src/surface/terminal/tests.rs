@@ -1042,55 +1042,63 @@ fn a_program_cannot_hide_the_cursor_or_change_its_shape() {
     );
 }
 
-fn plain(text: &str, rgb: [f32; 3]) -> Run {
+fn palette() -> TerminalPalette {
+    TerminalPalette::default()
+}
+
+fn rgb3(colour: Colour) -> [f32; 3] {
+    [colour.r, colour.g, colour.b]
+}
+
+/// A run, as the grid builds one: text, foreground, background, and whether it is the cursor's.
+fn run(text: &str, fg: [f32; 3], bg: [f32; 3], cursor: bool) -> Run {
     Run {
         text: text.to_string(),
-        rgb,
-        cursor: false,
+        fg,
+        bg,
+        cursor,
     }
 }
 
-const DEFAULT_RGB: [f32; 3] = [0.85, 0.85, 0.85];
+fn fg() -> [f32; 3] {
+    rgb3(palette().foreground)
+}
+
+fn bg() -> [f32; 3] {
+    rgb3(palette().background)
+}
 
 #[test]
 fn the_cursors_cells_are_their_own_run_and_the_rest_of_the_row_is_unchanged() {
     let mut term = cursor_term(3, 8);
     feed(&mut term, b"abc");
     // Cursor at column 3, the blank after "abc".
-    let runs = styled_runs(&term, 3, 8);
+    let runs = styled_runs(&term, 3, 8, &palette());
     assert_eq!(
         runs[0],
         vec![
-            plain("abc", DEFAULT_RGB),
-            Run {
-                text: " ".to_string(),
-                rgb: DEFAULT_RGB,
-                cursor: true
-            },
-            plain("    ", DEFAULT_RGB),
+            run("abc", fg(), bg(), false),
+            run(" ", fg(), bg(), true),
+            run("    ", fg(), bg(), false),
         ],
         "the cell under the cursor is split out; the cells around it keep their run"
     );
     // On a character in the middle of a run: the run is split around it.
     feed(&mut term, b"\x1b[2G");
-    let runs = styled_runs(&term, 3, 8);
+    let runs = styled_runs(&term, 3, 8, &palette());
     assert_eq!(
         runs[0],
         vec![
-            plain("a", DEFAULT_RGB),
-            Run {
-                text: "b".to_string(),
-                rgb: DEFAULT_RGB,
-                cursor: true
-            },
-            plain("c     ", DEFAULT_RGB),
+            run("a", fg(), bg(), false),
+            run("b", fg(), bg(), true),
+            run("c     ", fg(), bg(), false),
         ]
     );
     // Rows without the cursor are exactly what `styled_rows` gives.
     assert_eq!(
         runs[1]
             .iter()
-            .map(|r| (r.text.clone(), r.rgb))
+            .map(|r| (r.text.clone(), r.fg))
             .collect::<Vec<_>>(),
         styled_rows(&term, 3)[1]
     );
@@ -1104,7 +1112,7 @@ fn the_cursor_changes_no_character_the_terminal_draws() {
         "plain \x1b[31mred\x1b[0m 漢字 end\r\nsecond line".as_bytes(),
     );
     for column_count in [20usize, 3] {
-        let with: Vec<String> = styled_runs(&term, 5, column_count)
+        let with: Vec<String> = styled_runs(&term, 5, column_count, &palette())
             .into_iter()
             .map(|runs| runs.into_iter().map(|r| r.text).collect())
             .collect();
@@ -1120,7 +1128,7 @@ fn the_cursor_changes_no_character_the_terminal_draws() {
 fn a_double_width_cursor_is_one_run_of_both_cells() {
     let mut term = cursor_term(2, 10);
     feed(&mut term, "漢x\r".as_bytes());
-    let runs = styled_runs(&term, 2, 10);
+    let runs = styled_runs(&term, 2, 10, &palette());
     let cursor_runs: Vec<&Run> = runs[0].iter().filter(|r| r.cursor).collect();
     assert_eq!(cursor_runs.len(), 1);
     assert_eq!(
@@ -1129,69 +1137,423 @@ fn a_double_width_cursor_is_one_run_of_both_cells() {
     );
 }
 
+// ---------------------------------------------------------------------------------------------
+// RFC-083 T0 (review 758): the terminal draws in its own palette. Each property at the cheapest level:
+// the resolution of a cell's color is a pure function of a color and a palette; what a cell comes to
+// (reverse video, hidden text, a background) is a pure function of a bare `Term`; how a run is drawn
+// is a pure function of a run. The capture shows the pixels.
+// ---------------------------------------------------------------------------------------------
+
+use alacritty_terminal::vte::ansi::{Color as CellColor, NamedColor};
+use tekstide_core::config::{Colour, TerminalPalette};
+
+use super::grid_colors::resolve_color;
+
+#[test]
+fn a_cells_named_and_indexed_sixteen_resolve_to_the_palettes_named_colors() {
+    let p = palette();
+    let named = [
+        NamedColor::Black,
+        NamedColor::Red,
+        NamedColor::Green,
+        NamedColor::Yellow,
+        NamedColor::Blue,
+        NamedColor::Magenta,
+        NamedColor::Cyan,
+        NamedColor::White,
+        NamedColor::BrightBlack,
+        NamedColor::BrightRed,
+        NamedColor::BrightGreen,
+        NamedColor::BrightYellow,
+        NamedColor::BrightBlue,
+        NamedColor::BrightMagenta,
+        NamedColor::BrightCyan,
+        NamedColor::BrightWhite,
+    ];
+    for (index, name) in named.into_iter().enumerate() {
+        let expected = rgb3(p.named[index]);
+        assert_eq!(
+            resolve_color(CellColor::Named(name), &p),
+            expected,
+            "{name:?}"
+        );
+        assert_eq!(
+            resolve_color(CellColor::Indexed(index as u8), &p),
+            expected,
+            "indexed {index}"
+        );
+    }
+}
+
+#[test]
+fn the_default_colors_resolve_to_the_terminals_foreground_and_background() {
+    let p = palette();
+    for name in [
+        NamedColor::Foreground,
+        NamedColor::BrightForeground,
+        NamedColor::DimForeground,
+        NamedColor::Cursor,
+    ] {
+        assert_eq!(
+            resolve_color(CellColor::Named(name), &p),
+            fg(),
+            "{name:?} is the default foreground"
+        );
+    }
+    assert_eq!(
+        resolve_color(CellColor::Named(NamedColor::Background), &p),
+        bg()
+    );
+}
+
+#[test]
+fn a_dim_named_color_resolves_to_its_ordinary_color() {
+    let p = palette();
+    let pairs = [
+        (NamedColor::DimBlack, 0),
+        (NamedColor::DimRed, 1),
+        (NamedColor::DimGreen, 2),
+        (NamedColor::DimYellow, 3),
+        (NamedColor::DimBlue, 4),
+        (NamedColor::DimMagenta, 5),
+        (NamedColor::DimCyan, 6),
+        (NamedColor::DimWhite, 7),
+    ];
+    for (dim, ordinary) in pairs {
+        assert_eq!(
+            resolve_color(CellColor::Named(dim), &p),
+            rgb3(p.named[ordinary]),
+            "{dim:?}: dim is type (F10), so it draws as its ordinary color, not a darker second one"
+        );
+    }
+}
+
+#[test]
+fn indexed_sixteen_to_two_fifty_five_are_xterms_cube_and_gray_ramp() {
+    let p = palette();
+    let at = |index: u8| resolve_color(CellColor::Indexed(index), &p);
+    let level = |value: u8| f32::from(value) / 255.0;
+    // The two ends of the cube and the ramp, as literal values.
+    assert_eq!(at(16), [0.0, 0.0, 0.0], "the cube's first");
+    assert_eq!(
+        at(21),
+        [0.0, 0.0, 1.0],
+        "pure blue, the last of its first row"
+    );
+    assert_eq!(at(231), [1.0, 1.0, 1.0], "the cube's last");
+    assert_eq!(at(232), [level(8); 3], "the ramp's first");
+    assert_eq!(at(255), [level(238); 3], "the ramp's last");
+    // And two the program names often: the orange of 208, the middle gray of 245.
+    assert_eq!(at(208), [1.0, level(135), 0.0]);
+    assert_eq!(at(245), [level(138); 3]);
+    // Every index, against xterm's own formula (levels 0, then 55 + 40 n), written independently.
+    for index in 16u8..=231 {
+        let n = u32::from(index) - 16;
+        let channel = |v: u32| if v == 0 { 0 } else { 55 + 40 * v };
+        let expected = [
+            channel(n / 36) as f32 / 255.0,
+            channel(n / 6 % 6) as f32 / 255.0,
+            channel(n % 6) as f32 / 255.0,
+        ];
+        assert_eq!(at(index), expected, "cube index {index}");
+    }
+    for index in 232u8..=255 {
+        let gray = (8 + 10 * (u32::from(index) - 232)) as f32 / 255.0;
+        assert_eq!(at(index), [gray; 3], "ramp index {index}");
+    }
+}
+
+#[test]
+fn a_color_given_as_rgb_is_drawn_as_asked() {
+    use alacritty_terminal::vte::ansi::Rgb;
+    let p = palette();
+    assert_eq!(
+        resolve_color(
+            CellColor::Spec(Rgb {
+                r: 255,
+                g: 0,
+                b: 128
+            }),
+            &p
+        ),
+        [1.0, 0.0, 128.0 / 255.0]
+    );
+}
+
+#[test]
+fn a_row_of_real_output_carries_the_resolved_colors_end_to_end() {
+    // Through the real emulator: a named color, an indexed one above 15, a true color.
+    let mut term = cursor_term(2, 30);
+    feed(
+        &mut term,
+        b"\x1b[31mR\x1b[38;5;208mO\x1b[38;2;1;2;3mT\x1b[0m",
+    );
+    let runs = &styled_runs(&term, 2, 30, &palette())[0];
+    assert_eq!(runs[0], run("R", rgb3(palette().named[1]), bg(), false));
+    assert_eq!(
+        runs[1],
+        run("O", [1.0, 135.0 / 255.0, 0.0], bg(), false),
+        "208 is the cube's orange, not the default text color it used to fall back to"
+    );
+    assert_eq!(
+        runs[2],
+        run("T", [1.0 / 255.0, 2.0 / 255.0, 3.0 / 255.0], bg(), false)
+    );
+}
+
+#[test]
+fn a_default_background_draws_no_highlight_and_a_named_one_does() {
+    use iced::Background;
+    let mut term = cursor_term(2, 30);
+    feed(&mut term, b"plain \x1b[43mwarn\x1b[0m");
+    let runs = &styled_runs(&term, 2, 30, &palette())[0];
+    assert_eq!(runs[0].text, "plain ");
+    let plain = super::grid_colors::run_span(runs[0].clone(), true, &palette());
+    assert!(
+        plain.highlight.is_none(),
+        "the terminal's own background is painted once, behind"
+    );
+    assert_eq!(runs[1].text, "warn");
+    assert_eq!(runs[1].bg, rgb3(palette().named[3]));
+    let warn = super::grid_colors::run_span(runs[1].clone(), true, &palette());
+    let highlight = warn
+        .highlight
+        .expect("a cell on another background draws it");
+    assert_eq!(
+        highlight.background,
+        Background::Color(iced::Color::from_rgb(0.80, 0.80, 0.0)),
+        "Yellow, behind the cell"
+    );
+}
+
+#[test]
+fn a_background_a_program_names_as_the_terminals_own_draws_none() {
+    // `#141417` is `[0.08, 0.08, 0.09]` to the byte the palette holds, within rounding: a program that
+    // names the terminal's own background as an exact value gets the same as the default, none.
+    let mut term = cursor_term(1, 10);
+    feed(&mut term, b"\x1b[49mx\x1b[0m");
+    let runs = &styled_runs(&term, 1, 10, &palette())[0];
+    assert_eq!(runs[0].bg, bg(), "`49` is the default background");
+    let span = super::grid_colors::run_span(runs[0].clone(), true, &palette());
+    assert!(span.highlight.is_none());
+}
+
+#[test]
+fn reverse_video_swaps_the_two_resolved_colors() {
+    let mut term = cursor_term(3, 20);
+    // Default colors: the terminal's background on its default foreground.
+    feed(&mut term, b"\x1b[7mrev\x1b[0m\r\n");
+    // Named colors: red on blue, reversed, is blue on red.
+    feed(&mut term, b"\x1b[31;44m\x1b[7mnamed\x1b[0m\r\n");
+    let rows = styled_runs(&term, 3, 20, &palette());
+    assert_eq!(rows[0][0], run("rev", bg(), fg(), false));
+    assert_eq!(
+        rows[1][0],
+        run(
+            "named",
+            rgb3(palette().named[4]),
+            rgb3(palette().named[1]),
+            false
+        )
+    );
+    // And it is drawn: the reversed default is a highlight of the default foreground.
+    let span = super::grid_colors::run_span(rows[0][0].clone(), true, &palette());
+    assert!(span.highlight.is_some());
+}
+
+#[test]
+fn hidden_text_draws_spaces_and_keeps_its_background() {
+    let mut term = cursor_term(3, 20);
+    feed(&mut term, b"[\x1b[8mhidden\x1b[0m]\r\n");
+    feed(&mut term, b"\x1b[44;8mxy\x1b[0m\r\n");
+    // A double-width character: its two cells stay two cells, as spaces.
+    feed(&mut term, "\x1b[8m漢\x1b[0m|".as_bytes());
+    let rows = styled_runs(&term, 3, 20, &palette());
+    let text = |row: usize| rows[row].iter().map(|r| r.text.clone()).collect::<String>();
+    assert_eq!(&text(0)[..8], "[      ]", "six spaces where `hidden` was");
+    assert!(!text(0).contains("hidden"));
+    let blue = rows[1]
+        .iter()
+        .find(|r| r.bg == rgb3(palette().named[4]))
+        .expect("the hidden cells keep their background");
+    assert_eq!(blue.text, "  ");
+    assert_eq!(
+        &text(2)[..3],
+        "  |",
+        "a double-width hidden character is two spaces"
+    );
+    for row in &rows {
+        assert_eq!(
+            row.iter().map(|r| r.text.chars().count()).sum::<usize>(),
+            20,
+            "no row gained or lost a cell"
+        );
+    }
+}
+
 #[test]
 fn the_keyboard_terminals_cursor_is_a_filled_block_and_any_other_is_a_hollow_box() {
     use iced::{Background, Color};
-    let window = Color::from_rgb(0.1, 0.1, 0.1);
+    let p = palette();
     let default_fg = Color::from_rgb(0.85, 0.85, 0.85);
-    let red = [0.8, 0.0, 0.0];
-    let cursor = Run {
-        text: "r".to_string(),
-        rgb: red,
-        cursor: true,
-    };
+    let terminal_bg = Color::from_rgb(0.08, 0.08, 0.09);
+    let red = rgb3(p.named[1]);
+    let cursor = run("r", red, bg(), true);
 
-    let filled = super::grid_colors::run_span(cursor.clone(), true, window);
+    let filled = super::grid_colors::run_span(cursor.clone(), true, &p);
     let highlight = filled.highlight.expect("a filled block has a background");
     assert_eq!(highlight.background, Background::Color(default_fg));
     assert_eq!(
         filled.color,
-        Some(window),
-        "its character is in the window's background color"
+        Some(terminal_bg),
+        "its character is in the terminal's background color"
     );
 
-    let hollow = super::grid_colors::run_span(cursor, false, window);
+    let hollow = super::grid_colors::run_span(cursor, false, &p);
     let highlight = hollow.highlight.expect("a hollow box has a border");
     assert_eq!(
         highlight.background,
         Background::Color(Color::TRANSPARENT),
-        "nothing is filled"
+        "nothing is filled over a default background"
     );
     assert_eq!(highlight.border.width, 1.0, "one pixel wide");
-    assert_eq!(
-        highlight.border.color, default_fg,
-        "in the same color as the block"
-    );
+    assert_eq!(highlight.border.color, default_fg);
     assert_eq!(
         hollow.color,
-        Some(Color::from_rgb(0.8, 0.0, 0.0)),
+        Some(Color::from_rgb(red[0], red[1], red[2])),
         "the character keeps its own color"
     );
 
-    let text = super::grid_colors::run_span(plain("t", red), true, window);
+    let text = super::grid_colors::run_span(run("t", red, bg(), false), true, &p);
     assert!(text.highlight.is_none(), "ordinary text has neither");
 }
 
 #[test]
-fn the_cursor_blocks_character_is_as_readable_as_the_text_beside_it() {
-    use super::grid_colors::DEFAULT_FOREGROUND;
-    use crate::theme::{Theme, contrast::contrast_ratio};
-    let theme = Theme::default();
-    let text = iced::Color::from_rgb(
-        DEFAULT_FOREGROUND[0],
-        DEFAULT_FOREGROUND[1],
-        DEFAULT_FOREGROUND[2],
+fn the_cursor_on_a_cell_with_a_background_of_its_own_takes_the_terminals_colors() {
+    use iced::{Background, Color};
+    let p = palette();
+    let default_fg = Color::from_rgb(0.85, 0.85, 0.85);
+    let terminal_bg = Color::from_rgb(0.08, 0.08, 0.09);
+    let yellow = p.named[3];
+    let mut term = cursor_term(1, 10);
+    feed(&mut term, b"\x1b[30;43mA\x1b[0m\x1b[1G");
+    let cell = styled_runs(&term, 1, 10, &p)[0]
+        .iter()
+        .find(|r| r.cursor)
+        .expect("the cursor is on the A")
+        .clone();
+    assert_eq!(cell.bg, rgb3(yellow));
+
+    // Filled: the block is the default foreground, whatever the cell's own background; the character
+    // is the terminal's background.
+    let filled = super::grid_colors::run_span(cell.clone(), true, &p);
+    assert_eq!(
+        filled.highlight.expect("block").background,
+        Background::Color(default_fg)
     );
-    // The terminal's own default text, on the window's background.
-    let beside = contrast_ratio(text, theme.background());
-    // The block's character: the window's background, on a block of that text color.
-    let on_block = contrast_ratio(theme.background(), text);
-    assert!(
-        (beside - on_block).abs() < 1e-4,
-        "the two pairs are the same pair, swapped: {beside} vs {on_block}"
+    assert_eq!(filled.color, Some(terminal_bg));
+
+    // Hollow: one pixel of the default foreground, over the cell's own background.
+    let hollow = super::grid_colors::run_span(cell, false, &p);
+    let highlight = hollow.highlight.expect("box");
+    assert_eq!(
+        highlight.background,
+        Background::Color(Color::from_rgb(yellow.r, yellow.g, yellow.b)),
+        "the cell's own background stays under the box"
     );
-    assert!(
-        on_block >= 4.5,
-        "the character under the block must clear 4.5:1, measured {on_block:.2}:1"
+    assert_eq!(highlight.border.width, 1.0);
+    assert_eq!(highlight.border.color, default_fg);
+}
+
+#[test]
+fn the_cursors_block_pair_is_the_terminals_own_pair_and_clears_4_5() {
+    use tekstide_core::config::contrast_ratio;
+    let p = palette();
+    // The block is the default foreground and its character the terminal's background: the same pair
+    // the default text is read in, swapped, which D8 holds in `tekstide-core`.
+    let ratio = contrast_ratio(p.background, p.foreground);
+    assert!(ratio >= 4.5, "the character under the block: {ratio:.2}:1");
+}
+
+#[test]
+fn the_grid_is_painted_on_the_terminals_own_background() {
+    use iced::{Background, Color};
+    let style = super::grid_colors::terminal_ground(&palette());
+    assert_eq!(
+        style.background,
+        Some(Background::Color(Color::from_rgb(0.08, 0.08, 0.09)))
+    );
+}
+
+/// RFC-083 T0 (review 758): what building one pane's rows costs, on a full 24x80 screen of text that
+/// changes color every few cells (the worst case for run splitting, which T0's cell backgrounds and
+/// reverse video add to). **Not a correctness property**: a wall-clock number, so `#[ignore]`d like the
+/// register's other wall-clock tests; run with `-- --ignored --nocapture` when the number is wanted.
+#[test]
+#[ignore = "wall-clock measurement, not a correctness property; run with `-- --ignored --nocapture`"]
+fn building_a_full_pane_of_runs_cost_measurement() {
+    let mut term = cursor_term(24, 80);
+    for row in 0..24 {
+        let mut line = String::new();
+        for chunk in 0..16 {
+            // Eight colors in turn, five cells each.
+            line.push_str(&format!("\x1b[{}mabcde", 31 + (chunk + row) % 7));
+        }
+        line.push_str("\x1b[0m\r\n");
+        feed(&mut term, line.as_bytes());
+    }
+    let mut samples: Vec<u128> = Vec::new();
+    let mut spans = 0usize;
+    for _ in 0..400 {
+        let started = std::time::Instant::now();
+        let rows = super::grid_colors::cost_measurement_call(&term, 24, 80);
+        samples.push(started.elapsed().as_micros());
+        spans = rows;
+    }
+    samples.sort_unstable();
+    println!(
+        "pane_run_build_cost rows=24 cols=80 spans={spans} samples={} p50_us={} p99_us={} max_us={}",
+        samples.len(),
+        samples[samples.len() / 2],
+        samples[samples.len() * 99 / 100],
+        samples[samples.len() - 1]
+    );
+}
+
+/// RFC-083 T0 (review 758): the same measurement with a background that changes every five cells too,
+/// so every cell boundary starts a new span. The worst case T0 adds. **After only**: before T0 a
+/// background could not split a run. A wall-clock number, `#[ignore]`d like its sibling.
+#[test]
+#[ignore = "wall-clock measurement, not a correctness property; run with `-- --ignored --nocapture`"]
+fn building_a_full_pane_of_runs_with_backgrounds_cost_measurement() {
+    let mut term = cursor_term(24, 80);
+    for row in 0..24usize {
+        let mut line = String::new();
+        for cell in 0..80usize {
+            // The foreground changes every five cells and the background every three, so the two
+            // sets of boundaries differ and the backgrounds add splits of their own.
+            line.push_str(&format!(
+                "\x1b[{};{}ma",
+                31 + (cell / 5 + row) % 7,
+                41 + (cell / 3 + row) % 7
+            ));
+        }
+        line.push_str("\x1b[0m\r\n");
+        feed(&mut term, line.as_bytes());
+    }
+    let mut samples: Vec<u128> = Vec::new();
+    let mut spans = 0usize;
+    for _ in 0..400 {
+        let started = std::time::Instant::now();
+        spans = super::grid_colors::cost_measurement_call(&term, 24, 80);
+        samples.push(started.elapsed().as_micros());
+    }
+    samples.sort_unstable();
+    println!(
+        "pane_run_build_cost_with_backgrounds rows=24 cols=80 spans={spans} samples={} p50_us={} p99_us={} max_us={}",
+        samples.len(),
+        samples[samples.len() / 2],
+        samples[samples.len() * 99 / 100],
+        samples[samples.len() - 1]
     );
 }

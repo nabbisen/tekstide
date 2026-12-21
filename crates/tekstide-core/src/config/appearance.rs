@@ -256,6 +256,77 @@ impl Default for Palette {
     }
 }
 
+/// The sixteen named terminal colors, in the order a program numbers them: 0 to 7, then 8 to 15 (the
+/// bright ones). `TerminalPalette::named` is indexed by it.
+pub const TERMINAL_NAMED_COLOUR_NAMES: [&str; 16] = [
+    "Black",
+    "Red",
+    "Green",
+    "Yellow",
+    "Blue",
+    "Magenta",
+    "Cyan",
+    "White",
+    "Bright Black",
+    "Bright Red",
+    "Bright Green",
+    "Bright Yellow",
+    "Bright Blue",
+    "Bright Magenta",
+    "Bright Cyan",
+    "Bright White",
+];
+
+/// RFC-083 T0: the terminal's own colors -- its background, its default foreground and the sixteen
+/// named colors. **They are not `[theme]` roles and have no configuration key in T0:** the terminal
+/// paints its own background, so a light `[theme]` leaves it readable on its own dark ground, and
+/// themes (T1, T2) will set the window's colors and these together. `Default` is the dark theme's
+/// terminal.
+///
+/// What is held to a number (D3, D8): the default foreground and every named color but Black reach
+/// 4.5:1 against `background` (`config/tests.rs`, which names Black as the one exemption: programs
+/// use it as a background, where it is meant to be dark); and a named color made readable stays at
+/// least ΔE 15 (CIE76) from its bright twin, so a program's two signals stay two. A color a program
+/// names exactly (an index above 15, or `#RRGGBB`) is the program's choice and is not measured.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerminalPalette {
+    pub background: Colour,
+    pub foreground: Colour,
+    pub named: [Colour; 16],
+}
+
+impl Default for TerminalPalette {
+    /// Dark. The background is `Palette`'s own default `background`, so the terminal and the window
+    /// around it are one ground in the default theme. The default foreground is the `0.85` the
+    /// terminal has always drawn its text in. The named colors are the table the terminal has always
+    /// used, **except three** that did not reach 4.5:1 on that background (Red 3.11, Magenta 3.47,
+    /// Bright Black 3.19) and now do, each kept ΔE 15 or more from its twin (D8).
+    fn default() -> Self {
+        Self {
+            background: Palette::default().background,
+            foreground: Colour::rgb(0.85, 0.85, 0.85),
+            named: [
+                Colour::rgb(0.0, 0.0, 0.0),       // Black
+                Colour::rgb(0.96, 0.15, 0.15),    // Red (was 0.80, 0, 0)
+                Colour::rgb(0.0, 0.75, 0.0),      // Green
+                Colour::rgb(0.80, 0.80, 0.0),     // Yellow
+                Colour::rgb(0.30, 0.55, 1.0),     // Blue
+                Colour::rgb(0.785, 0.275, 0.785), // Magenta (was 0.75, 0, 0.75)
+                Colour::rgb(0.0, 0.75, 0.75),     // Cyan
+                Colour::rgb(0.85, 0.85, 0.85),    // White
+                Colour::rgb(0.495, 0.495, 0.495), // Bright Black (was 0.4)
+                Colour::rgb(1.0, 0.3, 0.3),       // Bright Red
+                Colour::rgb(0.3, 1.0, 0.3),       // Bright Green
+                Colour::rgb(1.0, 1.0, 0.3),       // Bright Yellow
+                Colour::rgb(0.5, 0.7, 1.0),       // Bright Blue
+                Colour::rgb(1.0, 0.4, 1.0),       // Bright Magenta
+                Colour::rgb(0.4, 1.0, 1.0),       // Bright Cyan
+                Colour::rgb(1.0, 1.0, 1.0),       // Bright White
+            ],
+        }
+    }
+}
+
 /// The three sizes `Theme` names.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontSizes {

@@ -290,27 +290,22 @@ fn is_bare_theme_role_accessor(value: &str) -> bool {
 ///   site that feeds it anything else would not be caught by this test (it
 ///   cannot see across a function boundary); that is the one gap this
 ///   entry carries forward rather than closes.
-/// - `("grid_colors.rs", "Color::from_rgb(rgb[0], rgb[1], rgb[2])")`:
-///   `Span::new(text).color(..)` painting a terminal cell -- ANSI colours
-///   the running program chose, not a theme role at all, out of scope by
-///   the start file's own §6 ("Terminal cell colours are out of scope").
-/// - `("grid_colors.rs", "own")` (RFC-083 F9): `run_span`'s `.color(own)` is the same cell colour as the
-///   entry above, held in a local because the span is built in a `match` on how the cursor is drawn
-///   (an ordinary run, or the character under a hollow box). Not a theme role, by the same §6.
-/// - `("grid_colors.rs", "window_background")` (RFC-083 F9): the character under the keyboard
-///   terminal's filled cursor block, drawn in the window's background so it reads against the block.
-///   It is a parameter of `grid_colors::view`; its one call site, `shell.rs`'s
-///   `terminal_workspace_view`, passes a bare `theme.background()` and nothing else -- verified by
-///   reading, and **measured**: the block is `DEFAULT_FOREGROUND`, so the pair is the terminal's own
-///   default text on the window's background with the two swapped, which
-///   `surface::terminal::tests::the_cursor_blocks_character_is_as_readable_as_the_text_beside_it`
-///   holds at 4.5:1. The same gap as `Some(foreground)` above: a future call site that passes
-///   anything else is not seen by this test.
+/// - `("grid_colors.rs", "text")` (RFC-083 F9, T0): `run_span`'s `.color(text)` is the cell's own
+///   resolved color, held in a local because the span is built in a `match` on how the cursor is drawn.
+///   A color of the terminal's palette (`TerminalPalette`, `tekstide-core`) or one a program named, not a
+///   theme role at all, out of scope by the start file's own §6 ("Terminal cell colours are out of scope"). (This replaces the older entry `Color::from_rgb(rgb[0], rgb[1], rgb[2])`, whose call is gone.) The palette's colors are held to 4.5:1 on the terminal's background
+///   by `config::tests::terminal_palette` (D8); a color a program names exactly is the program's.
+/// - `("grid_colors.rs", "terminal_background")` (RFC-083 T0): the character under the keyboard
+///   terminal's filled cursor block, drawn in the terminal's own background so it reads against the
+///   block. A `TerminalPalette` color, **not the window's**: the block is the palette's default
+///   foreground, so the pair is the terminal's own text on its own background with the two swapped,
+///   which `surface::terminal::tests::the_cursors_block_pair_is_the_terminals_own_pair_and_clears_4_5`
+///   and `config::tests::terminal_palette` hold at 4.5:1. (T0 removed the F9 entry that took the
+///   window's background as a parameter: `view` no longer takes one.)
 const DECLARED_TEXT_COLOUR_EXCEPTIONS: &[(&str, &str)] = &[
     ("shell.rs", "Some(foreground)"),
-    ("grid_colors.rs", "Color::from_rgb(rgb[0], rgb[1], rgb[2])"),
-    ("grid_colors.rs", "own"),
-    ("grid_colors.rs", "window_background"),
+    ("grid_colors.rs", "text"),
+    ("grid_colors.rs", "terminal_background"),
 ];
 
 /// **PR-076-D3, review 669 required-1, round 2 required-5/-6.** Enumerates

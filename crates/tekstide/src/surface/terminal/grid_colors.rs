@@ -10,33 +10,56 @@
 //! full reasoning, confirmed correct by review 148 and expected, by that
 //! same response, to move exactly here once chrome existed.
 
+//!
+//! **RFC-083 T0 (review 758): the terminal draws with its own palette**
+//! ([`TerminalPalette`], `tekstide-core`), not with the window's colors and not with a table in
+//! this file. A cell's foreground and background each resolve through it; the terminal's background
+//! is painted behind the rows; a cell on any other background draws it; reverse video swaps the two;
+//! hidden text draws a space. Bold, dim and underline are type, not color, and stay undrawn (F10).
+
 use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color as CellColor, NamedColor};
 
 use iced::widget::text::Span;
-use iced::widget::{column, rich_text};
-use iced::{Border, Color, Element};
+use iced::widget::{column, container, rich_text};
+use iced::{Background, Border, Color, Element, Length};
+use tekstide_core::config::{Colour, TerminalPalette};
 
 use super::TerminalPane;
 
-/// The terminal's default text color, and so the cursor's block (RFC-083 F9: the cursor does not wait
-/// for the theme's terminal roles; it is the color the text beside it is drawn in today).
-pub(super) const DEFAULT_FOREGROUND: [f32; 3] = [0.85, 0.85, 0.85];
+/// A palette color as the `[r, g, b]` the grid carries (the grid is opaque: alpha is not used).
+fn rgb(colour: Colour) -> [f32; 3] {
+    [colour.r, colour.g, colour.b]
+}
 
-/// One cell of the visible grid, as drawn.
+fn color_of(rgb: [f32; 3]) -> Color {
+    Color::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+
+/// One cell of the visible grid, as drawn: its character, and its two resolved colors with reverse
+/// video already applied.
 struct GridCell {
     c: char,
-    rgb: [f32; 3],
+    fg: [f32; 3],
+    bg: [f32; 3],
 }
 
 /// The visible grid, row by row and in column order: `rows[r][c]` is the cell in visible row `r`,
 /// column `c`. A row's position is its grid line plus the scrolled-back offset, so a scrolled view
 /// shows the lines it is showing and nothing else.
-fn grid_cells(term: &Term<VoidListener>, row_count: usize) -> Vec<Vec<GridCell>> {
+///
+/// - **Reverse video** swaps the two resolved colors (with default colors: the terminal's background
+///   on its default foreground).
+/// - **Hidden text** is a space in the cell's own background; the cell keeps its width (a
+///   double-width character and its spacer become two spaces).
+fn grid_cells(
+    term: &Term<VoidListener>,
+    row_count: usize,
+    palette: &TerminalPalette,
+) -> Vec<Vec<GridCell>> {
     let content = term.renderable_content();
-    let colors = content.colors;
     let offset = content.display_offset as i32;
 
     let mut rows: Vec<Vec<GridCell>> = (0..row_count).map(|_| Vec::new()).collect();
@@ -45,18 +68,26 @@ fn grid_cells(term: &Term<VoidListener>, row_count: usize) -> Vec<Vec<GridCell>>
         if row < 0 || row as usize >= row_count {
             continue;
         }
-        rows[row as usize].push(GridCell {
-            c: indexed.cell.c,
-            rgb: resolve_color(indexed.cell.fg, colors),
-        });
+        let cell = indexed.cell;
+        let (mut fg, mut bg) = (
+            resolve_color(cell.fg, palette),
+            resolve_color(cell.bg, palette),
+        );
+        if cell.flags.contains(Flags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        let c = if cell.flags.contains(Flags::HIDDEN) {
+            ' '
+        } else {
+            cell.c
+        };
+        rows[row as usize].push(GridCell { c, fg, bg });
     }
     rows
 }
 
-/// Groups each visible row's cells into runs of consecutive identical
-/// resolved foreground colour, using the same `renderable_content()`/
-/// `Colors` API a real renderer uses -- ported from the RFC-014 spike's
-/// `styled_rows`, unchanged in shape.
+/// Groups each visible row's cells into runs of consecutive identical resolved foreground color,
+/// for reading a row's text and its text colors (the backgrounds are [`styled_runs`]'s).
 ///
 /// Terminal resize handoff: `row_count` is the pane's own current row
 /// count ([`TerminalPane::dimensions`]), not the global `ROWS`
@@ -66,14 +97,14 @@ pub(super) fn styled_rows(
     term: &Term<VoidListener>,
     row_count: usize,
 ) -> Vec<Vec<(String, [f32; 3])>> {
-    grid_cells(term, row_count)
+    grid_cells(term, row_count, &TerminalPalette::default())
         .into_iter()
         .map(|cells| {
             let mut runs: Vec<(String, [f32; 3])> = Vec::new();
             for cell in cells {
                 match runs.last_mut() {
-                    Some((text, last_rgb)) if *last_rgb == cell.rgb => text.push(cell.c),
-                    _ => runs.push((cell.c.to_string(), cell.rgb)),
+                    Some((text, last_rgb)) if *last_rgb == cell.fg => text.push(cell.c),
+                    _ => runs.push((cell.c.to_string(), cell.fg)),
                 }
             }
             runs
@@ -126,24 +157,29 @@ pub(super) fn cursor_cells(
     })
 }
 
-/// A stretch of one row drawn the same way.
+/// A stretch of one row drawn the same way: one foreground, one background.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Run {
     pub text: String,
-    pub rgb: [f32; 3],
-    /// This stretch is the cursor's cell or cells, and is drawn as the cursor.
+    pub fg: [f32; 3],
+    /// The resolved background. When it is the terminal's own background the run draws none.
+    pub bg: [f32; 3],
+    /// This stretch is the cursor's cell or cells, and is drawn as the cursor. Its `fg` and `bg` are
+    /// the first cell's own.
     pub cursor: bool,
 }
 
-/// [`styled_rows`] with the cursor's cells split out as their own runs, so the view can draw them
-/// differently. A row with no cursor in it comes out exactly as [`styled_rows`] gives it.
+/// Each visible row as runs, with the cursor's cells split out as their own runs, so the view can draw
+/// them differently. A run is cells of one foreground and one background (and never mixes the cursor's
+/// cells with others).
 pub(super) fn styled_runs(
     term: &Term<VoidListener>,
     row_count: usize,
     column_count: usize,
+    palette: &TerminalPalette,
 ) -> Vec<Vec<Run>> {
     let cursor = cursor_cells(term, row_count, column_count);
-    grid_cells(term, row_count)
+    grid_cells(term, row_count, palette)
         .into_iter()
         .enumerate()
         .map(|(row, cells)| {
@@ -159,16 +195,17 @@ pub(super) fn styled_runs(
                     .is_some_and(|range| range.contains(&column));
                 match runs.last_mut() {
                     // The cursor's own cells stay together (a double-width character's two), and
-                    // other cells join a run only when it is not the cursor's and has their color.
+                    // other cells join a run only when it is not the cursor's and has their colors.
                     Some(last)
                         if last.cursor == under_cursor
-                            && (under_cursor || last.rgb == cell.rgb) =>
+                            && (under_cursor || (last.fg == cell.fg && last.bg == cell.bg)) =>
                     {
                         last.text.push(cell.c);
                     }
                     _ => runs.push(Run {
                         text: cell.c.to_string(),
-                        rgb: cell.rgb,
+                        fg: cell.fg,
+                        bg: cell.bg,
                         cursor: under_cursor,
                     }),
                 }
@@ -178,26 +215,34 @@ pub(super) fn styled_runs(
         .collect()
 }
 
-/// How one run is drawn. The cursor in the terminal that has the keyboard is a filled block in
-/// [`DEFAULT_FOREGROUND`] with its character in `window_background`, so it is never less readable than
-/// the text beside it; in any other terminal it is a hollow box, one pixel wide, in the same color,
-/// with the character as it was.
-pub(super) fn run_span(run: Run, keyboard: bool, window_background: Color) -> Span<'static, ()> {
-    let default_foreground = Color::from_rgb(
-        DEFAULT_FOREGROUND[0],
-        DEFAULT_FOREGROUND[1],
-        DEFAULT_FOREGROUND[2],
-    );
-    let own = Color::from_rgb(run.rgb[0], run.rgb[1], run.rgb[2]);
+/// How one run is drawn, in the terminal's own colors (`palette`).
+///
+/// - **An ordinary run:** its foreground; its background only if that is not the terminal's own
+///   (which is painted behind every row already).
+/// - **The cursor in the terminal that has the keyboard:** a filled block in the default foreground,
+///   with its character in the terminal's background, so it is never less readable than the text
+///   beside it.
+/// - **The cursor in any other terminal:** a hollow box, one pixel of the default foreground, over
+///   the cell's own background, with the character as it was.
+pub(super) fn run_span(run: Run, keyboard: bool, palette: &TerminalPalette) -> Span<'static, ()> {
+    let default_foreground = color_of(rgb(palette.foreground));
+    let terminal_background = color_of(rgb(palette.background));
+    let text = color_of(run.fg);
+    let own_background = (run.bg != rgb(palette.background)).then(|| color_of(run.bg));
     let span = Span::new(run.text);
     match (run.cursor, keyboard) {
-        (false, _) => span.color(own),
-        (true, true) => span.color(window_background).background(default_foreground),
-        (true, false) => span.color(own).border(Border {
-            color: default_foreground,
-            width: 1.0,
-            radius: 0.0.into(),
-        }),
+        (false, _) => span.color(text).background_maybe(own_background),
+        (true, true) => span
+            .color(terminal_background)
+            .background(default_foreground),
+        (true, false) => span
+            .color(text)
+            .background_maybe(own_background)
+            .border(Border {
+                color: default_foreground,
+                width: 1.0,
+                radius: 0.0.into(),
+            }),
     }
 }
 
@@ -209,23 +254,33 @@ pub(super) fn run_span(run: Run, keyboard: bool, window_background: Color) -> Sp
 /// would corrupt the grid the way it must not for `surface::board`'s
 /// trusted-chrome fields.
 ///
+/// **The terminal's colors (RFC-083 T0).** The rows are painted on the terminal's own background
+/// ([`TerminalPalette`]), whatever the window's is; the session bar and buttons above them are not
+/// part of this view and stay on the window's.
+///
 /// **The cursor (RFC-083 F9).** `keyboard` says whether this pane is the terminal that has the keyboard
-/// (the shell's `active_terminal_focus`); `window_background` is the color its block's character is
-/// drawn in. Both are the caller's, like the font size: this module reads no shell state.
+/// (the shell's `terminal_with_the_keyboard`); it is the caller's, like the font size: this module
+/// reads no shell state.
 pub fn view<'a, Message: 'a>(
     pane: &TerminalPane,
     font_size: f32,
     keyboard: bool,
-    window_background: Color,
 ) -> Element<'a, Message> {
+    let palette = TerminalPalette::default();
     let (row_count, column_count) = pane.dimensions();
-    let rows = styled_runs(&pane.term, row_count as usize, column_count as usize);
-    column(
+    let rows = styled_runs(
+        &pane.term,
+        row_count as usize,
+        column_count as usize,
+        &palette,
+    );
+    let ground = terminal_ground(&palette);
+    container(column(
         rows.into_iter()
             .map(|runs| {
                 let spans: Vec<Span<'static, ()>> = runs
                     .into_iter()
-                    .map(|run| run_span(run, keyboard, window_background))
+                    .map(|run| run_span(run, keyboard, &palette))
                     .collect();
                 rich_text(spans)
                     .size(font_size)
@@ -234,78 +289,91 @@ pub fn view<'a, Message: 'a>(
                     .into()
             })
             .collect::<Vec<Element<'a, Message>>>(),
-    )
+    ))
+    .width(Length::Fill)
+    .style(move |_| ground)
     .into()
 }
 
-/// Standard ANSI 16-colour fallback palette, used when `Term`'s `Colors`
-/// table has no override for a given named colour -- true for every
-/// colour here, since nothing seeds a palette in this slice (theme
-/// integration for terminal colours is unscoped, same simplification
-/// the spike recorded). Indexed colours beyond 0-15 fall back to the
-/// default foreground; full 256-colour resolution is out of scope here,
-/// recorded as a known limitation rather than silently implied complete.
-fn resolve_color(color: CellColor, colors: &alacritty_terminal::term::color::Colors) -> [f32; 3] {
-    let named_fallback = |named: NamedColor| -> [f32; 3] {
-        match named {
-            NamedColor::Black => [0.0, 0.0, 0.0],
-            NamedColor::Red => [0.80, 0.0, 0.0],
-            NamedColor::Green => [0.0, 0.75, 0.0],
-            NamedColor::Yellow => [0.80, 0.80, 0.0],
-            NamedColor::Blue => [0.30, 0.55, 1.0],
-            NamedColor::Magenta => [0.75, 0.0, 0.75],
-            NamedColor::Cyan => [0.0, 0.75, 0.75],
-            NamedColor::White => [0.85, 0.85, 0.85],
-            NamedColor::BrightBlack => [0.4, 0.4, 0.4],
-            NamedColor::BrightRed => [1.0, 0.3, 0.3],
-            NamedColor::BrightGreen => [0.3, 1.0, 0.3],
-            NamedColor::BrightYellow => [1.0, 1.0, 0.3],
-            NamedColor::BrightBlue => [0.5, 0.7, 1.0],
-            NamedColor::BrightMagenta => [1.0, 0.4, 1.0],
-            NamedColor::BrightCyan => [0.4, 1.0, 1.0],
-            NamedColor::BrightWhite => [1.0, 1.0, 1.0],
-            NamedColor::Foreground => DEFAULT_FOREGROUND,
-            _ => DEFAULT_FOREGROUND,
-        }
-    };
-
-    match color {
-        CellColor::Spec(rgb) => [
-            f32::from(rgb.r) / 255.0,
-            f32::from(rgb.g) / 255.0,
-            f32::from(rgb.b) / 255.0,
-        ],
-        CellColor::Named(named) => colors[named]
-            .map(|rgb| {
-                [
-                    f32::from(rgb.r) / 255.0,
-                    f32::from(rgb.g) / 255.0,
-                    f32::from(rgb.b) / 255.0,
-                ]
-            })
-            .unwrap_or_else(|| named_fallback(named)),
-        CellColor::Indexed(index) if index < 16 => named_fallback(named_color_from_index(index)),
-        CellColor::Indexed(_) => DEFAULT_FOREGROUND,
+/// What is painted behind the rows: the terminal's own background (RFC-083 T0), whatever the window's is.
+pub(super) fn terminal_ground(palette: &TerminalPalette) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(color_of(rgb(palette.background)))),
+        ..container::Style::default()
     }
 }
 
-fn named_color_from_index(index: u8) -> NamedColor {
-    match index {
-        0 => NamedColor::Black,
-        1 => NamedColor::Red,
-        2 => NamedColor::Green,
-        3 => NamedColor::Yellow,
-        4 => NamedColor::Blue,
-        5 => NamedColor::Magenta,
-        6 => NamedColor::Cyan,
-        7 => NamedColor::White,
-        8 => NamedColor::BrightBlack,
-        9 => NamedColor::BrightRed,
-        10 => NamedColor::BrightGreen,
-        11 => NamedColor::BrightYellow,
-        12 => NamedColor::BrightBlue,
-        13 => NamedColor::BrightMagenta,
-        14 => NamedColor::BrightCyan,
-        _ => NamedColor::BrightWhite,
+/// A cell color to the terminal's own palette (RFC-083 T0).
+///
+/// | The cell's color | Drawn as |
+/// | --- | --- |
+/// | named 0-15, or indexed 0-15 | the palette's named color |
+/// | `Foreground`, `BrightForeground`, `DimForeground`, `Cursor` | the default foreground |
+/// | `Background` | the terminal's background |
+/// | a `Dim...` named color | its ordinary color (dim is type, F10, not T0) |
+/// | indexed 16-231 | xterm's 6x6x6 cube, levels `0, 95, 135, 175, 215, 255` |
+/// | indexed 232-255 | xterm's gray ramp, `8 + 10 * (n - 232)` |
+/// | `#RRGGBB` | as asked |
+///
+/// `Term`'s own color table is not read: nothing in the product can set it (the filter does not
+/// forward `set_color`), so it only ever holds nothing.
+pub(super) fn resolve_color(color: CellColor, palette: &TerminalPalette) -> [f32; 3] {
+    let named = |index: usize| rgb(palette.named[index]);
+    match color {
+        CellColor::Spec(spec) => [
+            f32::from(spec.r) / 255.0,
+            f32::from(spec.g) / 255.0,
+            f32::from(spec.b) / 255.0,
+        ],
+        CellColor::Named(name) => match name {
+            NamedColor::Black | NamedColor::DimBlack => named(0),
+            NamedColor::Red | NamedColor::DimRed => named(1),
+            NamedColor::Green | NamedColor::DimGreen => named(2),
+            NamedColor::Yellow | NamedColor::DimYellow => named(3),
+            NamedColor::Blue | NamedColor::DimBlue => named(4),
+            NamedColor::Magenta | NamedColor::DimMagenta => named(5),
+            NamedColor::Cyan | NamedColor::DimCyan => named(6),
+            NamedColor::White | NamedColor::DimWhite => named(7),
+            NamedColor::BrightBlack => named(8),
+            NamedColor::BrightRed => named(9),
+            NamedColor::BrightGreen => named(10),
+            NamedColor::BrightYellow => named(11),
+            NamedColor::BrightBlue => named(12),
+            NamedColor::BrightMagenta => named(13),
+            NamedColor::BrightCyan => named(14),
+            NamedColor::BrightWhite => named(15),
+            NamedColor::Foreground
+            | NamedColor::BrightForeground
+            | NamedColor::DimForeground
+            | NamedColor::Cursor => rgb(palette.foreground),
+            NamedColor::Background => rgb(palette.background),
+        },
+        CellColor::Indexed(index) => match index {
+            0..=15 => named(usize::from(index)),
+            16..=231 => {
+                // xterm's cube: index 16 + 36 r + 6 g + b, each level 0 or 55 + 40 n.
+                const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+                let cube = usize::from(index - 16);
+                let level = |n: usize| f32::from(LEVELS[n]) / 255.0;
+                [level(cube / 36), level(cube / 6 % 6), level(cube % 6)]
+            }
+            232..=255 => {
+                let gray = f32::from(8 + 10 * (index - 232)) / 255.0;
+                [gray, gray, gray]
+            }
+        },
     }
+}
+
+/// The measurement's one call into the run builder: the number of spans a pane of this size comes to.
+#[cfg(test)]
+pub(super) fn cost_measurement_call(
+    term: &Term<VoidListener>,
+    row_count: usize,
+    column_count: usize,
+) -> usize {
+    styled_runs(term, row_count, column_count, &TerminalPalette::default())
+        .iter()
+        .map(Vec::len)
+        .sum()
 }

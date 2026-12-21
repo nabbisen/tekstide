@@ -11,8 +11,8 @@ mod terminal;
 pub use appearance::{
     CONTRAST_RULES, Colour, ColourError, ContrastFor, ContrastRatio, FamilyError, FontSettings,
     FontSizes, MAX_FONT_FAMILY_CHARS, MAX_FONT_SIZE_PX, MAX_SCRIM_ALPHA, MIN_FOCUS_CONTRAST,
-    MIN_FONT_SIZE_PX, MIN_TEXT_CONTRAST, Palette, ThemeRole, ThemeSettings, contrast_ratio,
-    enforce_contrast, parse_family, relative_luminance,
+    MIN_FONT_SIZE_PX, MIN_TEXT_CONTRAST, Palette, TERMINAL_NAMED_COLOUR_NAMES, TerminalPalette,
+    ThemeRole, ThemeSettings, contrast_ratio, enforce_contrast, parse_family, relative_luminance,
 };
 pub use explorer::ExplorerSettings;
 pub use load::{
