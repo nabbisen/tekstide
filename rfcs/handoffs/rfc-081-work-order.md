@@ -1,6 +1,6 @@
 ---
 title: "RFC-081 work order: observe (A), the window close (B), Cmd+Q (C), the text (D), the project close (E)"
-status: "**Issued 2026-12-07 by the reviewer** to the dev team. It orders work that is already authorised: RFC-081 was accepted by the owner on 2026-12-07, with all five acceptance-time decisions as recommended. Slice A may start. Which release ships it is the owner's to scope; this order does not decide that."
+status: "**Done: released as `0.44.0` 2026-12-21** (`release-0.44.0.md`). **Issued 2026-12-07 by the reviewer** to the dev team. It orders work that is already authorised: RFC-081 was accepted by the owner on 2026-12-07, with all five acceptance-time decisions as recommended. Slice A may start. Which release ships it is the owner's to scope; this order does not decide that."
 target_milestone: "M14"
 created: "2026-12-07"
 ---
@@ -8,7 +8,7 @@ created: "2026-12-07"
 # RFC-081 work order
 
 **The specification is the RFC:**
-[`rfcs/accepted/081-asking-before-quitting.md`](../accepted/081-asking-before-quitting.md),
+[`rfcs/done/081-asking-before-quitting.md`](../done/081-asking-before-quitting.md),
 including *Checked against the owner's philosophy* and *Decided on acceptance*. This order adds
 only what the RFC leaves to the implementer.
 

@@ -6,7 +6,7 @@ Earlier releases stay as they shipped.
 
 ## 0.44.0 - Asking Before Quitting
 
-Status: **candidate, not yet published.**
+Status: **released 2026-12-21.**
 
 ### Security
 
@@ -187,7 +187,7 @@ Status: **candidate, not yet published.**
     `background`.
   - The scrollbars take the toolkit's colors, which follow your system's light or dark setting.
   - **If you set a light `background`,** keep it dark while you use the terminal. Making both follow
-    the theme is planned (RFC-083).
+    the theme is planned.
 - **The Project Board listed nine blocked automations Tekstide does not have.** It counted them
   since `0.1.0`, and named them since `0.23.0`: automatic LSP startup, workspace plugin loading and
   others.

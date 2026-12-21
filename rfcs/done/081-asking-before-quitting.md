@@ -1,8 +1,8 @@
 # RFC-081: Asking Before Quitting
 
-Status: **Implemented 2026-12-19 (slice E, `9f11fdca`, review 748 round 4; every slice A to E done), in
-the `0.44.0` candidate cut 2026-12-21 (not yet published); moves to `done/` only at the publish.**
-Accepted 2026-12-07 by the owner, with all five acceptance-time decisions as recommended. See
+Status: **Implemented and closed 2026-12-21, moved to `done/` as part of the `0.44.0` release,
+published 2026-12-21.** Implemented 2026-12-19 (slice E, `9f11fdca`, review 748 round 4; every slice
+A to E done); see [`release-0.44.0.md`](../handoffs/release-0.44.0.md). Accepted 2026-12-07 by the owner, with all five acceptance-time decisions as recommended. See
 *Decided on acceptance* at the end. Proposed the same day by the reviewer, as
 RFC-080 *Decided on acceptance* item 3 asked, and revised the same day against the owner's design
 philosophy (see *Checked against the owner's philosophy*). Number taken from the tree's own maximum

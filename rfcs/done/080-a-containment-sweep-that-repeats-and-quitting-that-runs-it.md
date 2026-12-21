@@ -1,7 +1,8 @@
 # RFC-080: A Containment Sweep That Repeats, And Quitting That Runs It
 
-Status: **Implemented 2026-12-07 (`4b17e8ff`, reviews 733, 734, 736, 737), in the `0.44.0` candidate cut
-2026-12-21 (not yet published); moves to `done/` only at the publish.** Accepted 2026-12-05 by the owner,
+Status: **Implemented and closed 2026-12-21, moved to `done/` as part of the `0.44.0` release,
+published 2026-12-21.** Implemented 2026-12-07 (`4b17e8ff`, reviews 733, 734, 736, 737); see
+[`release-0.44.0.md`](../handoffs/release-0.44.0.md). Accepted 2026-12-05 by the owner,
 with all three acceptance-time decisions as recommended. See *Decided on acceptance* at the end. Proposed the same day by the reviewer after `0.43.0`, as
 recorded in the `0.43.0` work order's "Not in this order" list and in review 732. Number taken from
 the tree's own maximum plus one, per RFC-058's 2026-10-22 correction. Nothing here was implemented

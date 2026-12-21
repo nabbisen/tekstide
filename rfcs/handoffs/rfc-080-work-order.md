@@ -1,6 +1,6 @@
 ---
 title: "RFC-080 work order: the repeating sweep (A), Drop (B), the exit routes (C), then the text (D)"
-status: "**Issued 2026-12-05 by the reviewer** to the dev team. It orders work that is already authorised: RFC-080 was accepted by the owner on 2026-12-05, with all three acceptance-time decisions as recommended. Slice A may start. Which release ships it is the owner's to scope; this order does not decide that."
+status: "**Done: released as `0.44.0` 2026-12-21** (`release-0.44.0.md`). **Issued 2026-12-05 by the reviewer** to the dev team. It orders work that is already authorised: RFC-080 was accepted by the owner on 2026-12-05, with all three acceptance-time decisions as recommended. Slice A may start. Which release ships it is the owner's to scope; this order does not decide that."
 target_milestone: "M14"
 created: "2026-12-05"
 ---
@@ -8,7 +8,7 @@ created: "2026-12-05"
 # RFC-080 work order
 
 **The specification is the RFC:**
-[`rfcs/accepted/080-a-containment-sweep-that-repeats-and-quitting-that-runs-it.md`](../accepted/080-a-containment-sweep-that-repeats-and-quitting-that-runs-it.md).
+[`rfcs/done/080-a-containment-sweep-that-repeats-and-quitting-that-runs-it.md`](../done/080-a-containment-sweep-that-repeats-and-quitting-that-runs-it.md).
 This order adds only what the RFC leaves to the implementer, plus what I checked in the code while
 writing it.
 
