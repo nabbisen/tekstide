@@ -139,9 +139,9 @@ sight.
   message;
 - the scan for the scrollable style;
 - the application theme's palette, from Tekstide's roles;
-- the docs test already requires the configuration page to name every role. It will go red until I
-  add `scrollbar_handle` there, so **tell me before you push,** and I write the page in the same push
-  window.
+- the docs test already requires the configuration page to name every role. **Add the one example
+  line that review 758's response gives, word for word, in your commit.** The page's prose is mine,
+  after the slice.
 
 **Ablate each new guard rule** with `ablate.sh`.
 
