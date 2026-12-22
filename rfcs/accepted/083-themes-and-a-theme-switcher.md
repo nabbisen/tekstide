@@ -377,3 +377,32 @@ each is checked against the owner's philosophy.
 - *Check:*
   - *not misunderstood:* the board names the one setting at fault;
   - *safe:* a dialog's edge is always visible.
+
+## Decided 2026-12-23: T1 and T2's order
+
+The reviewer's work order is `rfcs/handoffs/rfc-083-t1-t2-work-order.md`. It has two slices: the
+three themes as values (review 760), then `[theme] base` (761). **Seven choices in it refine this
+RFC,** each checked against the owner's philosophy.
+
+- **The light and high-contrast values are given, and each was measured before it was ordered.**
+  - Light's lowest terminal color is 4.58:1.
+  - High contrast's lowest is 7.37:1.
+  - No twin pair is closer than ΔE 18.0 in either.
+- **D8's twin rule applies to every pair in every theme,** not only to the colors made readable.
+  - Dark's White becomes `[0.82]`, where it was `[0.85]`: ΔE 16.1 from Bright White, where it was
+    13.4. That is the one change to dark, and it cannot be seen.
+  - *Clean:* one rule, no exception.
+- **Every theme keeps the dialog border's termination property.** So every theme's `scrim` is
+  today's, and its `accent` is light enough to show on any dimmed window. Light keeps dark's
+  `accent`. A light theme with a lighter scrim would need an `accent` that fails on a dark
+  `background`. With nothing left to take back, the guard could not end on a palette that meets
+  its rules.
+- **Under `base = "high-contrast"`, the guard holds your own colors to 7:1 and 4.5:1.** The name
+  means what it measures, whatever you add to it.
+- **The terminal follows `base`, and only `base`.** The color keys never reach it.
+  - So `base = "dark"` with a white `background` keeps today's dark terminal.
+- **A refused `base` is not echoed.** This corrects T2's *"names the word"*: the board never echoes
+  a configured string. It names the three choices instead. `"system"` is refused until T4.
+- **A theme color that falls back names the theme whose color stands:** *"…so the light theme's
+  color stands."* *"Its default"* would read as dark's under another base.
+  - *Not misunderstood.*
