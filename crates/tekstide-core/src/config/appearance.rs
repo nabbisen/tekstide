@@ -373,7 +373,9 @@ impl Default for TerminalPalette {
     /// around it are one ground in the default theme. The default foreground is the `0.85` the
     /// terminal has always drawn its text in. The named colors are the table the terminal has always
     /// used, **except three** that did not reach 4.5:1 on that background (Red 3.11, Magenta 3.47,
-    /// Bright Black 3.19) and now do, each kept ΔE 15 or more from its twin (D8).
+    /// Bright Black 3.19) and now do, each kept ΔE 15 or more from its twin (D8), **and White**
+    /// (`0.85` -> `0.82`, RFC-083 T1: D8's twin rule holds on every pair, and White was ΔE 13.4 from
+    /// Bright White; it is 12.01:1 on the background).
     fn default() -> Self {
         Self {
             background: Palette::default().background,
@@ -386,15 +388,15 @@ impl Default for TerminalPalette {
                 Colour::rgb(0.30, 0.55, 1.0),     // Blue
                 Colour::rgb(0.785, 0.275, 0.785), // Magenta (was 0.75, 0, 0.75)
                 Colour::rgb(0.0, 0.75, 0.75),     // Cyan
-                Colour::rgb(0.85, 0.85, 0.85),    // White
+                Colour::rgb(0.82, 0.82, 0.82), // White (was 0.85: ΔE 16.1 from Bright White, was 13.4)
                 Colour::rgb(0.495, 0.495, 0.495), // Bright Black (was 0.4)
-                Colour::rgb(1.0, 0.3, 0.3),       // Bright Red
-                Colour::rgb(0.3, 1.0, 0.3),       // Bright Green
-                Colour::rgb(1.0, 1.0, 0.3),       // Bright Yellow
-                Colour::rgb(0.5, 0.7, 1.0),       // Bright Blue
-                Colour::rgb(1.0, 0.4, 1.0),       // Bright Magenta
-                Colour::rgb(0.4, 1.0, 1.0),       // Bright Cyan
-                Colour::rgb(1.0, 1.0, 1.0),       // Bright White
+                Colour::rgb(1.0, 0.3, 0.3),    // Bright Red
+                Colour::rgb(0.3, 1.0, 0.3),    // Bright Green
+                Colour::rgb(1.0, 1.0, 0.3),    // Bright Yellow
+                Colour::rgb(0.5, 0.7, 1.0),    // Bright Blue
+                Colour::rgb(1.0, 0.4, 1.0),    // Bright Magenta
+                Colour::rgb(0.4, 1.0, 1.0),    // Bright Cyan
+                Colour::rgb(1.0, 1.0, 1.0),    // Bright White
             ],
         }
     }

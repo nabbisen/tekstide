@@ -1,27 +1,87 @@
-//! RFC-083 T0, D8: the terminal's own colors are held to numbers, so the values are the author's to
-//! choose and these tests hold them. A change to a value that breaks the rule goes red here.
+//! RFC-083 T0, D8, and T1 (review 760): the terminal's own colors are held to numbers, so the values
+//! are the author's to choose and these tests hold them. **One function over every built-in theme**
+//! (`terminal_violations`), with each theme's exemptions and kept-apart pairs written out **by name**
+//! (V2): a change to a value that breaks the rule goes red here, and says which theme, which color
+//! and the number.
 
-use super::super::{Colour, Palette, TERMINAL_NAMED_COLOUR_NAMES, TerminalPalette, contrast_ratio};
+use super::super::{
+    BuiltInTheme, Colour, Palette, TERMINAL_NAMED_COLOUR_NAMES, TerminalPalette, contrast_ratio,
+};
 
-/// The named colors a program uses as a *background*, which are meant to be dark against the
-/// terminal's own background, so the 4.5:1 text rule does not apply to them. **Dark's one exemption,
-/// and the list is the only place it is made** (V2: an exemption is named, never implied). A color
-/// that is not on this list is held to the rule.
-const READABILITY_EXEMPT: [&str; 1] = ["Black"];
+/// The named colors a program uses as a *background*, or that are the background's own color: they are
+/// not held to the text rule. **Each theme's exemptions, by name, and the only place they are made**
+/// (V2: never implied by a rule that reads differently per theme). A color not on a theme's list is
+/// held to the rule.
+pub(super) fn exempt(theme: BuiltInTheme) -> &'static [&'static str] {
+    match theme {
+        BuiltInTheme::Dark => &["Black"],
+        BuiltInTheme::Light => &["White", "Bright White"],
+        BuiltInTheme::HighContrast => &["Black"],
+    }
+}
 
-/// The pairs D8 holds apart: `(index, its twin's index)`. A named color made readable stays at least
-/// [`MINIMUM_DELTA_E`] from its bright twin; Bright Black, which has no darker twin, from White.
-const KEPT_APART: [(usize, usize); 3] = [
-    (1, 9),  // Red, Bright Red
-    (5, 13), // Magenta, Bright Magenta
-    (8, 7),  // Bright Black, White
-];
+/// The pairs D8's twin rule holds apart, by name: `(color, the color it is kept from)`. Which pairs
+/// are measured follows from the exemptions (`derived_kept_apart`), and a test holds that each list
+/// written here is exactly that, so a list cannot quietly lose an entry.
+pub(super) fn kept_apart(theme: BuiltInTheme) -> &'static [(&'static str, &'static str)] {
+    match theme {
+        BuiltInTheme::Dark | BuiltInTheme::HighContrast => &[
+            ("Red", "Bright Red"),
+            ("Green", "Bright Green"),
+            ("Yellow", "Bright Yellow"),
+            ("Blue", "Bright Blue"),
+            ("Magenta", "Bright Magenta"),
+            ("Cyan", "Bright Cyan"),
+            ("White", "Bright White"),
+            ("Bright Black", "White"),
+        ],
+        BuiltInTheme::Light => &[
+            ("Black", "Bright Black"),
+            ("Red", "Bright Red"),
+            ("Green", "Bright Green"),
+            ("Yellow", "Bright Yellow"),
+            ("Blue", "Bright Blue"),
+            ("Magenta", "Bright Magenta"),
+            ("Cyan", "Bright Cyan"),
+        ],
+    }
+}
 
-const MINIMUM_DELTA_E: f32 = 15.0;
-const MINIMUM_TEXT_RATIO: f32 = 4.5;
+/// The rule, applied: for each of the eight colors and its bright twin,
+/// - neither exempt: the pair is measured;
+/// - the ordinary color exempt and its twin not: the twin is measured against White (dark's Bright
+///   Black, as D8 has it);
+/// - both exempt: nothing is measured.
+///
+/// (A twin exempt while the ordinary color is not does not occur; the function would say so.)
+pub(super) fn derived_kept_apart(exempt: &[&str]) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for index in 0..8 {
+        let ordinary = TERMINAL_NAMED_COLOUR_NAMES[index];
+        let twin = TERMINAL_NAMED_COLOUR_NAMES[index + 8];
+        match (exempt.contains(&ordinary), exempt.contains(&twin)) {
+            (false, false) => pairs.push((ordinary.to_owned(), twin.to_owned())),
+            (true, false) => pairs.push((twin.to_owned(), "White".to_owned())),
+            (true, true) => {}
+            (false, true) => {
+                panic!("{twin} is exempt but {ordinary} is not: not a case the rule has")
+            }
+        }
+    }
+    pairs
+}
+
+pub(super) const MINIMUM_DELTA_E: f32 = 15.0;
+
+fn index_of(name: &str) -> usize {
+    TERMINAL_NAMED_COLOUR_NAMES
+        .iter()
+        .position(|candidate| *candidate == name)
+        .unwrap_or_else(|| panic!("{name} is not a named terminal color"))
+}
 
 /// CIE76 ΔE between two sRGB colors (D65), the plain Euclidean distance in CIE L*a*b*.
-fn delta_e_76(first: Colour, second: Colour) -> f32 {
+pub(super) fn delta_e_76(first: Colour, second: Colour) -> f32 {
     fn lab(colour: Colour) -> [f32; 3] {
         fn linear(channel: f32) -> f32 {
             if channel <= 0.04045 {
@@ -48,77 +108,129 @@ fn delta_e_76(first: Colour, second: Colour) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// Every way `palette` breaks D8's rule, as sentences. Empty when it holds. The one function the tests
-/// below (and their ablations) all go through.
-fn d8_violations(palette: &TerminalPalette) -> Vec<String> {
+/// Every way `palette` breaks `theme`'s terminal rules, as sentences naming the theme. Empty when it
+/// holds. The one function the tests below (and their ablations) all go through.
+pub(super) fn terminal_violations(theme: BuiltInTheme, palette: &TerminalPalette) -> Vec<String> {
+    let name = theme.config_name();
+    let minimum = theme.minimum(super::super::ContrastFor::Text);
     let mut violations = Vec::new();
     let ratio = contrast_ratio(palette.foreground, palette.background);
-    if ratio < MINIMUM_TEXT_RATIO {
+    if ratio < minimum {
         violations.push(format!(
-            "the default foreground is {ratio:.2}:1 on the terminal's background, under {MINIMUM_TEXT_RATIO}:1"
+            "{name}: the default foreground is {ratio:.2}:1 on the terminal's background, under {minimum}:1"
         ));
     }
-    for (index, name) in TERMINAL_NAMED_COLOUR_NAMES.iter().enumerate() {
-        if READABILITY_EXEMPT.contains(name) {
+    for (index, color_name) in TERMINAL_NAMED_COLOUR_NAMES.iter().enumerate() {
+        if exempt(theme).contains(color_name) {
             continue;
         }
         let ratio = contrast_ratio(palette.named[index], palette.background);
-        if ratio < MINIMUM_TEXT_RATIO {
+        if ratio < minimum {
             violations.push(format!(
-                "{name} is {ratio:.2}:1 on the terminal's background, under {MINIMUM_TEXT_RATIO}:1"
+                "{name}: {color_name} is {ratio:.2}:1 on the terminal's background, under {minimum}:1"
             ));
         }
     }
-    for (index, twin) in KEPT_APART {
-        let distance = delta_e_76(palette.named[index], palette.named[twin]);
+    for (color, twin) in kept_apart(theme) {
+        let distance = delta_e_76(
+            palette.named[index_of(color)],
+            palette.named[index_of(twin)],
+        );
         if distance < MINIMUM_DELTA_E {
             violations.push(format!(
-                "{} is ΔE {distance:.1} from {}, under {MINIMUM_DELTA_E}",
-                TERMINAL_NAMED_COLOUR_NAMES[index], TERMINAL_NAMED_COLOUR_NAMES[twin]
+                "{name}: {color} is ΔE {distance:.1} from {twin}, under {MINIMUM_DELTA_E}"
             ));
         }
     }
     violations
 }
 
-#[test]
-fn the_default_terminal_palette_keeps_d8s_rule() {
-    let palette = TerminalPalette::default();
+fn assert_meets_its_rules(theme: BuiltInTheme) {
     assert_eq!(
-        d8_violations(&palette),
+        terminal_violations(theme, &theme.terminal_palette()),
         Vec::<String>::new(),
-        "D8: every named color but the exempt ones, and the default foreground, at 4.5:1 on the \
-         terminal's background; each readable color kept apart from its twin"
+        "every named color but the exempt ones, and the default foreground, at the theme's text \
+         minimum on the terminal's background; each pair kept at least ΔE 15 apart"
     );
 }
 
+// --- one test per theme, so a failure names the theme -------------------------------------------
+
 #[test]
-fn the_exemption_is_exactly_the_names_listed_and_is_not_a_dead_entry() {
-    assert_eq!(
-        READABILITY_EXEMPT,
-        ["Black"],
-        "dark has one exemption, by name"
-    );
-    let palette = TerminalPalette::default();
-    for name in READABILITY_EXEMPT {
-        let index = TERMINAL_NAMED_COLOUR_NAMES
-            .iter()
-            .position(|n| *n == name)
-            .expect("an exemption names a real color");
-        let ratio = contrast_ratio(palette.named[index], palette.background);
-        assert!(
-            ratio < MINIMUM_TEXT_RATIO,
-            "{name} is exempt because it is dark ({ratio:.2}:1); if it is readable the entry is dead"
-        );
+fn the_dark_terminal_meets_its_rules() {
+    assert_meets_its_rules(BuiltInTheme::Dark);
+}
+
+#[test]
+fn the_light_terminal_meets_its_rules() {
+    assert_meets_its_rules(BuiltInTheme::Light);
+}
+
+#[test]
+fn the_high_contrast_terminal_meets_its_rules() {
+    assert_meets_its_rules(BuiltInTheme::HighContrast);
+}
+
+// --- the lists -----------------------------------------------------------------------------------
+
+#[test]
+fn each_themes_exemptions_are_exactly_the_names_listed_and_are_not_dead_entries() {
+    assert_eq!(exempt(BuiltInTheme::Dark), ["Black"]);
+    assert_eq!(exempt(BuiltInTheme::Light), ["White", "Bright White"]);
+    assert_eq!(exempt(BuiltInTheme::HighContrast), ["Black"]);
+    for theme in BuiltInTheme::ALL {
+        let palette = theme.terminal_palette();
+        let minimum = theme.minimum(super::super::ContrastFor::Text);
+        for name in exempt(theme) {
+            let ratio = contrast_ratio(palette.named[index_of(name)], palette.background);
+            assert!(
+                ratio < minimum,
+                "{}: {name} is exempt because it is the background's own or dark ({ratio:.2}:1); \
+                 if it is readable the entry is dead",
+                theme.config_name()
+            );
+        }
     }
 }
 
+/// V2: the lists written out above are what the rule derives, so one cannot lose an entry unseen.
 #[test]
-fn the_terminals_background_is_the_windows_default_background() {
+fn each_written_kept_apart_list_is_exactly_what_the_rule_derives() {
+    for theme in BuiltInTheme::ALL {
+        let written: Vec<(String, String)> = kept_apart(theme)
+            .iter()
+            .map(|(color, twin)| ((*color).to_owned(), (*twin).to_owned()))
+            .collect();
+        let mut derived = derived_kept_apart(exempt(theme));
+        let mut written_sorted = written.clone();
+        derived.sort();
+        written_sorted.sort();
+        assert_eq!(
+            written_sorted,
+            derived,
+            "{}: the written pairs differ from what the exemptions derive",
+            theme.config_name()
+        );
+    }
+    // And the counts the work order gives: eight pairs for dark and high contrast, seven for light.
+    assert_eq!(kept_apart(BuiltInTheme::Dark).len(), 8);
+    assert_eq!(kept_apart(BuiltInTheme::HighContrast).len(), 8);
+    assert_eq!(kept_apart(BuiltInTheme::Light).len(), 7);
+}
+
+#[test]
+fn every_themes_terminal_background_is_its_windows_background() {
+    for theme in BuiltInTheme::ALL {
+        assert_eq!(
+            theme.terminal_palette().background,
+            theme.palette().background,
+            "{}: the terminal and the window around it are one ground",
+            theme.config_name()
+        );
+    }
     assert_eq!(
         TerminalPalette::default().background,
-        Palette::default().background,
-        "in the default theme the terminal and the window around it are one ground"
+        Palette::default().background
     );
 }
 
@@ -143,50 +255,85 @@ fn the_rule_goes_red_on_the_ratio_and_on_the_distance() {
     // Red as it was: under 4.5:1.
     let mut dim_red = TerminalPalette::default();
     dim_red.named[1] = Colour::rgb(0.80, 0.0, 0.0);
-    let found = d8_violations(&dim_red);
+    let found = terminal_violations(BuiltInTheme::Dark, &dim_red);
     assert!(
-        found.iter().any(|v| v.starts_with("Red is 3.11:1")),
+        found.iter().any(|v| v.starts_with("dark: Red is 3.11:1")),
         "the old Red is the ratio's failure: {found:?}"
     );
     // The RFC's first proposal: readable, but too near Bright Red.
     let mut near = TerminalPalette::default();
     near.named[1] = Colour::rgb(0.89, 0.27, 0.27);
-    let found = d8_violations(&near);
+    let found = terminal_violations(BuiltInTheme::Dark, &near);
     assert!(
-        found.iter().any(|v| v.starts_with("Red is ΔE 9.")),
+        found.iter().any(|v| v.starts_with("dark: Red is ΔE 9.")),
         "a readable Red close to Bright Red is the distance's failure: {found:?}"
     );
     assert!(
         !found.iter().any(|v| v.contains(":1 on the terminal")),
         "and only the distance's: {found:?}"
     );
+    // Review 760: D8's twin rule holds on every pair. Dark's White as it was (`0.85`) is ΔE 13.4 from
+    // Bright White.
+    let mut old_white = BuiltInTheme::Dark.terminal_palette();
+    old_white.named[7] = Colour::rgb(0.85, 0.85, 0.85);
+    let found = terminal_violations(BuiltInTheme::Dark, &old_white);
+    assert!(
+        found
+            .iter()
+            .any(|v| v.starts_with("dark: White is ΔE 13.4 from Bright White")),
+        "{found:?}"
+    );
+    // The named theme is in every sentence.
+    let mut light = BuiltInTheme::Light.terminal_palette();
+    light.named[9] = Colour::rgb(0.92, 0.30, 0.30);
+    let found = terminal_violations(BuiltInTheme::Light, &light);
+    assert!(
+        found
+            .iter()
+            .any(|v| v.starts_with("light: Bright Red is 3.5") && v.contains("under 4.5:1")),
+        "{found:?}"
+    );
+    let mut contrast = BuiltInTheme::HighContrast.terminal_palette();
+    contrast.named[8] = Colour::rgb(0.55, 0.55, 0.55);
+    let found = terminal_violations(BuiltInTheme::HighContrast, &contrast);
+    assert!(
+        found.iter().any(
+            |v| v.starts_with("high-contrast: Bright Black is 6.2") && v.contains("under 7:1")
+        ),
+        "{found:?}"
+    );
 }
 
-/// Not a check: prints each measured value, so a request can report them. Run with `--nocapture`.
+/// Not a check: prints each measured value of every theme, so a request can report them. Run with
+/// `--nocapture`.
 #[test]
-fn the_measured_values_of_the_default_terminal_palette() {
-    let palette = TerminalPalette::default();
-    println!(
-        "terminal palette: default foreground {:.2}:1",
-        contrast_ratio(palette.foreground, palette.background)
-    );
-    for (index, name) in TERMINAL_NAMED_COLOUR_NAMES.iter().enumerate() {
+fn the_measured_values_of_the_terminal_palettes() {
+    for theme in BuiltInTheme::ALL {
+        let palette = theme.terminal_palette();
+        let name = theme.config_name();
         println!(
-            "terminal palette: {name:<15} {:.2}:1{}",
-            contrast_ratio(palette.named[index], palette.background),
-            if READABILITY_EXEMPT.contains(name) {
-                "  (exempt)"
-            } else {
-                ""
-            }
+            "{name}: default foreground {:.2}:1",
+            contrast_ratio(palette.foreground, palette.background)
         );
-    }
-    for (index, twin) in KEPT_APART {
-        println!(
-            "terminal palette: {} vs {}: dE76 {:.1}",
-            TERMINAL_NAMED_COLOUR_NAMES[index],
-            TERMINAL_NAMED_COLOUR_NAMES[twin],
-            delta_e_76(palette.named[index], palette.named[twin])
-        );
+        for (index, color_name) in TERMINAL_NAMED_COLOUR_NAMES.iter().enumerate() {
+            println!(
+                "{name}: {color_name:<15} {:.2}:1{}",
+                contrast_ratio(palette.named[index], palette.background),
+                if exempt(theme).contains(color_name) {
+                    "  (exempt)"
+                } else {
+                    ""
+                }
+            );
+        }
+        for (color, twin) in kept_apart(theme) {
+            println!(
+                "{name}: {color} vs {twin}: dE76 {:.1}",
+                delta_e_76(
+                    palette.named[index_of(color)],
+                    palette.named[index_of(twin)]
+                )
+            );
+        }
     }
 }

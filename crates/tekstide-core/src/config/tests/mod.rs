@@ -1,4 +1,5 @@
 mod appearance;
+mod builtin_themes;
 mod explorer;
 mod load;
 mod model;

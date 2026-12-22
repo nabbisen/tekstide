@@ -1,4 +1,5 @@
 mod appearance;
+mod builtin_theme;
 mod explorer;
 mod load;
 mod model;
@@ -15,6 +16,7 @@ pub use appearance::{
     MIN_TEXT_CONTRAST, Palette, TERMINAL_NAMED_COLOUR_NAMES, TerminalPalette, ThemeRole,
     ThemeSettings, contrast_ratio, enforce_contrast, parse_family, relative_luminance, rule_ratio,
 };
+pub use builtin_theme::BuiltInTheme;
 pub use explorer::ExplorerSettings;
 pub use load::{
     ConfigDiagnostic, ConfigLoadOutcome, ConfigLoadReport, ConfigReloadOutcome, ConfigStore,
