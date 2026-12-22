@@ -54,6 +54,8 @@ pub struct Theme {
     border_focused: Color,
     surface_elevated: Color,
     scrim: Color,
+    /// RFC-083 T0 slice B: a scrollbar's handle, the same color in every state.
+    scrollbar_handle: Color,
     font_size_body: f32,
     font_size_heading: f32,
     font_size_status: f32,
@@ -102,6 +104,7 @@ impl Theme {
             border_focused: colour(palette.border_focused),
             surface_elevated: colour(palette.surface_elevated),
             scrim: colour(palette.scrim),
+            scrollbar_handle: colour(palette.scrollbar_handle),
             font_size_body: sizes.body,
             font_size_heading: sizes.heading,
             font_size_status: sizes.status,
@@ -177,6 +180,42 @@ impl Theme {
         self.scrim
     }
 
+    /// RFC-083 T0 slice B: a scrollbar's handle. One color in every state (still, hovered, dragged):
+    /// a hover carries no fact the handle's place does not.
+    pub fn scrollbar_handle(&self) -> Color {
+        self.scrollbar_handle
+    }
+
+    /// RFC-083 T0 slice B: **the `iced` theme the application runs under**, built from Tekstide's own
+    /// roles, so no color `iced` draws by default depends on the system's light or dark setting or on
+    /// `ICED_THEME`. Each field of `iced`'s palette takes a role:
+    ///
+    /// | `iced::theme::Palette` | role |
+    /// |---|---|
+    /// | `background` | `background` |
+    /// | `text` | `foreground` |
+    /// | `primary` | `accent` |
+    /// | `success`, `warning`, `danger` | `foreground` |
+    ///
+    /// The last three take `foreground` because **nothing Tekstide draws asks for them**: every button
+    /// ([`button_style`]) and every scrollable ([`scrollable_style`]) is styled from the roles, and
+    /// the text is colored by the roles. They are given a role so that no `iced` default can be
+    /// reached by a widget that is added without one; the text-color policy test and the scans name
+    /// the places that would have to change.
+    pub fn iced_theme(&self) -> iced::Theme {
+        iced::Theme::custom(
+            "Tekstide",
+            iced::theme::Palette {
+                background: self.background,
+                text: self.foreground,
+                primary: self.accent,
+                success: self.foreground,
+                warning: self.foreground,
+                danger: self.foreground,
+            },
+        )
+    }
+
     pub fn font_size_body(&self) -> f32 {
         self.font_size_body
     }
@@ -250,8 +289,10 @@ where
 /// dimming it.
 ///
 /// **No `crate::theme::button` call site in `crates/tekstide/src` can
-/// produce `Status::Disabled`** -- all 53 of them (enumerated by script, not
-/// a line-proximity scan) reach a `.on_press(..)` call whose argument is a
+/// produce `Status::Disabled`** -- all 54 of them (counted 2026-12-22, RFC-083 T0
+/// slice B, by a script that finds each `crate::theme::button(` outside the test
+/// modules and follows its method chain, not by a line-proximity scan; the count was
+/// 53 when this was written, and the one site added since reaches `.on_press(..)` too) reach a `.on_press(..)` call whose argument is a
 /// concrete `Message`, and `.on_press_maybe`/`.on_press_with` (the only two
 /// ways iced lets a caller make a press handler conditional) appear nowhere
 /// in either crate's production source. **That is not, by itself, the whole
@@ -291,6 +332,56 @@ pub(crate) fn button_style(
                 radius: 4.0.into(),
             },
             ..iced::widget::button::Style::default()
+        }
+    }
+}
+
+/// **Every scrollable's look** (RFC-083 T0 slice B), from the theme's own roles. `iced`'s own draws a
+/// rail (`background.weak`) and a handle (`background.strongest`, `primary.strong` when the pointer is
+/// on it, `primary.base` when dragged) from `iced::Theme`, which no `[theme]` reached.
+///
+/// - **The rail is not drawn.** The handle sits on the surface the list is drawn on, so the surface
+///   is what the guard measures it against (`background`, `surface_elevated`).
+/// - **The handle is `scrollbar_handle`, the same color still, hovered and dragged:** a hover carries
+///   no fact. (The handle's place and size carry the one fact a scrollbar has.)
+/// - **The middle-click auto-scroll marker takes existing roles:** `surface_elevated` fill,
+///   `border_focused` ring (1 px), `foreground` arrows, and no shadow. The arrows are the pair D5
+///   already measures at 4.5:1, and the ring is the pair the focus border is measured at 3:1, on
+///   both surfaces.
+///
+/// Every production `scrollable(` is given this style; `every_production_scrollable_has_the_themes_
+/// style` (`theme/tests.rs`) fails otherwise.
+pub(crate) fn scrollable_style(
+    theme: Theme,
+) -> impl Fn(&iced::Theme, iced::widget::scrollable::Status) -> iced::widget::scrollable::Style {
+    move |_base_theme: &iced::Theme, _status: iced::widget::scrollable::Status| {
+        use iced::widget::scrollable::{AutoScroll, Rail, Scroller, Style};
+        let rail = Rail {
+            background: None,
+            border: iced::Border::default(),
+            scroller: Scroller {
+                background: iced::Background::Color(theme.scrollbar_handle()),
+                border: iced::Border {
+                    radius: 2.0.into(),
+                    ..iced::Border::default()
+                },
+            },
+        };
+        Style {
+            container: iced::widget::container::Style::default(),
+            vertical_rail: rail,
+            horizontal_rail: rail,
+            gap: None,
+            auto_scroll: AutoScroll {
+                background: iced::Background::Color(theme.surface_elevated()),
+                border: iced::Border {
+                    color: theme.border_focused(),
+                    width: 1.0,
+                    radius: u32::MAX.into(),
+                },
+                shadow: iced::Shadow::default(),
+                icon: theme.foreground(),
+            },
         }
     }
 }

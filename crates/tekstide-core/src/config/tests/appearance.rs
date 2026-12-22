@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use crate::config::{
     CONTRAST_RULES, Colour, ColourError, ContrastFor, ContrastRatio, FallbackReason, FamilyError,
-    MAX_FONT_FAMILY_CHARS, MAX_SCRIM_ALPHA, MIN_FOCUS_CONTRAST, MIN_TEXT_CONTRAST, Palette,
-    SettingFallback, ThemeRole, contrast_ratio, enforce_contrast, parse_and_validate,
+    MAX_FONT_FAMILY_CHARS, MAX_SCRIM_ALPHA, MIN_DIALOG_BORDER_CONTRAST, MIN_FOCUS_CONTRAST,
+    MIN_SCROLLBAR_CONTRAST, MIN_TEXT_CONTRAST, Palette, SettingFallback, ThemeRole, contrast_ratio,
+    enforce_contrast, parse_and_validate, rule_ratio,
 };
 
 fn outcome(source: &str) -> crate::config::ConfigLoadOutcome {
@@ -39,7 +40,7 @@ fn ratio_of(source: &str, setting: &str) -> (u32, ThemeRole) {
 fn the_shipped_palette_meets_the_rules_it_enforces() {
     let palette = Palette::default();
     for (drawn, surface, purpose) in CONTRAST_RULES {
-        let ratio = contrast_ratio(palette.get(drawn), palette.get(surface));
+        let ratio = rule_ratio(&palette, drawn, surface, purpose);
         assert!(
             ratio >= purpose.minimum(),
             "{drawn:?} on {surface:?} is {ratio}"
@@ -47,6 +48,14 @@ fn the_shipped_palette_meets_the_rules_it_enforces() {
     }
     assert_eq!(ContrastFor::Text.minimum(), MIN_TEXT_CONTRAST);
     assert_eq!(ContrastFor::FocusIndicator.minimum(), MIN_FOCUS_CONTRAST);
+    assert_eq!(
+        ContrastFor::ScrollbarHandle.minimum(),
+        MIN_SCROLLBAR_CONTRAST
+    );
+    assert_eq!(
+        ContrastFor::DialogBorder.minimum(),
+        MIN_DIALOG_BORDER_CONTRAST
+    );
 }
 
 // --- colours ------------------------------------------------------------------
@@ -218,7 +227,7 @@ fn the_palette_that_comes_out_always_meets_every_rule() {
         let palette = Palette::with_overrides(&kept);
         for (drawn, surface, purpose) in CONTRAST_RULES {
             assert!(
-                contrast_ratio(palette.get(drawn), palette.get(surface)) >= purpose.minimum(),
+                rule_ratio(&palette, drawn, surface, purpose) >= purpose.minimum(),
                 "{wanted:?} produced an unreadable {drawn:?} on {surface:?}"
             );
         }
@@ -510,15 +519,18 @@ fn a_focus_border_below_3_to_1_falls_back_and_names_the_measured_ratio() {
     );
 }
 
-/// `accent` and the non-focus border are colours the user chose; they decorate,
-/// and the word or second channel is always there. Deliberately unmeasured, and
-/// said so in the book -- a decision, not an oversight.
+/// The ordinary border is a color the user chose; it decorates, and the word or second channel is
+/// always there. Deliberately unmeasured, and said so in the book -- a decision, not an oversight.
+/// (**`accent` is measured on exactly one pair since RFC-083 T0 slice B**: the dialog's border
+/// against the window as the scrim dims it; see
+/// `an_accent_the_scrim_dims_out_of_sight_falls_back_and_names_the_measured_ratio`. It is still not
+/// measured against the two surfaces, which `accent_is_still_free_against_the_two_surfaces` holds.)
 #[test]
-fn accent_and_the_ordinary_border_are_not_measured() {
-    let source = "[theme]\naccent = \"#0B0B0F\"\nborder_default = \"#0B0B0F\"\n";
+fn the_ordinary_border_is_not_measured() {
+    let source = "[theme]\nborder_default = \"#0B0B0F\"\n";
     let document = outcome(source);
     assert!(document.fallbacks.is_empty(), "{:?}", document.fallbacks);
-    assert_eq!(document.document.theme.overrides.len(), 2);
+    assert_eq!(document.document.theme.overrides.len(), 1);
 }
 
 // --- review 428 R2: the scrim stays a dimming layer ---------------------------
@@ -553,5 +565,320 @@ fn a_scrim_more_opaque_than_the_cap_is_reduced_to_it_with_a_diagnostic() {
     assert_eq!(
         over.document.theme.overrides[&ThemeRole::Scrim].a,
         MAX_SCRIM_ALPHA
+    );
+}
+
+// --- RFC-083 T0 slice B: the scrollbar's handle, and the dialog's border under the scrim ---------
+
+fn grey_hex(step: u32) -> String {
+    format!("#{step:02X}{step:02X}{step:02X}")
+}
+
+fn grey(step: u32) -> Colour {
+    let level = step as f32 / 255.0;
+    Colour::rgb(level, level, level)
+}
+
+fn only_fallback(source: &str) -> (String, ContrastFor, ThemeRole, u32) {
+    let found = reasons(source);
+    assert_eq!(found.len(), 1, "{found:?}");
+    match found[0].1 {
+        FallbackReason::LowContrast {
+            ratio,
+            against,
+            purpose,
+        } => (found[0].0.clone(), purpose, against, ratio.hundredths()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `scrollbar_handle` is a role like the other seven: in `ALL`, a `[theme]` key, a default. Ablated
+/// by removing it from `ALL`.
+#[test]
+fn the_scrollbar_handle_is_a_role_with_its_key_and_its_default() {
+    assert_eq!(ThemeRole::ALL.len(), 8);
+    assert!(ThemeRole::ALL.contains(&ThemeRole::ScrollbarHandle));
+    assert_eq!(ThemeRole::ScrollbarHandle.config_name(), "scrollbar_handle");
+    assert_eq!(
+        ThemeRole::from_config_name("scrollbar_handle"),
+        Some(ThemeRole::ScrollbarHandle)
+    );
+    assert_eq!(
+        Palette::default().scrollbar_handle,
+        Colour::rgb(0.45, 0.45, 0.45)
+    );
+    assert!(!ThemeRole::ScrollbarHandle.allows_alpha());
+    // A configured one is what the palette carries, and no other role moves.
+    let document = outcome("[theme]\nscrollbar_handle = \"#7A8A93\"\n");
+    assert!(document.fallbacks.is_empty(), "{:?}", document.fallbacks);
+    let palette = Palette::with_overrides(&document.document.theme.overrides);
+    assert_eq!(
+        palette.scrollbar_handle,
+        Colour::parse_hex("#7A8A93", false).unwrap()
+    );
+    assert_eq!(palette.background, Palette::default().background);
+    // Eight digits is refused on it: only the scrim is translucent.
+    let found = reasons("[theme]\nscrollbar_handle = \"#7A8A93FF\"\n");
+    assert_eq!(
+        found,
+        vec![(
+            "theme.scrollbar_handle".to_owned(),
+            FallbackReason::BadColour(ColourError::AlphaNotAllowed)
+        )]
+    );
+}
+
+/// The numbers the order gives, recomputed (independently, in Python, and here): the default handle
+/// on the default `background`, on the default `surface_elevated`, and on white, so a light `[theme]`
+/// that passes today still passes; and the configuration page's example handle on its example
+/// surfaces.
+#[test]
+fn the_measured_values_of_the_default_scrollbar_handle() {
+    let palette = Palette::default();
+    let hundredths = |a: Colour, b: Colour| (contrast_ratio(a, b) * 100.0).round() as i32;
+    assert_eq!(
+        hundredths(palette.scrollbar_handle, palette.background),
+        385
+    );
+    assert_eq!(
+        hundredths(palette.scrollbar_handle, palette.surface_elevated),
+        348
+    );
+    assert_eq!(
+        hundredths(palette.scrollbar_handle, Colour::rgb(1.0, 1.0, 1.0)),
+        476
+    );
+    let example = Colour::parse_hex("#7A8A93", false).unwrap();
+    for (surface, wanted) in [("#0B1F2A", 473), ("#12303F", 387)] {
+        assert_eq!(
+            hundredths(example, Colour::parse_hex(surface, false).unwrap()),
+            wanted,
+            "{surface}"
+        );
+    }
+}
+
+/// **Rule: `scrollbar_handle` against `background`, 3:1.** A handle too close to the window goes
+/// back to its default, and the diagnostic names the ratio it measured and the role it was measured
+/// against. Exactly at the minimum passes, one step under does not; built from the arithmetic.
+#[test]
+fn a_handle_below_3_to_1_on_the_background_falls_back_and_names_the_measured_ratio() {
+    let (setting, purpose, against, hundredths) =
+        only_fallback("[theme]\nscrollbar_handle = \"#101014\"\n");
+    assert_eq!(setting, "theme.scrollbar_handle");
+    assert_eq!(purpose, ContrastFor::ScrollbarHandle);
+    assert_eq!(against, ThemeRole::Background);
+    assert!((100..300).contains(&hundredths), "{hundredths}");
+
+    // On a configured light background, with the surfaces the handle is drawn on set to match, the
+    // smallest grey that clears 3:1 is kept and the one under it is not. Both surfaces are set so
+    // that only the `background` rule is the edge under test.
+    let surround = "background = \"#FFFFFF\"\nforeground = \"#000000\"\n\
+         surface_elevated = \"#FFFFFF\"\nborder_focused = \"#000000\"\n\
+         scrim = \"#00000066\"\naccent = \"#FFFFFF\"\n";
+    let white = Colour::rgb(1.0, 1.0, 1.0);
+    // The lightest grey that still clears 3:1 on white (the handle is darker than the window).
+    let darkest_passing = (0..=255u32)
+        .filter(|step| contrast_ratio(grey(*step), white) >= MIN_SCROLLBAR_CONTRAST)
+        .max()
+        .expect("some grey clears 3:1 on white");
+    let kept = outcome(&format!(
+        "[theme]\n{surround}scrollbar_handle = \"{}\"\n",
+        grey_hex(darkest_passing)
+    ));
+    assert!(
+        !kept
+            .fallbacks
+            .iter()
+            .any(|f| f.setting == "theme.scrollbar_handle"),
+        "{:?}",
+        kept.fallbacks
+    );
+    let lighter = outcome(&format!(
+        "[theme]\n{surround}scrollbar_handle = \"{}\"\n",
+        grey_hex(darkest_passing + 1)
+    ));
+    assert!(
+        lighter
+            .fallbacks
+            .iter()
+            .any(|f| f.setting == "theme.scrollbar_handle"),
+        "one step under the minimum was kept"
+    );
+}
+
+/// **Rule: `scrollbar_handle` against `surface_elevated`, 3:1.** A handle that clears the window and
+/// not the dialog's own surface falls back on that rule alone, and the board is told which surface.
+/// The shipped `surface_elevated` is the lighter of the two, so the band exists: it is found from
+/// the arithmetic, not picked.
+#[test]
+fn a_handle_that_clears_the_background_but_not_the_surface_names_the_surface() {
+    let palette = Palette::default();
+    let step = (0..=255u32)
+        .find(|step| {
+            contrast_ratio(grey(*step), palette.background) >= MIN_SCROLLBAR_CONTRAST
+                && contrast_ratio(grey(*step), palette.surface_elevated) < MIN_SCROLLBAR_CONTRAST
+        })
+        .expect("a grey between the two thresholds exists");
+    let (setting, purpose, against, hundredths) = only_fallback(&format!(
+        "[theme]\nscrollbar_handle = \"{}\"\n",
+        grey_hex(step)
+    ));
+    assert_eq!(setting, "theme.scrollbar_handle");
+    assert_eq!(purpose, ContrastFor::ScrollbarHandle);
+    assert_eq!(against, ThemeRole::SurfaceElevated);
+    assert!(hundredths < 300, "{hundredths}");
+    // ...and the first grey that clears both is kept.
+    let clears_both = (step..=255u32)
+        .find(|step| {
+            contrast_ratio(grey(*step), palette.surface_elevated) >= MIN_SCROLLBAR_CONTRAST
+        })
+        .expect("a grey clears both");
+    assert!(
+        outcome(&format!(
+            "[theme]\nscrollbar_handle = \"{}\"\n",
+            grey_hex(clears_both)
+        ))
+        .fallbacks
+        .is_empty()
+    );
+}
+
+/// **Rule: `accent`, the dialog's border, against `background` as the scrim dims it, 3:1.** The
+/// surface is the window **under the scrim**, not `background` itself: a dark accent on the shipped
+/// background reads the ratio of the dimmed window. The fallback is the one the board names.
+#[test]
+fn an_accent_the_scrim_dims_out_of_sight_falls_back_and_names_the_measured_ratio() {
+    let (setting, purpose, against, hundredths) = only_fallback("[theme]\naccent = \"#0B0B0F\"\n");
+    assert_eq!(setting, "theme.accent");
+    assert_eq!(purpose, ContrastFor::DialogBorder);
+    assert_eq!(against, ThemeRole::Background);
+    // Near-black on a window the scrim has made near-black: a hair over 1.
+    assert!((100..300).contains(&hundredths), "{hundredths}");
+
+    // The surface really is dimmed: the shipped accent measures differently against the dimmed
+    // window than against the undimmed `background`, and the rule uses the dimmed one.
+    let palette = Palette::default();
+    let dimmed = rule_ratio(
+        &palette,
+        ThemeRole::Accent,
+        ThemeRole::Background,
+        ContrastFor::DialogBorder,
+    );
+    let undimmed = contrast_ratio(palette.accent, palette.background);
+    assert!(
+        (dimmed - undimmed).abs() > 0.5,
+        "the rule did not dim the surface: {dimmed} vs {undimmed}"
+    );
+    assert!(
+        (dimmed * 100.0).round() as i32 == 709,
+        "the shipped accent on the shipped dimmed window is 7.09:1, measured {dimmed}"
+    );
+
+    // Exactly-at and just-under, from the arithmetic, on a light window whose dimmed color is
+    // grey 0.25: the darkest grey accent that clears 3:1 is kept, the next darker one is not.
+    let surround = "background = \"#FFFFFF\"\nforeground = \"#000000\"\n\
+         surface_elevated = \"#FFFFFF\"\nborder_focused = \"#000000\"\n\
+         scrollbar_handle = \"#000000\"\n";
+    let dimmed_white = Colour::rgb(0.25, 0.25, 0.25);
+    let darkest_passing = (0..=255u32)
+        .rev()
+        .take_while(|step| contrast_ratio(grey(*step), dimmed_white) >= MIN_DIALOG_BORDER_CONTRAST)
+        .last()
+        .expect("some grey clears 3:1 on the dimmed window");
+    let kept = outcome(&format!(
+        "[theme]\n{surround}accent = \"{}\"\n",
+        grey_hex(darkest_passing)
+    ));
+    assert!(
+        !kept.fallbacks.iter().any(|f| f.setting == "theme.accent"),
+        "{:?}",
+        kept.fallbacks
+    );
+    let darker = outcome(&format!(
+        "[theme]\n{surround}accent = \"{}\"\n",
+        grey_hex(darkest_passing - 1)
+    ));
+    assert!(
+        darker.fallbacks.iter().any(|f| f.setting == "theme.accent"),
+        "one step under the minimum was kept"
+    );
+}
+
+/// **The scrim is a member of the dialog-border rule.** Two shipped colors (`accent`, `background`)
+/// fail against a configured light scrim, and the only configured thing that can be taken back is
+/// the scrim. Were it not a member, the palette that comes out would fail a rule with nothing left
+/// to revert -- the all-default argument the loop's termination rests on.
+#[test]
+fn a_configured_scrim_that_dims_nothing_is_taken_back_by_the_dialog_border_rule() {
+    let (setting, purpose, _, hundredths) = only_fallback("[theme]\nscrim = \"#FFFFFFE5\"\n");
+    assert_eq!(setting, "theme.scrim");
+    assert_eq!(purpose, ContrastFor::DialogBorder);
+    assert!(hundredths < 300, "{hundredths}");
+    assert!(
+        outcome("[theme]\nscrim = \"#FFFFFFE5\"\n")
+            .document
+            .theme
+            .overrides
+            .is_empty()
+    );
+}
+
+/// A rule takes back **every configured member**, as the others do: a dark `accent` on a light
+/// `background` with a dark scrim fails the rule on the dimmed light window, and takes `accent`,
+/// `background` and `scrim` back together, each named, with the same measured ratio -- and the
+/// palette that comes out meets every rule (the cascade then also takes the light theme's
+/// `foreground`, which the shipped dark `background` now fails).
+#[test]
+fn the_dialog_border_rule_takes_back_accent_background_and_scrim_together() {
+    let source = "[theme]\nbackground = \"#FFFFFF\"\nforeground = \"#1A1A1A\"\n\
+         surface_elevated = \"#F0F0F0\"\nborder_default = \"#767676\"\n\
+         border_focused = \"#0050B0\"\naccent = \"#0050B0\"\n";
+    let found = reasons(source);
+    let named: Vec<&str> = found.iter().map(|(setting, _)| setting.as_str()).collect();
+    for expected in ["theme.accent", "theme.background"] {
+        assert!(named.contains(&expected), "{expected} not named: {named:?}");
+    }
+    let accent = found.iter().find(|(s, _)| s == "theme.accent").unwrap();
+    match accent.1 {
+        FallbackReason::LowContrast {
+            ratio,
+            against,
+            purpose,
+        } => {
+            assert_eq!(purpose, ContrastFor::DialogBorder);
+            assert_eq!(against, ThemeRole::Background);
+            assert_eq!(
+                ratio.hundredths(),
+                137,
+                "#0050B0 on the dimmed white window"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // Whatever is kept meets every rule.
+    let palette = Palette::with_overrides(&outcome(source).document.theme.overrides);
+    for (drawn, surface, purpose) in CONTRAST_RULES {
+        assert!(rule_ratio(&palette, drawn, surface, purpose) >= purpose.minimum());
+    }
+}
+
+/// `accent` is **not** measured against the two surfaces (the book's *"accent and border_default
+/// are decoration"*, narrowed by this slice to one pair): the only rule with `accent` in it is the
+/// dimmed window. Ablated by adding `accent` against `background` or `surface_elevated` as a rule.
+#[test]
+fn accent_is_measured_on_exactly_one_pair_the_window_as_the_scrim_dims_it() {
+    let rules_on_accent: Vec<_> = CONTRAST_RULES
+        .iter()
+        .filter(|(drawn, _, _)| *drawn == ThemeRole::Accent)
+        .collect();
+    assert_eq!(
+        rules_on_accent,
+        vec![&(
+            ThemeRole::Accent,
+            ThemeRole::Background,
+            ContrastFor::DialogBorder
+        )],
+        "accent is measured on exactly one pair, and it is the dimmed window"
     );
 }

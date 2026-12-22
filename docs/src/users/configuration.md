@@ -129,6 +129,7 @@ surface_elevated = "#12303F"   # the bar, dialogs and cards text sits on
 accent           = "#FFB000"   # the border of a dialog
 border_default   = "#7A8A93"
 border_focused   = "#FFB000"
+scrollbar_handle = "#7A8A93"   # a scrollbar's handle
 scrim            = "#00000099" # the dimming behind a dialog; the only color that can be transparent
 
 [font]

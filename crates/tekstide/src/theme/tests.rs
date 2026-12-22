@@ -60,6 +60,7 @@ fn derived_contrast_pairs(theme: &Theme) -> Vec<DerivedContrastPair> {
         border_focused,
         surface_elevated,
         scrim,
+        scrollbar_handle,
         font_size_body,
         font_size_heading,
         font_size_status,
@@ -94,6 +95,9 @@ fn derived_contrast_pairs(theme: &Theme) -> Vec<DerivedContrastPair> {
         ("border_default", border_default),
         ("border_focused", border_focused),
         ("accent", accent),
+        // RFC-083 T0 slice B: the handle is drawn on each of the two surfaces (the Project Board on
+        // `background`, a dialog's list on `surface_elevated`), at 3:1 like the other non-text marks.
+        ("scrollbar_handle", scrollbar_handle),
     ] {
         for (backdrop_label, backdrop_color) in backdrops {
             pairs.push(DerivedContrastPair {
@@ -246,20 +250,13 @@ fn all_text_colour_assignments(code: &str) -> Vec<(&'static str, String)> {
 /// ban list: there is exactly one shape that passes, not an open set of
 /// shapes that fail.
 fn is_bare_theme_role_accessor(value: &str) -> bool {
-    const ROLES: [&str; 7] = [
-        "background",
-        "foreground",
-        "accent",
-        "border_default",
-        "border_focused",
-        "surface_elevated",
-        "scrim",
-    ];
+    // Every role, from the list that defines them, so a new role cannot be left out of this one.
+    let roles = tekstide_core::config::ThemeRole::ALL.map(|role| role.config_name());
     let value = value
         .strip_prefix("Some(")
         .and_then(|rest| rest.strip_suffix(')'))
         .unwrap_or(value);
-    ROLES.iter().any(|role| {
+    roles.iter().any(|role| {
         value
             .strip_suffix(&format!(".{role}()"))
             .is_some_and(|receiver| {
@@ -740,4 +737,284 @@ fn function_body(source: &str, signature_prefix: &str) -> String {
         i += 1;
     }
     after_signature[open + 1..i].to_owned()
+}
+
+// --- RFC-083 T0 slice B: the application's own theme, and one style for every scrollable ---------
+
+/// The three states a scrollable can be in, each with the scrollbar the pointer is on and with
+/// the ones where the scrollbar is not needed (`disabled`: the content fits).
+fn every_scrollable_status() -> Vec<iced::widget::scrollable::Status> {
+    use iced::widget::scrollable::Status;
+    let mut all = Vec::new();
+    for flags in 0..16u8 {
+        let on = |bit: u8| flags & (1 << bit) != 0;
+        all.push(Status::Active {
+            is_horizontal_scrollbar_disabled: on(0),
+            is_vertical_scrollbar_disabled: on(1),
+        });
+        all.push(Status::Hovered {
+            is_horizontal_scrollbar_hovered: on(2),
+            is_vertical_scrollbar_hovered: on(3),
+            is_horizontal_scrollbar_disabled: on(0),
+            is_vertical_scrollbar_disabled: on(1),
+        });
+        all.push(Status::Dragged {
+            is_horizontal_scrollbar_dragged: on(2),
+            is_vertical_scrollbar_dragged: on(3),
+            is_horizontal_scrollbar_disabled: on(0),
+            is_vertical_scrollbar_disabled: on(1),
+        });
+    }
+    all
+}
+
+fn a_configured_theme() -> Theme {
+    use tekstide_core::config::{Colour, FontSettings, ThemeRole, ThemeSettings};
+    let mut settings = ThemeSettings::default();
+    for (role, colour) in [
+        (ThemeRole::Background, Colour::rgb(0.10, 0.20, 0.30)),
+        (ThemeRole::Foreground, Colour::rgb(0.95, 0.90, 0.80)),
+        (ThemeRole::Accent, Colour::rgb(1.0, 0.69, 0.0)),
+        (ThemeRole::SurfaceElevated, Colour::rgb(0.14, 0.26, 0.36)),
+        (ThemeRole::BorderFocused, Colour::rgb(1.0, 0.7, 0.0)),
+        (ThemeRole::ScrollbarHandle, Colour::rgb(0.48, 0.54, 0.58)),
+    ] {
+        settings.overrides.insert(role, colour);
+    }
+    Theme::from_settings(&settings, &FontSettings::default(), None)
+}
+
+/// **The handle is one color in every state, and the rail is not drawn.** From the configured roles,
+/// for every status `iced` can pass (still, hovered, dragged, either bar, either bar disabled), and
+/// whatever the base theme is: so a hover carries no fact the handle's place does not, and the
+/// system's light or dark setting reaches nothing. Ablated by returning `iced`'s default style.
+#[test]
+fn a_scrollable_is_drawn_from_the_configured_roles_in_every_state() {
+    let theme = a_configured_theme();
+    let style = super::scrollable_style(theme);
+    let handle = iced::Background::Color(theme.scrollbar_handle());
+    for base in [iced::Theme::Light, iced::Theme::Dark] {
+        for status in every_scrollable_status() {
+            let drawn = style(&base, status);
+            for rail in [drawn.vertical_rail, drawn.horizontal_rail] {
+                assert_eq!(rail.background, None, "the rail is not drawn: {status:?}");
+                assert_eq!(rail.border.width, 0.0, "{status:?}");
+                assert_eq!(rail.scroller.background, handle, "{status:?}");
+                assert_eq!(rail.scroller.border.width, 0.0, "{status:?}");
+            }
+            assert_eq!(drawn.gap, None, "{status:?}");
+            assert_eq!(drawn.container, iced::widget::container::Style::default());
+        }
+    }
+}
+
+/// **The middle-click auto-scroll marker takes existing roles:** `surface_elevated` fill,
+/// `border_focused` ring, `foreground` arrows, no shadow. Each is a pair the guard already measures
+/// (`foreground` on `surface_elevated` at 4.5:1; `border_focused` on both surfaces at 3:1).
+#[test]
+fn the_auto_scroll_marker_takes_its_colors_from_existing_roles() {
+    let theme = a_configured_theme();
+    let style = super::scrollable_style(theme);
+    for status in every_scrollable_status() {
+        let marker = style(&iced::Theme::Light, status).auto_scroll;
+        assert_eq!(
+            marker.background,
+            iced::Background::Color(theme.surface_elevated())
+        );
+        assert_eq!(marker.border.color, theme.border_focused());
+        assert!(marker.border.width > 0.0);
+        assert_eq!(marker.icon, theme.foreground());
+        assert_eq!(marker.shadow, iced::Shadow::default());
+    }
+}
+
+/// **The application's own `iced` theme is Tekstide's.** Each field of `iced`'s palette takes a role:
+/// `background` ← `background`, `text` ← `foreground`, `primary` ← `accent`, and `success`,
+/// `warning` and `danger` ← `foreground` (nothing Tekstide draws asks for them). Held for the
+/// shipped theme and a configured one, and the extended palette `iced` derives starts from them.
+#[test]
+fn the_applications_iced_theme_is_built_from_the_roles() {
+    for theme in [Theme::default(), a_configured_theme()] {
+        let iced_theme = theme.iced_theme();
+        let palette = iced_theme.palette();
+        assert_eq!(palette.background, theme.background());
+        assert_eq!(palette.text, theme.foreground());
+        assert_eq!(palette.primary, theme.accent());
+        assert_eq!(palette.success, theme.foreground());
+        assert_eq!(palette.warning, theme.foreground());
+        assert_eq!(palette.danger, theme.foreground());
+        let extended = iced_theme.extended_palette();
+        assert_eq!(extended.background.base.color, theme.background());
+        assert_eq!(extended.primary.base.color, theme.accent());
+        // What `iced` draws behind everything (the window's base style) is the theme's.
+        let base = iced::theme::Base::base(&iced_theme);
+        assert_eq!(base.background_color, theme.background());
+        assert_eq!(base.text_color, theme.foreground());
+    }
+    // ...and it is not either of `iced`'s own, which is what the system's setting chose.
+    assert_ne!(Theme::default().iced_theme(), iced::Theme::Dark);
+    assert_ne!(Theme::default().iced_theme(), iced::Theme::Light);
+}
+
+/// `iced` takes its theme from the application, and the application asks `State::iced_theme`: the
+/// wiring is held at the source, as `the_theme_button_applies_the_theme_style` holds the button's.
+/// Ablated by removing the `.theme(..)`.
+#[test]
+fn the_application_is_built_with_the_roles_theme() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"),
+    )
+    .expect("main.rs");
+    let flat = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    let application = flat
+        .split("iced::application(boot")
+        .nth(1)
+        .expect("the application is built in main.rs");
+    assert!(
+        application.contains(".theme(shell::State::iced_theme)"),
+        "`main.rs` must give the application `.theme(shell::State::iced_theme)`"
+    );
+}
+
+/// The index just past the `)` that closes the `(` at `open`.
+fn after_balanced_parens(code: &str, open: usize) -> usize {
+    let bytes = code.as_bytes();
+    assert_eq!(bytes[open], b'(');
+    let mut depth = 0;
+    let mut i = open;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            b'"' => {
+                i += 1;
+                while bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    panic!("unbalanced parentheses");
+}
+
+/// Every `scrollable(` call in `code` that is not given the theme's style, as the text of the call
+/// and the chain after it. **The property, not the spelling**: it follows the builder chain whatever
+/// the formatting (`.id(..)`, `.direction(..)`, `.width(..)` in any order, over any number of lines)
+/// and requires one `.style(..)` whose argument is `crate::theme::scrollable_style(..)`.
+fn scrollables_without_the_themes_style(code: &str) -> (usize, Vec<String>) {
+    let mut sites = 0;
+    let mut unstyled = Vec::new();
+    let mut from = 0;
+    while let Some(found) = code[from..].find("scrollable(") {
+        let at = from + found;
+        from = at + "scrollable(".len();
+        let before = &code[..at];
+        // A definition, a path segment (`scrollable::`, `operation::scrollable(`), or part of a
+        // longer name is not a widget being built.
+        if before.ends_with("fn ")
+            || before.ends_with("operation::")
+            || before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+        {
+            continue;
+        }
+        sites += 1;
+        let open = at + "scrollable".len();
+        let mut end = after_balanced_parens(code, open);
+        let mut styled = false;
+        loop {
+            let rest = &code[end..];
+            let trimmed = rest.trim_start();
+            let Some(method) = trimmed.strip_prefix('.') else {
+                break;
+            };
+            let name_len = method
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(method.len());
+            let name = &method[..name_len];
+            if name.is_empty() || !method[name_len..].starts_with('(') {
+                break;
+            }
+            let method_open = code.len() - method.len() + name_len;
+            let method_end = after_balanced_parens(code, method_open);
+            if name == "style" {
+                let argument: String = code[method_open + 1..method_end - 1]
+                    .split_whitespace()
+                    .collect();
+                if argument.starts_with("crate::theme::scrollable_style(") {
+                    styled = true;
+                }
+            }
+            end = method_end;
+        }
+        if !styled {
+            unstyled.push(
+                code[at..end]
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        }
+    }
+    (sites, unstyled)
+}
+
+/// **Every production `scrollable(` takes the theme's style** -- the seven the inventory counted
+/// (§1.3) and any added later. Without it `iced` draws a rail and a handle from `iced::Theme`, in
+/// colors no `[theme]` reaches and nothing measures. Ablated by deleting the `.style(..)` from one
+/// site (the scan names it).
+#[test]
+fn every_production_scrollable_has_the_themes_style() {
+    let mut sites = 0;
+    let mut unstyled = Vec::new();
+    for (path, code) in crate::shell::tests::production_sources() {
+        let (found, missing) = scrollables_without_the_themes_style(&code);
+        sites += found;
+        unstyled.extend(missing.into_iter().map(|call| format!("{path}: {call}")));
+    }
+    assert!(
+        sites > 0,
+        "found no `scrollable(` in production at all -- this test would otherwise pass vacuously"
+    );
+    assert!(
+        unstyled.is_empty(),
+        "a production `scrollable(` is not given `.style(crate::theme::scrollable_style(..))`, so \
+         it draws from `iced::Theme` and no `[theme]` reaches it: {unstyled:?}"
+    );
+}
+
+/// The scan itself can go red, and does not care how the chain is formatted -- a scan that cannot
+/// fail is not a guard (review 331's lesson, which `assemble_change_review_layout`'s doc records).
+#[test]
+fn the_scrollable_scan_goes_red_on_an_unstyled_scrollable_and_ignores_formatting() {
+    let styled = "let a = scrollable(column(lines).spacing(12))\n    .id(ID)\n    \
+                  .style(crate::theme::scrollable_style(state.theme))\n    .width(Length::Fill);";
+    let reformatted = "scrollable(content).width(Length::Fill)\n.height(Length::Fill).direction(\
+                       scrollable::Direction::Vertical(scrollable::Scrollbar::new().spacing(8)))\n\
+                       .style(\n    crate::theme::scrollable_style(\n        theme,\n    ),\n)\n.into()";
+    let unstyled = "scrollable(column(lines).spacing(12)).width(Length::Fill).height(Length::Fill)";
+    let wrong_style = "scrollable(x).style(iced::widget::scrollable::default).width(1)";
+    let not_a_widget = "fn scrollable(a: u8) {} operation::scrollable(x); scrollable::Status";
+    assert_eq!(scrollables_without_the_themes_style(styled), (1, vec![]));
+    assert_eq!(
+        scrollables_without_the_themes_style(reformatted),
+        (1, vec![])
+    );
+    let (sites, missing) = scrollables_without_the_themes_style(unstyled);
+    assert_eq!((sites, missing.len()), (1, 1), "{missing:?}");
+    let (sites, missing) = scrollables_without_the_themes_style(wrong_style);
+    assert_eq!((sites, missing.len()), (1, 1), "{missing:?}");
+    assert_eq!(
+        scrollables_without_the_themes_style(not_a_widget),
+        (0, vec![])
+    );
 }

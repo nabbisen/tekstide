@@ -436,6 +436,8 @@ project-board-configuration-fallback = Configuration: { $setting } was not used,
     [colour-alpha-not-allowed] Only the scrim can be transparent; write # and six hex digits.
     [low-contrast] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 4.5:1 that keeps text readable.
     [low-contrast-focus] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 3:1 that keeps the focus border visible.
+    [low-contrast-scrollbar] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 3:1 that keeps a scrollbar's handle visible.
+    [low-contrast-dialog-border] The dialog's border (theme.accent) against the window as the scrim dims it (theme.background with theme.scrim over it) is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 3:1 that keeps the dialog's edge visible.
     [not-a-whole-number] It must be a whole number of lines, 0 or more, such as 5000.
     [not-a-boolean] It must be true or false, without quotes.
     [not-a-number] It must be a number, such as 14.

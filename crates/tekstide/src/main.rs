@@ -46,6 +46,10 @@ fn main() -> iced::Result {
         // scales the logical layout space inside the fixed physical
         // window, which is D1's own required property, by construction.
         .scale_factor(shell::State::interface_scale)
+        // RFC-083 T0 slice B: the application's own `iced` theme, built from Tekstide's roles. Without
+        // it `iced` chose one from the system's light or dark setting (or `ICED_THEME`), and every
+        // widget left on its default drew from that.
+        .theme(shell::State::iced_theme)
         .run()
 }
 

@@ -20740,8 +20740,13 @@ fn change_review_layout_pins_fixed_regions_regardless_of_list_length() {
         let content: iced::Element<'_, Message, iced::Theme, ()> =
             iced::widget::column(content_lines).into();
 
-        let mut page =
-            super::assemble_change_review_layout(pinned_top, file_rows, pinned_middle, content);
+        let mut page = super::assemble_change_review_layout(
+            crate::theme::Theme::default(),
+            pinned_top,
+            file_rows,
+            pinned_middle,
+            content,
+        );
 
         let renderer = ();
         let mut tree = iced::advanced::widget::Tree::new(page.as_widget());
@@ -24069,6 +24074,22 @@ fn every_way_an_appearance_setting_falls_back_has_its_own_sentence() {
                 purpose: tekstide_core::config::ContrastFor::FocusIndicator,
             },
         ),
+        (
+            "theme.scrollbar_handle",
+            FallbackReason::LowContrast {
+                ratio: ContrastRatio::from_ratio(2.999),
+                against: ThemeRole::SurfaceElevated,
+                purpose: tekstide_core::config::ContrastFor::ScrollbarHandle,
+            },
+        ),
+        (
+            "theme.accent",
+            FallbackReason::LowContrast {
+                ratio: ContrastRatio::from_ratio(1.375),
+                against: ThemeRole::Background,
+                purpose: tekstide_core::config::ContrastFor::DialogBorder,
+            },
+        ),
         ("terminal.scrollback_lines", FallbackReason::NotAWholeNumber),
         ("font.body_size", FallbackReason::NotANumber),
         ("font.body_size", FallbackReason::SizeOutOfRange),
@@ -24110,6 +24131,20 @@ fn every_way_an_appearance_setting_falls_back_has_its_own_sentence() {
                         && text.contains("below the 3:1")
                         && text.contains("focus border"),
                     "the focus minimum is 3:1 and must read 2.99, never 3.00: {text}"
+                ),
+                tekstide_core::config::ContrastFor::ScrollbarHandle => assert!(
+                    text.contains("theme.scrollbar_handle was not used")
+                        && text.contains("theme.surface_elevated is 2.99:1")
+                        && text.contains("below the 3:1")
+                        && text.contains("scrollbar's handle"),
+                    "the handle's minimum is 3:1 and must read 2.99, never 3.00: {text}"
+                ),
+                tekstide_core::config::ContrastFor::DialogBorder => assert!(
+                    text.contains("dialog's border (theme.accent)")
+                        && text.contains("dims it")
+                        && text.contains("is 1.37:1")
+                        && text.contains("below the 3:1"),
+                    "the dimmed window is named, with the measured ratio floored: {text}"
                 ),
             }
         }

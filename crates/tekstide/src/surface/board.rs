@@ -142,6 +142,7 @@ pub fn view<'a, Message: 'a + Clone>(
             right: 12.0,
             ..iced::Padding::ZERO
         }))
+        .style(crate::theme::scrollable_style(*theme))
         .id(board_scroll_id())
         .width(Length::Fill)
         .height(Length::Fill)

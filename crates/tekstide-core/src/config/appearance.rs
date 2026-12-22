@@ -25,6 +25,16 @@ pub const MIN_TEXT_CONTRAST: f32 = 4.5;
 /// holds the shipped palette to.
 pub const MIN_FOCUS_CONTRAST: f32 = 3.0;
 
+/// **RFC-083 T0 slice B.** A scrollbar's handle is the only sign that a list goes on, so it is held
+/// to WCAG's non-text minimum against the two surfaces it is drawn on (`background` for the Project
+/// Board, `surface_elevated` inside a dialog).
+pub const MIN_SCROLLBAR_CONTRAST: f32 = 3.0;
+
+/// **RFC-083 T0 slice B.** A dialog's border (`accent`) is what separates the dialog from the window
+/// behind it, and that window is drawn **under the scrim**. So `accent` is measured against
+/// `background` *as the scrim dims it*, at WCAG's non-text minimum.
+pub const MIN_DIALOG_BORDER_CONTRAST: f32 = 3.0;
+
 /// **RFC-054 PR-054-C, review 428 R2.** The scrim exists so a dialog is drawn
 /// over content that is still faintly visible; a fully opaque one is
 /// indistinguishable from a rectangle the application did not draw. A configured
@@ -92,7 +102,7 @@ pub enum ColourError {
     AlphaNotAllowed,
 }
 
-/// The seven roles `Theme` already names -- no new ones (RFC-054 §7).
+/// The roles `Theme` names: the seven of RFC-054 §7, and (RFC-083 T0) `scrollbar_handle`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ThemeRole {
     Background,
@@ -102,10 +112,11 @@ pub enum ThemeRole {
     BorderFocused,
     SurfaceElevated,
     Scrim,
+    ScrollbarHandle,
 }
 
 impl ThemeRole {
-    pub const ALL: [ThemeRole; 7] = [
+    pub const ALL: [ThemeRole; 8] = [
         ThemeRole::Background,
         ThemeRole::Foreground,
         ThemeRole::Accent,
@@ -113,6 +124,7 @@ impl ThemeRole {
         ThemeRole::BorderFocused,
         ThemeRole::SurfaceElevated,
         ThemeRole::Scrim,
+        ThemeRole::ScrollbarHandle,
     ];
 
     /// The key in `[theme]`, and the part of the setting name after `theme.`.
@@ -125,6 +137,7 @@ impl ThemeRole {
             ThemeRole::BorderFocused => "border_focused",
             ThemeRole::SurfaceElevated => "surface_elevated",
             ThemeRole::Scrim => "scrim",
+            ThemeRole::ScrollbarHandle => "scrollbar_handle",
         }
     }
 
@@ -149,6 +162,14 @@ pub enum ContrastFor {
     /// The focus indicator against the surface it is drawn on:
     /// [`MIN_FOCUS_CONTRAST`].
     FocusIndicator,
+    /// A scrollbar's handle against the surface it is drawn on:
+    /// [`MIN_SCROLLBAR_CONTRAST`].
+    ScrollbarHandle,
+    /// A dialog's border (`accent`) against the window as the scrim dims it:
+    /// [`MIN_DIALOG_BORDER_CONTRAST`]. **The surface is not `background` itself** but
+    /// `background` with `scrim` laid over it ([`rule_ratio`]), and `scrim` is a member of the rule:
+    /// a configured one can fail it, so it is taken back with the other two.
+    DialogBorder,
 }
 
 impl ContrastFor {
@@ -156,6 +177,8 @@ impl ContrastFor {
         match self {
             ContrastFor::Text => MIN_TEXT_CONTRAST,
             ContrastFor::FocusIndicator => MIN_FOCUS_CONTRAST,
+            ContrastFor::ScrollbarHandle => MIN_SCROLLBAR_CONTRAST,
+            ContrastFor::DialogBorder => MIN_DIALOG_BORDER_CONTRAST,
         }
     }
 }
@@ -166,7 +189,11 @@ impl ContrastFor {
 /// decorate, and the word (or the second channel) is always present, so a user
 /// may choose them freely. The scrim is bounded separately
 /// ([`MAX_SCRIM_ALPHA`]).
-pub const CONTRAST_RULES: [(ThemeRole, ThemeRole, ContrastFor); 4] = [
+///
+/// **RFC-083 T0 slice B added three** (so `accent` is no longer entirely free, on one pair only):
+/// the scrollbar's handle on the two surfaces it is drawn on, and `accent`, the dialog's border,
+/// against the window as the scrim dims it ([`ContrastFor::DialogBorder`]).
+pub const CONTRAST_RULES: [(ThemeRole, ThemeRole, ContrastFor); 7] = [
     (
         ThemeRole::Foreground,
         ThemeRole::Background,
@@ -186,8 +213,49 @@ pub const CONTRAST_RULES: [(ThemeRole, ThemeRole, ContrastFor); 4] = [
         ThemeRole::BorderFocused,
         ThemeRole::SurfaceElevated,
         ContrastFor::FocusIndicator,
+    ),
+    (
+        ThemeRole::ScrollbarHandle,
+        ThemeRole::Background,
+        ContrastFor::ScrollbarHandle,
+    ),
+    (
+        ThemeRole::ScrollbarHandle,
+        ThemeRole::SurfaceElevated,
+        ContrastFor::ScrollbarHandle,
+    ),
+    (
+        ThemeRole::Accent,
+        ThemeRole::Background,
+        ContrastFor::DialogBorder,
     ),
 ];
+
+/// `top` laid over the opaque `under`, straight alpha (what the renderer does with the scrim).
+fn composite_over(top: Colour, under: Colour) -> Colour {
+    Colour::rgb(
+        top.r * top.a + under.r * (1.0 - top.a),
+        top.g * top.a + under.g * (1.0 - top.a),
+        top.b * top.a + under.b * (1.0 - top.a),
+    )
+}
+
+/// The ratio one of [`CONTRAST_RULES`] measures in `palette`. **For every rule but
+/// [`ContrastFor::DialogBorder`] it is the ratio of the two roles named; for that one the surface is
+/// `surface` with the palette's `scrim` laid over it**, because that is where a dialog's border
+/// meets the window.
+pub fn rule_ratio(
+    palette: &Palette,
+    drawn: ThemeRole,
+    surface: ThemeRole,
+    purpose: ContrastFor,
+) -> f32 {
+    let surface = match purpose {
+        ContrastFor::DialogBorder => composite_over(palette.scrim, palette.get(surface)),
+        _ => palette.get(surface),
+    };
+    contrast_ratio(palette.get(drawn), surface)
+}
 
 /// Every role's colour. `Default` is the **shipped** palette; `Theme::default`
 /// is built from it.
@@ -200,6 +268,8 @@ pub struct Palette {
     pub border_focused: Colour,
     pub surface_elevated: Colour,
     pub scrim: Colour,
+    /// RFC-083 T0: a scrollbar's handle, the same color still, hovered and dragged.
+    pub scrollbar_handle: Colour,
 }
 
 impl Palette {
@@ -212,6 +282,7 @@ impl Palette {
             ThemeRole::BorderFocused => self.border_focused,
             ThemeRole::SurfaceElevated => self.surface_elevated,
             ThemeRole::Scrim => self.scrim,
+            ThemeRole::ScrollbarHandle => self.scrollbar_handle,
         }
     }
 
@@ -224,6 +295,7 @@ impl Palette {
             ThemeRole::BorderFocused => self.border_focused = colour,
             ThemeRole::SurfaceElevated => self.surface_elevated = colour,
             ThemeRole::Scrim => self.scrim = colour,
+            ThemeRole::ScrollbarHandle => self.scrollbar_handle = colour,
         }
     }
 
@@ -252,6 +324,7 @@ impl Default for Palette {
             border_focused: Colour::rgb(0.30, 0.60, 1.0),
             surface_elevated: Colour::rgb(0.12, 0.12, 0.12),
             scrim: Colour::rgba(0.0, 0.0, 0.0, 0.75),
+            scrollbar_handle: Colour::rgb(0.45, 0.45, 0.45),
         }
     }
 }
@@ -582,7 +655,7 @@ pub fn enforce_contrast(
                     drawn,
                     surface,
                     purpose,
-                    contrast_ratio(palette.get(drawn), palette.get(surface)),
+                    rule_ratio(&palette, drawn, surface, purpose),
                 )
             })
             .filter(|&(_, _, purpose, ratio)| ratio < purpose.minimum())
@@ -592,7 +665,15 @@ pub fn enforce_contrast(
         }
         let mut reverted = false;
         for (drawn, surface, purpose, ratio) in failing {
-            for (member, against) in [(drawn, surface), (surface, drawn)] {
+            // A rule takes back every configured member it is measured from. The dialog's border is
+            // measured against the window **as the scrim dims it**, so the scrim is a member too:
+            // without it, a configured scrim could fail the rule against two default colors, and
+            // there would be nothing left to take back.
+            let mut members = vec![(drawn, surface), (surface, drawn)];
+            if purpose == ContrastFor::DialogBorder {
+                members.push((ThemeRole::Scrim, drawn));
+            }
+            for (member, against) in members {
                 if kept.remove(&member).is_some() {
                     reverted = true;
                     fallbacks.push(SettingFallback {

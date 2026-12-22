@@ -2033,6 +2033,12 @@ impl State {
         self.interface_scale
     }
 
+    /// RFC-083 T0 slice B: `main.rs`'s `.theme(shell::State::iced_theme)`. The `iced` theme is built
+    /// from the roles in force, so a reload that changes them changes it too.
+    pub fn iced_theme(&self) -> iced::Theme {
+        self.theme.iced_theme()
+    }
+
     /// Whether `content_area` should substitute the synthetic
     /// typing-measurement view for the real content (RFC-015 PR-015-F).
     /// `false` for `ModeSwitch`: C4 measures the *real* content's view
@@ -11257,6 +11263,8 @@ pub(crate) fn configuration_fallback_text(
             match purpose {
                 ContrastFor::Text => "low-contrast",
                 ContrastFor::FocusIndicator => "low-contrast-focus",
+                ContrastFor::ScrollbarHandle => "low-contrast-scrollbar",
+                ContrastFor::DialogBorder => "low-contrast-dialog-border",
             },
             Some(match against {
                 ThemeRole::Background => "theme.background",
@@ -11266,6 +11274,7 @@ pub(crate) fn configuration_fallback_text(
                 ThemeRole::BorderFocused => "theme.border_focused",
                 ThemeRole::SurfaceElevated => "theme.surface_elevated",
                 ThemeRole::Scrim => "theme.scrim",
+                ThemeRole::ScrollbarHandle => "theme.scrollbar_handle",
             }),
         ),
         FallbackReason::NotANumber => ("not-a-number", None),
@@ -12204,6 +12213,7 @@ fn modal_dialog_box_with_header<'a>(
     // bar covered the last characters of the longest line ("...open
     // projec|t)"), i.e. it hid content in the act of offering to reveal it.
     let body = scrollable(body)
+        .style(crate::theme::scrollable_style(state.theme))
         .id(modal_body_scroll_id())
         .width(Length::Shrink)
         .direction(scrollable::Direction::Vertical(
@@ -14818,6 +14828,7 @@ fn approval_history_view(state: &State) -> Element<'_, Message> {
     }
 
     scrollable(column(lines).spacing(12))
+        .style(crate::theme::scrollable_style(state.theme))
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -15176,7 +15187,13 @@ fn change_review_view(state: &State) -> Element<'_, Message> {
     // compile error, not a convention.
     let content_body = change_review_content::render_content_body(&preview.content, state.theme);
 
-    assemble_change_review_layout(pinned_top, file_row_elements, pinned_middle, content_body)
+    assemble_change_review_layout(
+        state.theme,
+        pinned_top,
+        file_row_elements,
+        pinned_middle,
+        content_body,
+    )
 }
 
 /// RFC-042 D1, amended after response 331: three independent regions,
@@ -15207,6 +15224,7 @@ fn change_review_view(state: &State) -> Element<'_, Message> {
 /// slot, because the slots are separate parameters, not positions in a
 /// shared `Vec` a future edit could reorder.
 fn assemble_change_review_layout<'a, Renderer>(
+    theme: Theme,
     pinned_top: Vec<Element<'a, Message, iced::Theme, Renderer>>,
     file_rows: Vec<Element<'a, Message, iced::Theme, Renderer>>,
     pinned_middle: Vec<Element<'a, Message, iced::Theme, Renderer>>,
@@ -15218,10 +15236,12 @@ where
     iced::widget::column![
         iced::widget::column(pinned_top).spacing(8),
         iced::widget::scrollable(iced::widget::column(file_rows).spacing(8))
+            .style(crate::theme::scrollable_style(theme))
             .width(Length::Fill)
             .height(Length::FillPortion(1)),
         iced::widget::column(pinned_middle).spacing(8),
         iced::widget::scrollable(content)
+            .style(crate::theme::scrollable_style(theme))
             .width(Length::Fill)
             .height(Length::FillPortion(3)),
     ]
@@ -16612,6 +16632,7 @@ mod audit_view {
         column![
             column(pinned).spacing(8),
             scrollable(column(row_elements).spacing(8))
+                .style(crate::theme::scrollable_style(state.theme))
                 .width(Length::Fill)
                 .height(Length::Fill),
             column(footer).spacing(8),
@@ -17009,6 +17030,7 @@ fn agent_run_detail_view(state: &State) -> Element<'_, Message> {
         text(state.catalog.get("agent-run-detail-heading")).size(state.theme.font_size_heading()),
         run_report::controls_view(state, run),
         scrollable(column(lines).spacing(12))
+            .style(crate::theme::scrollable_style(state.theme))
             .width(Length::Fill)
             .height(Length::Fill),
     ]
