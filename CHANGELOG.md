@@ -25,6 +25,8 @@ Earlier releases stay as they shipped.
   sixteen named colors, and **`config::TERMINAL_NAMED_COLOUR_NAMES`**.
 - `tekstide-core`: **`config::rule_ratio`**, the ratio a contrast rule measures, and
   **`MIN_SCROLLBAR_CONTRAST`** and **`MIN_DIALOG_BORDER_CONTRAST`**, both 3.0.
+- `tekstide-core`: **`config::BuiltInTheme`**, the three built-in themes (dark, light and high
+  contrast), each with its window palette, its terminal palette and its contrast minimums.
 
 ### Changed
 
@@ -34,7 +36,8 @@ Earlier releases stay as they shipped.
   - Magenta and Bright Black are lighter too.
 
   Now every named color except Black is at least 4.5:1 against the background, and each stays
-  distinct from its bright twin.
+  distinct from its bright twin. White is a shade darker, `[0.82]` where it was `[0.85]`, so that
+  it stays distinct from Bright White too.
 - **The scrollbars follow your `[theme]`,** and nothing in the window follows your system's light
   or dark setting any more. Before, the scrollbars took their colors from that setting.
   - A scrollbar draws no rail, only its handle. The handle is held to 3:1 against both surfaces it
