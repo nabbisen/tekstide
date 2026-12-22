@@ -152,7 +152,7 @@ untouched.
 
 **The cursor is a block where the next character goes.**
 - **It is filled while the terminal has the keyboard,** and the character under it is drawn in the
-  window's background color, so it can still be read.
+  terminal's background color, so it can still be read.
 - **It is a hollow box while the keyboard is elsewhere in the window:** the sidebar, the tab strip,
   or a dialog.
 - **Another program's window does not change it.** When you switch to another window, the cursor
@@ -160,18 +160,22 @@ untouched.
 - **It is always shown, never blinks, and is always a block.** A program cannot hide it, make it
   blink, or change its shape.
 
-**What the terminal does not draw yet.** It draws each character in its text color, and nothing
-else a program asks for:
-- **No background colors, and no reverse video.** Text a program puts on a colored background sits
-  on the window's own background. Black text on a yellow highlight, for example, becomes black on
-  the window's dark background.
-- **No bold, dim or underline.**
-- **Hidden text is shown.** Text a program marks as hidden is drawn like any other text.
-- **Only the first 16 numbered colors.** A color numbered 16 to 255 is drawn in the default text
-  color. A color a program gives as an exact value (`#RRGGBB`) is drawn as asked.
+**The terminal draws on its own dark background, in its own colors.** Your `[theme]` colors do not
+reach it, so in a light window it is a dark block, and readable. Its default text, and every one of
+its sixteen named colors except Black, is at least 4.5:1 against that background. Black is 1.15:1,
+as in any dark terminal: programs use it as a background.
 
-So a program's output can look plainer here than in another terminal, and a color in it may tell
-you nothing. All of these are planned work. Until they ship, this section says so here.
+**What a program asks for is drawn:**
+- background colors, and reverse video;
+- all 256 numbered colors, with 16 to 255 as xterm draws them;
+- a color given as an exact value (`#RRGGBB`), as asked;
+- hidden text, as blank.
+
+The colors a program chooses for itself, and the pairs it makes of them, are not measured.
+
+**Bold, dim and underline are not drawn yet.** A dim color is drawn as its ordinary color. So a
+program's output can look plainer here than in another terminal. This is planned work. Until it
+ships, this section says so here.
 
 **Terminal input latency is not verified against its 16 ms p95 target.** The structural cause of
 the previous failure — a fixed polling interval — is gone, and the terminal now wakes on PTY
@@ -352,7 +356,7 @@ Git-based change detection does not feed the Change Review surface.
 A configuration file in your own configuration directory sets the keyboard shortcuts, the colors,
 the font family and sizes, and how much scrollback a terminal keeps, and `Ctrl+Alt+C` applies a
 change to the running window. A color or size that would make the window's own text unreadable is
-not used (the terminal's text colors are fixed, and not measured: see
+not used (the terminal keeps its own colors, which yours do not change: see
 [Configuration](./configuration.md)), a
 font is a name and never a file, a terminal's scrollback is capped so one cannot take unbounded
 memory, and the Project Board says which setting fell back and why. A project can never supply

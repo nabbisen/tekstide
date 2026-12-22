@@ -12,6 +12,31 @@ Earlier releases stay as they shipped.
   terminal has the keyboard, and a hollow box while the keyboard is elsewhere in the window, a dialog
   included. A program cannot hide it, make it blink or change its shape. See
   [What works today](docs/src/users/what-works-today.md#terminals).
+- **The terminal draws what a program asks for:**
+  - background colors, and reverse video;
+  - hidden text, as blank;
+  - all 256 numbered colors. Colors 16 to 255 used to be drawn in the default text color.
+
+  Bold, dim and underline are not drawn yet.
+- `tekstide-core`: **`config::TerminalPalette`**, the terminal's background, default text and
+  sixteen named colors, and **`config::TERMINAL_NAMED_COLOUR_NAMES`**.
+
+### Changed
+
+- **The terminal draws on its own dark background, in its own colors,** whatever your `[theme]`
+  colors are. **Three of its colors are lighter:**
+  - Red is `[0.96, 0.15, 0.15]`, where it was `[0.80, 0, 0]`;
+  - Magenta and Bright Black are lighter too.
+
+  Now every named color except Black is at least 4.5:1 against the background, and each stays
+  distinct from its bright twin.
+
+### Fixed
+
+- **With a light `[theme]`, terminal text could be unreadable** (`0.25.0` through `0.44.0`). Its
+  light gray text sat on your background: about 1.4:1 on white. The terminal now keeps its own dark
+  background. If you kept `background` dark for the terminal's sake, as *Configuration* advised, you
+  no longer need to.
 
 ## 0.44.0 - Asking Before Quitting
 

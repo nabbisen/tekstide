@@ -142,8 +142,8 @@ A color is `#` and six hex digits (`#RRGGBB`; eight for the scrim, `#RRGGBBAA`).
 no color names, no `rgb()`.
 
 **The colors you set cannot make the window's own text unreadable, or its focus border invisible.**
-**The terminal's text and the scrollbars are not covered:** see *What your colors do not reach*,
-below. Text has to be
+**The terminal keeps its own colors, and the scrollbars are not covered:** see *What your colors do
+not reach*, below. Text has to be
 readable on the two surfaces it sits on: `foreground` against `background`, and `foreground` against
 `surface_elevated`, each at **4.5:1** (WCAG AA). And **the focus border has to be visible** — the
 border that shows which part of the window has the keyboard — so `border_focused` is held to **3:1**
@@ -166,16 +166,14 @@ through faintly, or the dialog stops being distinguishable from a screen this ap
 draw.) Buttons are drawn from
 these same colors (`surface_elevated`, `foreground`, the borders), so they follow your theme.
 
-**What your colors do not reach, and is not measured.**
-- **The terminal's text.** Its colors are fixed, chosen for a dark background, and the terminal is
-  drawn on your `background`. Its ordinary text is a light grey. **With a light `background`,
-  terminal text can be hard, or impossible, to read.** If you use the terminal, keep `background`
-  dark.
+**What your colors do not reach.**
+- **The terminal.** It draws on its own dark background, in its own colors, whatever these say. So
+  a light `background` leaves it readable. Its default text, and every named color except Black, is
+  held at 4.5:1 against that background by Tekstide's own tests. A theme that sets the terminal too
+  is planned work.
 - **The scrollbars.** Their colors are the toolkit's own. They follow your system's light or dark
-  setting, not these colors, and their contrast with yours is not measured.
-
-Making both follow the theme, and measuring them, is planned work. Until it ships, this page says
-so here.
+  setting, not these colors, and their contrast with yours is not measured. Making them follow the
+  theme, and measuring them, is planned work. Until it ships, this page says so here.
 
 **A size outside 8–32 pixels is not used.** The three sizes fall back independently.
 
