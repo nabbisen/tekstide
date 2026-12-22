@@ -824,23 +824,19 @@ fn a_configured_scrim_that_dims_nothing_is_taken_back_by_the_dialog_border_rule(
     );
 }
 
-/// A rule takes back **every configured member**, as the others do: a dark `accent` on a light
-/// `background` with a dark scrim fails the rule on the dimmed light window, and takes `accent`,
-/// `background` and `scrim` back together, each named, with the same measured ratio -- and the
-/// palette that comes out meets every rule (the cascade then also takes the light theme's
-/// `foreground`, which the shipped dark `background` now fails).
+/// **Review 759 round 2: the dialog-border rule takes back `accent` first, and never `background`.**
+/// Review 751's light theme has a dark `accent` (`#0050B0`, 1.37:1 on the window the scrim dims):
+/// only `accent` goes, with one line on the board, and the light theme stays. Ablated by putting
+/// `background` back as a member of the rule: this goes red, with `background` and the cascade named.
 #[test]
-fn the_dialog_border_rule_takes_back_accent_background_and_scrim_together() {
+fn a_dark_accent_costs_a_light_theme_only_the_accent() {
     let source = "[theme]\nbackground = \"#FFFFFF\"\nforeground = \"#1A1A1A\"\n\
          surface_elevated = \"#F0F0F0\"\nborder_default = \"#767676\"\n\
          border_focused = \"#0050B0\"\naccent = \"#0050B0\"\n";
     let found = reasons(source);
-    let named: Vec<&str> = found.iter().map(|(setting, _)| setting.as_str()).collect();
-    for expected in ["theme.accent", "theme.background"] {
-        assert!(named.contains(&expected), "{expected} not named: {named:?}");
-    }
-    let accent = found.iter().find(|(s, _)| s == "theme.accent").unwrap();
-    match accent.1 {
+    assert_eq!(found.len(), 1, "one line on the board: {found:?}");
+    assert_eq!(found[0].0, "theme.accent");
+    match found[0].1 {
         FallbackReason::LowContrast {
             ratio,
             against,
@@ -856,11 +852,104 @@ fn the_dialog_border_rule_takes_back_accent_background_and_scrim_together() {
         }
         other => panic!("{other:?}"),
     }
-    // Whatever is kept meets every rule.
-    let palette = Palette::with_overrides(&outcome(source).document.theme.overrides);
+    // The light theme is in force, whole but for the accent.
+    let overrides = outcome(source).document.theme.overrides;
+    assert_eq!(overrides.len(), 5, "{overrides:?}");
+    assert!(!overrides.contains_key(&ThemeRole::Accent));
+    for role in [
+        ThemeRole::Background,
+        ThemeRole::Foreground,
+        ThemeRole::SurfaceElevated,
+        ThemeRole::BorderDefault,
+        ThemeRole::BorderFocused,
+    ] {
+        assert!(overrides.contains_key(&role), "{role:?} was taken back");
+    }
+    let palette = Palette::with_overrides(&overrides);
     for (drawn, surface, purpose) in CONTRAST_RULES {
         assert!(rule_ratio(&palette, drawn, surface, purpose) >= purpose.minimum());
     }
+}
+
+/// A dark `accent` with a darker-than-default scrim on the default `background`: only `accent` goes,
+/// and the default `accent` then holds the rule (7.13:1 by the reviewer's figure; asserted here as a
+/// range, and that the scrim stays in force).
+#[test]
+fn a_dark_accent_under_a_dark_scrim_takes_back_only_the_accent() {
+    let source = "[theme]\naccent = \"#202020\"\nscrim = \"#000000CC\"\n";
+    let (setting, purpose, against, hundredths) = only_fallback(source);
+    assert_eq!(setting, "theme.accent");
+    assert_eq!(purpose, ContrastFor::DialogBorder);
+    assert_eq!(against, ThemeRole::Background);
+    assert_eq!(
+        hundredths, 125,
+        "#202020 on the dimmed default window, floored"
+    );
+    let overrides = outcome(source).document.theme.overrides;
+    assert_eq!(overrides.len(), 1);
+    assert!(overrides.contains_key(&ThemeRole::Scrim), "the scrim stays");
+    let palette = Palette::with_overrides(&overrides);
+    let default_accent = rule_ratio(
+        &palette,
+        ThemeRole::Accent,
+        ThemeRole::Background,
+        ContrastFor::DialogBorder,
+    );
+    assert!(
+        (7.0..7.3).contains(&default_accent),
+        "the default accent under that scrim: {default_accent}"
+    );
+}
+
+/// A light `accent` **and** a light scrim: the window the scrim leaves is bright, the light accent
+/// is lost on it, and the default `accent` is lost on it too (2.32:1), so both go, `accent` first
+/// (the order of the board's lines is the order they were taken back in). **A dark accent under a
+/// light scrim is not this case:** it is *more* visible on the brighter window and passes.
+#[test]
+fn a_light_accent_under_a_light_scrim_takes_back_both_accent_first() {
+    let found = reasons("[theme]\naccent = \"#F0F0F0\"\nscrim = \"#FFFFFFE5\"\n");
+    let names: Vec<&str> = found.iter().map(|(setting, _)| setting.as_str()).collect();
+    assert_eq!(names, ["theme.accent", "theme.scrim"], "{found:?}");
+    for (_, reason) in &found {
+        match reason {
+            FallbackReason::LowContrast { purpose, .. } => {
+                assert_eq!(*purpose, ContrastFor::DialogBorder)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(
+        outcome("[theme]\naccent = \"#F0F0F0\"\nscrim = \"#FFFFFFE5\"\n")
+            .document
+            .theme
+            .overrides
+            .is_empty()
+    );
+}
+
+/// **It terminates because of this**: with `accent` and `scrim` at their defaults the rule holds on
+/// any `background`, worst at white (3.62:1). Held over every gray, so the argument in
+/// `enforce_contrast`'s comment is a measurement and not a sentence.
+#[test]
+fn the_default_accent_under_the_default_scrim_holds_the_rule_on_any_background() {
+    let mut worst = f32::MAX;
+    for step in 0..=255u32 {
+        let palette = Palette {
+            background: grey(step),
+            ..Palette::default()
+        };
+        worst = worst.min(rule_ratio(
+            &palette,
+            ThemeRole::Accent,
+            ThemeRole::Background,
+            ContrastFor::DialogBorder,
+        ));
+    }
+    assert!(worst >= MIN_DIALOG_BORDER_CONTRAST, "{worst}");
+    assert!(
+        ((worst * 100.0).round() as i32) == 362,
+        "worst case {worst}"
+    );
 }
 
 /// `accent` is **not** measured against the two surfaces (the book's *"accent and border_default

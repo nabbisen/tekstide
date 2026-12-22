@@ -167,8 +167,8 @@ pub enum ContrastFor {
     ScrollbarHandle,
     /// A dialog's border (`accent`) against the window as the scrim dims it:
     /// [`MIN_DIALOG_BORDER_CONTRAST`]. **The surface is not `background` itself** but
-    /// `background` with `scrim` laid over it ([`rule_ratio`]), and `scrim` is a member of the rule:
-    /// a configured one can fail it, so it is taken back with the other two.
+    /// `background` with `scrim` laid over it ([`rule_ratio`]). **Only `accent` and `scrim` are taken
+    /// back by it, `accent` first, and never `background`** (see `enforce_contrast`).
     DialogBorder,
 }
 
@@ -664,15 +664,36 @@ pub fn enforce_contrast(
             return kept;
         }
         let mut reverted = false;
+        // **The dialog-border rule is handled last, and differently** (RFC-083 T0 slice B, review
+        // 759 round 2). The pair rules take back both roles they measure, because either can be at
+        // fault. This one measures `accent` against `background` under the scrim, and the only
+        // settings that can be at fault are `accent` and `scrim`: `background` has its own text
+        // rules, which name it when it is wrong, and taking it back for an `accent` is how one dark
+        // accent used to cost a whole light theme. So, in order:
+        //   1. while any other rule fails, only those are handled (taking back a `background` can
+        //      itself fix this rule, so this one is not judged on a palette that is about to change);
+        //   2. `accent` is taken back first, and if the rule then holds nothing else goes;
+        //   3. `scrim` is taken back only if the rule still fails with `accent` at its default.
+        // **It terminates:** with `accent` and `scrim` both at their defaults the rule holds on *any*
+        // `background` (the worst case is white, which the default scrim dims to a 0.25 gray; the
+        // default accent measures 3.62:1 against it, over the 3:1), and each round takes back at
+        // least one configured color.
+        let others_failing = failing
+            .iter()
+            .any(|&(_, _, purpose, _)| purpose != ContrastFor::DialogBorder);
         for (drawn, surface, purpose, ratio) in failing {
-            // A rule takes back every configured member it is measured from. The dialog's border is
-            // measured against the window **as the scrim dims it**, so the scrim is a member too:
-            // without it, a configured scrim could fail the rule against two default colors, and
-            // there would be nothing left to take back.
-            let mut members = vec![(drawn, surface), (surface, drawn)];
-            if purpose == ContrastFor::DialogBorder {
-                members.push((ThemeRole::Scrim, drawn));
-            }
+            let members: Vec<(ThemeRole, ThemeRole)> = if purpose == ContrastFor::DialogBorder {
+                if others_failing {
+                    continue;
+                }
+                if kept.contains_key(&ThemeRole::Accent) {
+                    vec![(ThemeRole::Accent, surface)]
+                } else {
+                    vec![(ThemeRole::Scrim, drawn)]
+                }
+            } else {
+                vec![(drawn, surface), (surface, drawn)]
+            };
             for (member, against) in members {
                 if kept.remove(&member).is_some() {
                     reverted = true;
