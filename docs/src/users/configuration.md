@@ -142,39 +142,48 @@ status_size  = 16              # badges and the status bar
 A color is `#` and six hex digits (`#RRGGBB`; eight for the scrim, `#RRGGBBAA`). Nothing else —
 no color names, no `rgb()`.
 
-**The colors you set cannot make the window's own text unreadable, or its focus border invisible.**
-**The terminal keeps its own colors, and the scrollbars are not covered:** see *What your colors do
-not reach*, below. Text has to be
-readable on the two surfaces it sits on: `foreground` against `background`, and `foreground` against
-`surface_elevated`, each at **4.5:1** (WCAG AA). And **the focus border has to be visible** — the
-border that shows which part of the window has the keyboard — so `border_focused` is held to **3:1**
-(WCAG's minimum for interface components) against both surfaces. A color that would take either below that is not
-used, the default stands, and the Project Board says **the ratio it measured** — *"Its contrast with
-theme.foreground is 1.25:1, below the 4.5:1 that keeps text readable."* A color you did not set is
-measured at its default, so changing only `background` to white is measured against the default
-`foreground`, and fails. When you set `background` and `foreground` for a light theme, **set `surface_elevated` and
+**The colors you set cannot make the window's own text unreadable, or anything that marks where you
+are invisible.** The terminal keeps its own colors: see *What your colors do not reach*, below.
+Nothing in the window depends on your system's light or dark setting. Four things are measured:
+
+- **Text** has to be readable on the two surfaces it sits on: `foreground` against `background`,
+  and against `surface_elevated`, each at **4.5:1** (WCAG AA).
+- **The focus border**, which shows which part of the window has the keyboard: `border_focused`
+  against both surfaces, held to **3:1** (WCAG's minimum for interface components).
+- **A scrollbar's handle:** `scrollbar_handle` against both surfaces, at **3:1**. A scrollbar draws
+  no rail, so the handle sits on the surface it is measured against, and it is the one sign that a
+  dialog or a list has more.
+- **A dialog's border:** `accent` against the window as the scrim dims it, at **3:1**, so a dialog's
+  edge stays visible.
+
+**A color that would fail is not used,** and the default stands. The Project Board says **the ratio
+it measured**: *"Its contrast with theme.foreground is 1.25:1, below the 4.5:1 that keeps text
+readable."*
+- **A color you did not set is measured at its default.** So changing only `background` to white is
+  measured against the default `foreground`, and fails.
+- **If taking one color back makes another fail,** that one is taken back as well, each named.
+- **When a dialog's border fails, only `accent` is taken back,** and then `scrim` if the border still
+  fails with the default `accent`. `background` is never taken back for it.
+
+**For a light theme,** set `background` and `foreground`, and **set `surface_elevated` and
 `border_focused` too**, or the default dark surface and the default blue focus border will fail
-against your light colors — and if taking one color back makes another fail, that one is taken
-back as well, each named.
+against your light colors. The default `scrollbar_handle` passes on a light window. **Leave `accent`
+alone, or keep it light enough:** a dark `accent` disappears on a light window under the scrim, and
+is taken back.
 
-**What is not measured, and why.** `accent` and `border_default` are decoration: whatever they
-are, the words are still there and the focus border is measured, so you may choose them freely.
-The scrim is not measured for contrast but **is capped in opacity**: it is the dimming layer
-behind a dialog, and a fully opaque one would look like a window this application did not draw,
-so anything above 90 % opaque is reduced to 90 % and the board says so. (The number is a
-judgement: the reason for it is that a dialog's backdrop must let the window behind it show
-through faintly, or the dialog stops being distinguishable from a screen this application did not
-draw.) Buttons are drawn from
-these same colors (`surface_elevated`, `foreground`, the borders), so they follow your theme.
+**What is not measured, and why.** `border_default` is decoration: whatever it is, the words are
+still there and the focus border is measured, so you may choose it freely. **The scrim is capped in
+opacity:** it is the dimming layer behind a dialog, and a fully opaque one would look like a window
+this application did not draw. So anything above 90 % opaque is reduced to 90 %, and the board says
+so. (The number is a judgement: the reason for it is that a dialog's backdrop must let the window
+behind it show through faintly, or the dialog stops being distinguishable from a screen this
+application did not draw.) Buttons are drawn from these same colors (`surface_elevated`,
+`foreground`, the borders), so they follow your theme.
 
-**What your colors do not reach.**
-- **The terminal.** It draws on its own dark background, in its own colors, whatever these say. So
-  a light `background` leaves it readable. Its default text, and every named color except Black, is
-  held at 4.5:1 against that background by Tekstide's own tests. A theme that sets the terminal too
-  is planned work.
-- **The scrollbars.** Their colors are the toolkit's own. They follow your system's light or dark
-  setting, not these colors, and their contrast with yours is not measured. Making them follow the
-  theme, and measuring them, is planned work. Until it ships, this page says so here.
+**What your colors do not reach: the terminal.** It draws on its own dark background, in its own
+colors, whatever these say, so a light `background` leaves it readable. Its default text, and every
+named color except Black, is held at 4.5:1 against that background by Tekstide's own tests. A theme
+that sets the terminal too is planned work.
 
 **A size outside 8–32 pixels is not used.** The three sizes fall back independently.
 

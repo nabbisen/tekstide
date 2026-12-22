@@ -363,3 +363,17 @@ each is checked against the owner's philosophy.
 - **The handle is one color in every state.** A hover carries no fact.
 - **Bold, dim and underline stay outside T0, and dim colors draw as their ordinary colors.** Dim is
   type (F10). Until it is drawn, a dim color drawn darker would be a second, unmeasured color.
+
+## Decided 2026-12-22: what the dialog-border rule takes back (review 759)
+
+**`accent` first. Then `scrim`, only if the rule still fails with the default `accent`. Never
+`background`.**
+- *Found:* taking back every member of the rule, `background` included, turned one dark `accent`
+  into a lost light theme, with five fallback lines.
+- *Terminates:* with `accent` and `scrim` both at their defaults, the rule holds on any
+  `background`; the worst case is white, at 3.62:1. A test measures all 256 grays.
+- *Judged last:* while any other rule fails, this one waits. Taking back a `background` for a text
+  rule can fix it by itself.
+- *Check:*
+  - *not misunderstood:* the board names the one setting at fault;
+  - *safe:* a dialog's edge is always visible.

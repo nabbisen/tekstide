@@ -18,8 +18,13 @@ Earlier releases stay as they shipped.
   - all 256 numbered colors. Colors 16 to 255 used to be drawn in the default text color.
 
   Bold, dim and underline are not drawn yet.
+- **`scrollbar_handle`, a `[theme]` color for a scrollbar's handle.** Its default is a mid gray,
+  `[0.45, 0.45, 0.45]`. See
+  [Configuration](docs/src/users/configuration.md#colors-and-text).
 - `tekstide-core`: **`config::TerminalPalette`**, the terminal's background, default text and
   sixteen named colors, and **`config::TERMINAL_NAMED_COLOUR_NAMES`**.
+- `tekstide-core`: **`config::rule_ratio`**, the ratio a contrast rule measures, and
+  **`MIN_SCROLLBAR_CONTRAST`** and **`MIN_DIALOG_BORDER_CONTRAST`**, both 3.0.
 
 ### Changed
 
@@ -30,6 +35,20 @@ Earlier releases stay as they shipped.
 
   Now every named color except Black is at least 4.5:1 against the background, and each stays
   distinct from its bright twin.
+- **The scrollbars follow your `[theme]`,** and nothing in the window follows your system's light
+  or dark setting any more. Before, the scrollbars took their colors from that setting.
+  - A scrollbar draws no rail, only its handle. The handle is held to 3:1 against both surfaces it
+    can sit on.
+  - It is the same color while the pointer is on it, or while you drag it.
+- **`accent` is measured now, on one pair:** the border of a dialog, against the window as the scrim
+  dims it, at 3:1.
+  - A dark `accent` in a light theme fails it, and only `accent` is taken back. If a light `scrim`
+    still hides the edge, `scrim` is taken back too.
+  - If you set `accent` for a light theme, check the Project Board after `Ctrl+Alt+C`.
+- `tekstide-core`, **breaking:** `ThemeRole::ScrollbarHandle`, so `ThemeRole::ALL` has eight entries;
+  `Palette::scrollbar_handle`; `ContrastFor::ScrollbarHandle` and `ContrastFor::DialogBorder`;
+  `CONTRAST_RULES` has seven entries. An exhaustive `match` on `ThemeRole` or `ContrastFor`, or a
+  `Palette { .. }` literal, no longer compiles.
 
 ### Fixed
 
