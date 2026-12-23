@@ -148,3 +148,28 @@ It does not write a manifest, choose an app ID, or create any Flathub artefact â
 does not touch `packaging/aur/*`, which is the owner's area under the release checklist's own terms.
 It does not change `README.md`, `docs/src/users/getting-started.md`, or any shipped CHANGELOG entry,
 because each is accurate as it stands.
+
+## 2026-12-23: what logolig's first publication tells us
+
+logolig, another app team on `iced`, published on Flathub and has updated there twice. Their letter
+to the app teams (the owner's correspondence, `logolig-to-app-teams-flathub-publication-and-update`,
+2026-12-23) settles part of this assessment, and leaves the gate where it was.
+
+- **Finding 2, as they met it:**
+  - a human wrote the manifest, opened the pull request, and answered the reviewers;
+  - the project's own AI use was disclosed by area and extent, and Flathub approved it. A shortened
+    disclosure was questioned.
+  - **So an AI-developed project is not refused for that alone.** The manifest, the submission and
+    the conversation are the owner's to do by hand, as this assessment says.
+  - Their open question to Flathub: whether update pull requests fall under the same rule. They
+    treat them as if they do.
+- **Finding 1 is not answered by it.** Their app has no network and no filesystem permission, and
+  opens files through the portal. This product needs host commands and the user's project folders.
+  **Question 3 above is still the first step.**
+- **What would carry over, if the answer is yes:**
+  - the MetaInfo validated strictly in our own CI, with screenshot URLs pinned to the tag;
+  - `cargo-sources.json` generated from the tag's `Cargo.lock` by a generator pinned to a commit;
+  - an update prepared and built in our CI as evidence only, separate from the release, and handed
+    to a human;
+  - the same job run in release rehearsals. Their first automated update failed on a renamed crate,
+    which a rehearsal would have caught.
