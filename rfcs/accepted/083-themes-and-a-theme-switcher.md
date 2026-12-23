@@ -417,3 +417,34 @@ be seen, and pairs a program makes for dark terminals can be dark on dark.
 - Both follow from V2's exemptions, and from T0's rule that a program's own choices are not measured.
 - The book points to the dark and high-contrast themes.
 - A draw-time minimum contrast is a possible remedy, and is not decided. It is F11 on the open list.
+
+## Decided 2026-12-23: T3's order
+
+The reviewer's work order is `rfcs/handoffs/rfc-083-t3-work-order.md`. It has two slices: writing
+`base`, in `tekstide-core` (review 762), then the picker (763). **Six choices in it refine V1,**
+each checked against the owner's philosophy.
+
+- **V1's "through a symbolic link, the target is written" is moot.**
+  - *Found:* Tekstide refuses to read a `config.toml` that is a symbolic link at all
+    (`validate_existing_config_paths`), so such a file was never the source of truth.
+  - *Now:* the picker refuses with the same rule and the line to add by hand. It never writes
+    through a link.
+  - *Safe:* the writer and the reader accept exactly the same file.
+- **Every write is checked before it is made.** The edited text is parsed again, and must differ
+  from the old in `[theme] base` alone.
+  - *Robust:* the picker cannot change anything else, whatever `toml_edit` does with an unusual
+    file.
+- **"Changed since it was read" means:** the file differs from the bytes the settings in force came
+  from.
+  - A file that was invalid at startup never matches, so the picker sends the user to
+    `Ctrl+Alt+C` first.
+  - *Not misunderstood:* the picker never writes over an edit the window has not seen.
+- **`Enter` writes, then reloads through the `Ctrl+Alt+C` path.**
+  - *Clean:* one path from the file to the window. What is shown is what the file says.
+- **The picker says what `Enter` will do, and names the file, before and after.** It names any of
+  your colors that the shown theme would not use.
+- **The chord is `Ctrl+Alt+E`.** `L` locks the screen on common Linux desktops.
+
+**Known, and accepted:** there is no lock between two Tekstide processes. A second process's picker
+refuses with `changed-since-read` once the first has written. Its window keeps its theme until
+`Ctrl+Alt+C`.
