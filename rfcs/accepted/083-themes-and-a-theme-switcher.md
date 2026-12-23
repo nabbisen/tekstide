@@ -406,3 +406,14 @@ RFC,** each checked against the owner's philosophy.
 - **A theme color that falls back names the theme whose color stands:** *"…so the light theme's
   color stands."* *"Its default"* would read as dark's under another base.
   - *Not misunderstood.*
+
+## Decided 2026-12-23: T1 and T2 accepted (reviews 760 and 761)
+
+**`[theme] base` ships the three themes.** Next in this RFC's order is T3, the picker. D2 decides it,
+and the owner chose (a): the picker writes the file.
+
+**Found in the captures, and stated in the book:** under light, White and Bright White text cannot
+be seen, and pairs a program makes for dark terminals can be dark on dark.
+- Both follow from V2's exemptions, and from T0's rule that a program's own choices are not measured.
+- The book points to the dark and high-contrast themes.
+- A draw-time minimum contrast is a possible remedy, and is not decided. It is F11 on the open list.

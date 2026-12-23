@@ -140,12 +140,17 @@ heading_size = 20
 status_size  = 16              # badges and the status bar
 ```
 
+**`base` chooses one of three built-in themes:** `"dark"`, the default, `"light"`, or
+`"high-contrast"`. The colors you set sit over the theme you choose, so you can start from a theme
+and change only what you want. Anything else written in `base` is not used, dark is in force, and
+the Project Board says so. The theme also sets the terminal's colors: see *The terminal*, below.
+
 A color is `#` and six hex digits (`#RRGGBB`; eight for the scrim, `#RRGGBBAA`). Nothing else —
 no color names, no `rgb()`.
 
 **The colors you set cannot make the window's own text unreadable, or anything that marks where you
-are invisible.** The terminal keeps its own colors: see *What your colors do not reach*, below.
-Nothing in the window depends on your system's light or dark setting. Four things are measured:
+are invisible.** Nothing in the window depends on your system's light or dark setting. Four things
+are measured:
 
 - **Text** has to be readable on the two surfaces it sits on: `foreground` against `background`,
   and against `surface_elevated`, each at **4.5:1** (WCAG AA).
@@ -157,20 +162,24 @@ Nothing in the window depends on your system's light or dark setting. Four thing
 - **A dialog's border:** `accent` against the window as the scrim dims it, at **3:1**, so a dialog's
   edge stays visible.
 
-**A color that would fail is not used,** and the default stands. The Project Board says **the ratio
-it measured**: *"Its contrast with theme.foreground is 1.25:1, below the 4.5:1 that keeps text
-readable."*
-- **A color you did not set is measured at its default.** So changing only `background` to white is
-  measured against the default `foreground`, and fails.
+**Under `base = "high-contrast"`, the minimums are higher:** **7:1** for text (WCAG AAA) and
+**4.5:1** for the other three. They hold your own colors too, so the theme stays high contrast
+whatever you add to it.
+
+**A color that would fail is not used,** and the chosen theme's color stands. The Project Board
+says which, and **the ratio it measured**: *"…so the dark theme's color stands. Its contrast with
+theme.foreground is 1.25:1, below the 4.5:1 that keeps text readable."*
+- **A color you did not set is measured at the chosen theme's value.** So under the dark theme,
+  changing only `background` to white is measured against dark's light `foreground`, and fails.
 - **If taking one color back makes another fail,** that one is taken back as well, each named.
 - **When a dialog's border fails, only `accent` is taken back,** and then `scrim` if the border still
-  fails with the default `accent`. `background` is never taken back for it.
+  fails with the theme's `accent`. `background` is never taken back for it.
 
-**For a light theme,** set `background` and `foreground`, and **set `surface_elevated` and
-`border_focused` too**, or the default dark surface and the default blue focus border will fail
-against your light colors. The default `scrollbar_handle` passes on a light window. **Leave `accent`
-alone, or keep it light enough:** a dark `accent` disappears on a light window under the scrim, and
-is taken back.
+**For a light window, set `base = "light"`.** If you build light colors over the dark theme instead,
+set `background` and `foreground`, and **set `surface_elevated` and `border_focused` too**, or dark's
+surface and focus border will fail against your light colors. **Leave `accent` alone, or keep it
+light enough:** under the scrim, every window is dimmed dark behind a dialog, and a dark `accent`
+disappears on it and is taken back.
 
 **What is not measured, and why.** `border_default` is decoration: whatever it is, the words are
 still there and the focus border is measured, so you may choose it freely. **The scrim is capped in
@@ -181,10 +190,19 @@ behind it show through faintly, or the dialog stops being distinguishable from a
 application did not draw.) Buttons are drawn from these same colors (`surface_elevated`,
 `foreground`, the borders), so they follow your theme.
 
-**What your colors do not reach: the terminal.** It draws on its own dark background, in its own
-colors, whatever these say, so a light `background` leaves it readable. Its default text, and every
-named color except Black, is held at 4.5:1 against that background by Tekstide's own tests. A theme
-that sets the terminal too is planned work.
+**The terminal follows `base`, and nothing else.** The colors you set do not reach it. So under the
+dark theme with a white `background`, the terminal stays dark and readable.
+- **Dark and high contrast** draw it on a dark background. **Light** draws it on light's own
+  background.
+- **Its default text and its sixteen named colors are measured** against that background: at
+  4.5:1, and at 7:1 under high contrast.
+- **Each theme exempts the colors programs use as backgrounds.** Black under dark and high
+  contrast. **White and Bright White under light:** text a program prints in them is drawn in the
+  background's own color, and cannot be seen.
+- **What a program pairs, a named color on a named background, is not measured.** Programs are
+  mostly written for dark terminals, so under light some of their pairs are hard to read, such as
+  bright yellow on red. **If a program's colors are hard to read, use the dark or the high-contrast
+  theme.**
 
 **A size outside 8–32 pixels is not used.** The three sizes fall back independently.
 

@@ -18,6 +18,17 @@ Earlier releases stay as they shipped.
   - all 256 numbered colors. Colors 16 to 255 used to be drawn in the default text color.
 
   Bold, dim and underline are not drawn yet.
+- **Three built-in themes, chosen with `[theme] base`:** `"dark"`, the default and today's look;
+  `"light"`; and `"high-contrast"`. See
+  [Configuration](docs/src/users/configuration.md#colors-and-text).
+  - The colors you set sit over the theme you choose. A color you did not set is measured at that
+    theme's value, and a color taken back falls back to it.
+  - **High contrast** holds text to 7:1 and the focus border, scrollbar handle and dialog border to
+    4.5:1, your own colors included.
+  - **The terminal follows the theme,** and only the theme. Under light it draws on a light
+    background. There, White and Bright White text cannot be seen, and some of a program's own color
+    pairs are hard to read.
+  - Anything else in `base` is not used, and dark is in force. The board names the three choices.
 - **`scrollbar_handle`, a `[theme]` color for a scrollbar's handle.** Its default is a mid gray,
   `[0.45, 0.45, 0.45]`. See
   [Configuration](docs/src/users/configuration.md#colors-and-text).
@@ -30,8 +41,8 @@ Earlier releases stay as they shipped.
 
 ### Changed
 
-- **The terminal draws on its own dark background, in its own colors,** whatever your `[theme]`
-  colors are. **Three of its colors are lighter:**
+- **The terminal draws on its own background, in its own colors,** whatever your `[theme]` colors
+  are. Under the default dark theme that background is dark. **Three of its colors are lighter:**
   - Red is `[0.96, 0.15, 0.15]`, where it was `[0.80, 0, 0]`;
   - Magenta and Bright Black are lighter too.
 
@@ -43,6 +54,8 @@ Earlier releases stay as they shipped.
   - A scrollbar draws no rail, only its handle. The handle is held to 3:1 against both surfaces it
     can sit on.
   - It is the same color while the pointer is on it, or while you drag it.
+- **When one of your colors is not used, the Project Board names the theme whose color stands:**
+  *"…so the dark theme's color stands."* It said *"its default stands"*.
 - **`accent` is measured now, on one pair:** the border of a dialog, against the window as the scrim
   dims it, at 3:1.
   - A dark `accent` in a light theme fails it, and only `accent` is taken back. If a light `scrim`
@@ -52,12 +65,15 @@ Earlier releases stay as they shipped.
   `Palette::scrollbar_handle`; `ContrastFor::ScrollbarHandle` and `ContrastFor::DialogBorder`;
   `CONTRAST_RULES` has seven entries. An exhaustive `match` on `ThemeRole` or `ContrastFor`, or a
   `Palette { .. }` literal, no longer compiles.
+- `tekstide-core`, **breaking:** `Palette::with_overrides` and `enforce_contrast` take the chosen
+  `BuiltInTheme` first. `SettingFallback` has a `theme` field and `ThemeSettings` a `base` field, so
+  their literals need them. `FallbackReason::ThemeBaseUnknown` is new.
 
 ### Fixed
 
 - **With a light `[theme]`, terminal text could be unreadable** (`0.25.0` through `0.44.0`). Its
-  light gray text sat on your background: about 1.4:1 on white. The terminal now keeps its own dark
-  background. If you kept `background` dark for the terminal's sake, as *Configuration* advised, you
+  light gray text sat on your background: about 1.4:1 on white. The terminal now takes its colors
+  from the built-in theme, never from yours. If you kept `background` dark for the terminal's sake, as *Configuration* advised, you
   no longer need to.
 
 ## 0.44.0 - Asking Before Quitting

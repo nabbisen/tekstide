@@ -160,10 +160,14 @@ untouched.
 - **It is always shown, never blinks, and is always a block.** A program cannot hide it, make it
   blink, or change its shape.
 
-**The terminal draws on its own dark background, in its own colors.** Your `[theme]` colors do not
-reach it, so in a light window it is a dark block, and readable. Its default text, and every one of
-its sixteen named colors except Black, is at least 4.5:1 against that background. Black is 1.15:1,
-as in any dark terminal: programs use it as a background.
+**The terminal's colors come from the theme you choose,** dark, light or high contrast, and your
+own `[theme]` colors do not reach it. So a light window over the dark theme keeps a dark, readable
+terminal.
+- Its default text and its sixteen named colors are at least 4.5:1 against its background, and 7:1
+  under high contrast.
+- Each theme exempts the colors programs use as backgrounds: Black under dark and high contrast, and
+  White and Bright White under light. **Under light, text a program prints in White cannot be
+  seen.**
 
 **What a program asks for is drawn:**
 - background colors, and reverse video;
@@ -171,7 +175,10 @@ as in any dark terminal: programs use it as a background.
 - a color given as an exact value (`#RRGGBB`), as asked;
 - hidden text, as blank.
 
-The colors a program chooses for itself, and the pairs it makes of them, are not measured.
+The colors a program chooses for itself, and the pairs it makes of them, are not measured. Programs
+are mostly written for dark terminals, so under the light theme some pairs are hard to read; the
+dark and high-contrast themes do not have that problem as much. See
+[Configuration](./configuration.md#colors-and-text).
 
 **Bold, dim and underline are not drawn yet.** A dim color is drawn as its ordinary color. So a
 program's output can look plainer here than in another terminal. This is planned work. Until it
@@ -356,8 +363,8 @@ Git-based change detection does not feed the Change Review surface.
 A configuration file in your own configuration directory sets the keyboard shortcuts, the colors,
 the font family and sizes, and how much scrollback a terminal keeps, and `Ctrl+Alt+C` applies a
 change to the running window. A color or size that would make the window's own text unreadable is
-not used (the terminal keeps its own colors, which yours do not change: see
-[Configuration](./configuration.md)), a
+not used (the terminal takes its colors from the built-in theme you choose, never from yours:
+see [Configuration](./configuration.md)), a
 font is a name and never a file, a terminal's scrollback is capped so one cannot take unbounded
 memory, and the Project Board says which setting fell back and why. A project can never supply
 configuration. See [Configuration](./configuration.md).
