@@ -5,7 +5,7 @@
 //! `Ctrl+Alt+C` path, so what is shown afterwards is what the file says.
 //!
 //! - **`Up`/`Down` (and a row click) show a theme at once:** `state.theme` is replaced by the theme
-//!   with *your* `[theme]` colors over it, through the guard ([`ConfigStore::preview_theme`]), which is
+//!   with *your* `[theme]` colors over it, through the guard ([`tekstide_core::config::ConfigStore::preview_theme`]), which is
 //!   exactly what `Enter` would give. Fonts and everything else are as they were.
 //! - **`Escape` puts the `Theme` in force back, as the value it was:** the modal holds it
 //!   ([`ThemePickerModal::in_use`]) and restores it whole, it does not rebuild one.
