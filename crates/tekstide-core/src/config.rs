@@ -8,6 +8,7 @@ mod profile;
 mod recovery;
 mod sensitive;
 mod terminal;
+mod theme_write;
 
 pub use appearance::{
     CONTRAST_RULES, Colour, ColourError, ContrastFor, ContrastRatio, FamilyError, FontSettings,
@@ -41,6 +42,7 @@ pub use terminal::{
     SCROLLBACK_BUDGET_BYTES, SCROLLBACK_BYTES_PER_CELL, SCROLLBACK_FIXED_BYTES_PER_COLUMN,
     SCROLLBACK_ROW_BLOCK, TerminalSettings, effective_scrollback_lines, scrollback_bytes,
 };
+pub use theme_write::ThemeBaseRefusal;
 
 #[cfg(test)]
 mod tests;

@@ -9,3 +9,4 @@ mod sensitive;
 mod terminal;
 mod terminal_palette;
 mod theme_base;
+mod theme_write;

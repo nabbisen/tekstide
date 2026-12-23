@@ -890,6 +890,22 @@ pub struct ConfigReloadOutcome {
 pub struct ConfigStore {
     config_file: PathBuf,
     current: ConfigurationDocument,
+    /// **RFC-083 T3.** What `current` came from, kept so a write to the file can tell whether the file
+    /// is still what the settings in force were read from. It changes exactly where `current` does:
+    /// at load, and at a reload that succeeds. A reload that fails leaves it as it was.
+    baseline: SourceBaseline,
+}
+
+/// What a [`ConfigStore`]'s `current` came from (RFC-083 T3): one of three things.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum SourceBaseline {
+    /// The bytes it read.
+    Bytes(String),
+    /// No file: it was absent at load, or at a reload that succeeded.
+    NoFile,
+    /// **Not from the file:** the file was unreadable or invalid at startup, and the defaults are in
+    /// force. It matches no file, so nothing is ever written over it until a reload has read it.
+    NotFromFile,
 }
 
 impl ConfigStore {
@@ -900,14 +916,28 @@ impl ConfigStore {
     /// start would turn a typo into a denial of service. The two cases
     /// are distinguished only by whether `report.diagnostic` is `Some`.
     pub fn load(config_file: PathBuf) -> (Self, ConfigLoadReport) {
-        let (current, report) = load_or_default(&config_file);
+        let (current, report, baseline) = load_or_default(&config_file);
         (
             Self {
                 config_file,
                 current,
+                baseline,
             },
             report,
         )
+    }
+
+    /// What `current` came from (RFC-083 T3); see [`SourceBaseline`].
+    pub(super) fn baseline(&self) -> &SourceBaseline {
+        &self.baseline
+    }
+
+    /// Test only: makes the store believe `current` came from `baseline`, so a refusal the loader
+    /// makes unreachable through a real load (`theme = 3` never validates, so it is never what
+    /// `current` came from) can still be reached by the writer's later steps.
+    #[cfg(test)]
+    pub(super) fn set_baseline_for_test(&mut self, baseline: SourceBaseline) {
+        self.baseline = baseline;
     }
 
     pub fn current(&self) -> &ConfigurationDocument {
@@ -926,8 +956,11 @@ impl ConfigStore {
     /// atomicity guarantee restated as "there is nothing else it could
     /// be," not merely "nothing else was observed."
     pub fn reload(&mut self) -> Result<ConfigReloadOutcome, ConfigDiagnostic> {
-        let source = match fs::read_to_string(&self.config_file) {
-            Ok(source) => source,
+        let (source, source_baseline) = match fs::read_to_string(&self.config_file) {
+            Ok(source) => {
+                let baseline = SourceBaseline::Bytes(source.clone());
+                (source, baseline)
+            }
             // **Review 754, item 3: a missing file at reload is a reload to the defaults, through
             // the same path as any other document.** It used to set `current` to the defaults
             // directly, which skipped `security_sensitive_diff`: a user who had set
@@ -937,7 +970,9 @@ impl ConfigStore {
             // way), so it goes through `parse_and_validate`, the diff and `apply_safe_fields` like
             // every other reload: safe fields apply, a weakening is held and the user is asked.
             // **A missing file at startup is unchanged** (`load_or_default`): nothing to weaken from.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                (String::new(), SourceBaseline::NoFile)
+            }
             Err(_) => {
                 return Err(ConfigDiagnostic {
                     path: None,
@@ -952,6 +987,8 @@ impl ConfigStore {
             parse_and_validate(&source).map_err(|error| error.with_path(&self.config_file))?;
         let pending = sensitive::security_sensitive_diff(&self.current, &outcome.document);
         self.current = sensitive::apply_safe_fields(&self.current, &outcome.document);
+        // Where `current` changed, and only there (RFC-083 T3).
+        self.baseline = source_baseline;
         Ok(ConfigReloadOutcome {
             warnings: outcome.warnings,
             fallbacks: outcome.fallbacks,
@@ -995,7 +1032,9 @@ impl ConfigStore {
     }
 }
 
-fn load_or_default(config_file: &Path) -> (ConfigurationDocument, ConfigLoadReport) {
+fn load_or_default(
+    config_file: &Path,
+) -> (ConfigurationDocument, ConfigLoadReport, SourceBaseline) {
     let source = match fs::read_to_string(config_file) {
         Ok(source) => source,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -1006,6 +1045,7 @@ fn load_or_default(config_file: &Path) -> (ConfigurationDocument, ConfigLoadRepo
                     fallbacks: Vec::new(),
                     diagnostic: None,
                 },
+                SourceBaseline::NoFile,
             );
         }
         Err(_) => {
@@ -1024,6 +1064,7 @@ fn load_or_default(config_file: &Path) -> (ConfigurationDocument, ConfigLoadRepo
                         .with_path(config_file),
                     ),
                 },
+                SourceBaseline::NotFromFile,
             );
         }
     };
@@ -1036,6 +1077,7 @@ fn load_or_default(config_file: &Path) -> (ConfigurationDocument, ConfigLoadRepo
                 fallbacks: outcome.fallbacks,
                 diagnostic: None,
             },
+            SourceBaseline::Bytes(source),
         ),
         Err(diagnostic) => (
             ConfigurationDocument::default(),
@@ -1044,6 +1086,7 @@ fn load_or_default(config_file: &Path) -> (ConfigurationDocument, ConfigLoadRepo
                 fallbacks: Vec::new(),
                 diagnostic: Some(diagnostic.with_path(config_file)),
             },
+            SourceBaseline::NotFromFile,
         ),
     }
 }

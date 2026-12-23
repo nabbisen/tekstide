@@ -65,6 +65,12 @@ notify                      = { version = "8.2.0", default-features = false, fea
 serde                       = { version = "1", features = ["derive"] }
 serde_json                  = "1"
 toml                        = "1"
+# RFC-083 T3 (review 762): the one editor of the user's configuration file, used only to set
+# `[theme] base` while leaving every other byte as it was (comments, blank lines, order, quoting).
+# It was already in `Cargo.lock` at 0.25.13, a build-time dependency of `proc-macro-crate`; as a direct
+# dependency it ships in the binary. The same version, with the two features the edit needs
+# (`parse`, `display`) and not the rest. `deny.toml` checks its licence; `advisories.yml` its advisories.
+toml_edit                   = { version = "0.25.13", default-features = false, features = ["parse", "display"] }
 uuid                        = { version = "1", features = ["v4"] }
 # Bumped 2026-11-12 (0.39.0 candidate cut): 0.40.2 pinned libsqlite3-sys exactly at 0.38.2,
 # vulnerable to RUSTSEC-2026-0459 (CVE-2026-119375, 6.8 medium, the bundled C SQLite). 0.42.0
