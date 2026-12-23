@@ -36,6 +36,7 @@ is one fixed vocabulary, never translated.
 | `Ctrl+Alt+K` | Open the keyboard reference, from anywhere |
 | `Ctrl+Alt+C` | Re-read the configuration file |
 | `Ctrl+Alt+V` | Open the Audit View: every recorded event, filterable and paged |
+| `Ctrl+Alt+E` | Open the theme picker: dark, light or high contrast. `Enter` writes the one you keep into the configuration file |
 | `Ctrl+Alt+1` – `Ctrl+Alt+5` | Set the interface scale to 90%, 100%, 115%, 130% or 150% |
 | `Ctrl+Alt+0` | Reset the interface scale to 100% |
 | `Tab` / `Shift+Tab` | Cycle keyboard focus between shell zones |

@@ -62,7 +62,9 @@ launch that never touches them.
 
 It holds the scale you last chose, and the version of the file. **Never `config.toml`**: a
 runtime zoom is not a setting you hand-wrote, and this application does not rewrite a file you
-edited yourself.
+edited yourself for it. **The one time Tekstide writes `config.toml` is when you keep a theme in
+the theme picker,** and then it changes only `[theme] base`: see
+[Configuration](./configuration.md#choosing-a-theme-in-the-window).
 - **There is no backup copy and no recovery step for this file.** The scale resets to 100%, with
   no message, if the file is any of these:
   - missing or unreadable;

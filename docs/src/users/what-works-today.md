@@ -366,8 +366,9 @@ change to the running window. A color or size that would make the window's own t
 not used (the terminal takes its colors from the built-in theme you choose, never from yours:
 see [Configuration](./configuration.md)), a
 font is a name and never a file, a terminal's scrollback is capped so one cannot take unbounded
-memory, and the Project Board says which setting fell back and why. A project can never supply
-configuration. See [Configuration](./configuration.md).
+memory, and the Project Board says which setting fell back and why. **`Ctrl+Alt+E` chooses one of
+the three themes in the window,** and keeping it writes that one line into the file and nothing
+else. A project can never supply configuration. See [Configuration](./configuration.md).
 
 ## Not built
 

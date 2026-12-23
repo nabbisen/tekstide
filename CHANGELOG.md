@@ -29,6 +29,13 @@ Earlier releases stay as they shipped.
     background. There, White and Bright White text cannot be seen, and some of a program's own color
     pairs are hard to read.
   - Anything else in `base` is not used, and dark is in force. The board names the three choices.
+- **A theme picker, `Ctrl+Alt+E`** (the action `open_theme_picker`, rebindable).
+  - `Up` and `Down` show each theme in the window at once, and `Escape` puts back the one you had.
+  - `Enter` keeps the one shown, by writing `[theme] base` into your configuration file. That is
+    the one time Tekstide writes the file, and it changes nothing else.
+  - It refuses, saying why and giving the line to add by hand, when the file changed since it was
+    read, does not parse, or cannot be written. See
+    [Configuration](docs/src/users/configuration.md#choosing-a-theme-in-the-window).
 - **`scrollbar_handle`, a `[theme]` color for a scrollbar's handle.** Its default is a mid gray,
   `[0.45, 0.45, 0.45]`. See
   [Configuration](docs/src/users/configuration.md#colors-and-text).
@@ -41,6 +48,10 @@ Earlier releases stay as they shipped.
 - `tekstide-core`: **`ConfigStore::write_theme_base`**, which sets `[theme] base` in the
   configuration file and changes nothing else, or refuses with a **`config::ThemeBaseRefusal`**
   naming why. It writes the whole file or nothing.
+  - `ConfigStore::preview_theme` and `config::ThemePreview`: what a theme would put in force,
+    with your colors over it, without writing anything.
+  - `NavigationAction::OpenThemePicker`, a new variant, so an exhaustive `match` on
+    `NavigationAction` no longer compiles.
   - **A new direct dependency, `toml_edit` 0.25.13,** which edits the file without disturbing its
     other lines and comments. It was already in the build, used only at compile time; now it ships.
     The licence and advisory checks pass.

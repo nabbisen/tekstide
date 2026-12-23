@@ -11,6 +11,9 @@ config/state distinction the way XDG does.
 `Ctrl+Alt+C` re-reads the file without restarting. **An invalid file at a re-read is not applied:**
 the settings from before stay in force, and the board says that, and names the key.
 
+**Tekstide writes this file in one case only: when you keep a theme in the theme picker.** It then
+changes the one line `[theme] base`, and nothing else. See *Choosing a theme in the window*, below.
+
 ## The settings that take effect
 
 ```toml
@@ -241,6 +244,35 @@ file.
 `[font]`. A `[ui]` section with anything in it refuses the whole file, with a message saying so. An
 empty `[ui]` header is passed over.
 
+### Choosing a theme in the window
+
+**`Ctrl+Alt+E` opens the theme picker.**
+- **`Up` and `Down` show each theme in the window at once,** with your colors over it, exactly as
+  keeping it would.
+- **`Escape` puts back the theme you had,** exactly.
+- **`Enter` keeps the one shown.** Before you press it, the picker says which file it will write.
+  Afterwards it says what it wrote.
+
+The picker also names any of your colors that the theme shown would not use. The Project Board says
+why, once you keep it.
+
+**It writes only `base`.** The rest of the file stays as you wrote it, comments included. If there
+is no file, it creates one holding only that line.
+- **The new file replaces the old one whole,** or not at all.
+- **It checks the edit before writing:** the file read back must differ in that one line and nothing
+  else.
+- **It keeps the theme in use, and writes nothing, when:**
+  - the file changed since Tekstide read it. Press `Ctrl+Alt+C` first, so it never writes over an
+    edit the window has not seen;
+  - the file is not valid TOML, or cannot be read or written;
+  - `theme` in it is not a section;
+  - the file is a symbolic link, which Tekstide does not read either.
+
+  **Each refusal says why, and gives the line to add by hand.**
+
+**Two windows of Tekstide do not share a lock.** Once one has written, the other's picker says the
+file changed. That window keeps its theme until `Ctrl+Alt+C`.
+
 ## Interface scale
 
 Six chords, each a fixed, absolute size rather than a step up or down from wherever the scale
@@ -252,8 +284,8 @@ like every other action above, under the same names (`set_interface_scale_to_ste
 `set_interface_scale_to_step_5`, `reset_interface_scale`).
 
 **Not a setting in this file.** The scale you choose lives in your per-user state, the same place
-the recent-projects list does — never in `config.toml` — so pressing a chord never rewrites a file
-you hand-edited. [Local data and privacy](./local-data-and-privacy.md) names the exact path. A
+the recent-projects list does — never in `config.toml` — so pressing a scale chord never rewrites
+a file you hand-edited. [Local data and privacy](./local-data-and-privacy.md) names the exact path. A
 `body_size`/`heading_size`/`status_size` you set above is still what the scale multiplies from —
 this is a second control on top of those, not a replacement for them.
 
