@@ -162,13 +162,19 @@ pub enum NavigationAction {
     /// currently shows, so a future change to the step values can never
     /// silently change what this chord does.
     ResetInterfaceScale,
+    /// **RFC-083 T3 (review 763):** opens the theme picker, a modal of the three built-in themes.
+    /// `Ctrl+Alt+E` (*appEarance*): `L` locks the screen on common Linux desktops, and every other
+    /// mnemonic letter is taken. Shell-local like `OpenHelp`: the modal is `state.modal`, never
+    /// part of core's route and mode model. Keyboard-only, deliberately (`control_coverage`):
+    /// the file is the interface, and the picker is a way to set one line of it.
+    OpenThemePicker,
 }
 
 impl NavigationAction {
     /// Every action, in declaration order. `config_name` is an exhaustive match,
     /// so adding an action without a name does not compile; a test holds this
     /// list to the policy so adding one without a rule does not pass.
-    pub const ALL: [NavigationAction; 29] = [
+    pub const ALL: [NavigationAction; 30] = [
         Self::OpenProjectBoard,
         Self::OpenProjectEntryField,
         Self::SwitchActiveProject,
@@ -198,6 +204,7 @@ impl NavigationAction {
         Self::SetInterfaceScaleToStep4,
         Self::SetInterfaceScaleToStep5,
         Self::ResetInterfaceScale,
+        Self::OpenThemePicker,
     ];
 
     /// The key a `[keybindings]` entry uses for this action: the identifier in
@@ -234,6 +241,7 @@ impl NavigationAction {
             Self::SetInterfaceScaleToStep4 => "set_interface_scale_to_step_4",
             Self::SetInterfaceScaleToStep5 => "set_interface_scale_to_step_5",
             Self::ResetInterfaceScale => "reset_interface_scale",
+            Self::OpenThemePicker => "open_theme_picker",
         }
     }
 
@@ -659,6 +667,12 @@ impl KeybindingPolicy {
                 // binding either, so it collides with nothing (checked
                 // mechanically by the same test named above).
                 KeybindingRule::bound(NavigationAction::ResetInterfaceScale, "Ctrl+Alt+0"),
+                // RFC-083 T3 (review 763): `Ctrl+Alt+E`, for appEarance. `L` would lock the screen on
+                // common Linux desktops, and `T`, `C`, `H`, `S` are taken. Unclaimed by any rule
+                // here and not `Ctrl+Shift+P`'s `Reserved` binding, so it collides with nothing
+                // (checked mechanically by
+                // `open_theme_picker_shortcut_is_a_candidate_that_collides_with_no_other_rule`).
+                KeybindingRule::bound(NavigationAction::OpenThemePicker, "Ctrl+Alt+E"),
             ],
         }
     }

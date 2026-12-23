@@ -23,8 +23,10 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{DocumentMut, Item, Value};
 
+use super::appearance::ThemeSettings;
 use super::builtin_theme::BuiltInTheme;
 use super::load::{ConfigStore, SourceBaseline, parse_and_validate};
+use super::model::{FallbackReason, SettingFallback};
 use super::path::{ConfigPathProvider, ConfigPathResolver};
 
 /// Why `base` was not written, in the order the steps run. **Each is the only reason its step has**, so
@@ -63,7 +65,55 @@ impl ThemeBaseRefusal {
     }
 }
 
+/// **RFC-083 T3 (review 763): what the window would be under a theme.** The settings the picker shows
+/// while a row is selected, and the colors the shown theme's guard would not use.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThemePreview {
+    /// The `[theme]` settings **as `Enter` would put them in force:** the chosen theme, and your colors
+    /// over it that its guard keeps. Fonts and everything else are not part of it.
+    pub settings: ThemeSettings,
+    /// Your colors that this theme's guard would take back, one per setting, in the order the guard
+    /// took them: a low-contrast color under the chosen theme's minimums. Not a color that is
+    /// refused under every theme (a bad spelling): the Project Board names those already.
+    pub not_used: Vec<SettingFallback>,
+}
+
 impl ConfigStore {
+    /// What the `[theme]` settings would be under `theme`: **the same answer `Enter` would give**,
+    /// because it is the same text. It takes the bytes the settings in force came from, makes the
+    /// edit [`write_theme_base`](Self::write_theme_base) would make, and validates the result with the
+    /// loader. Nothing is read from the disk and nothing is written.
+    ///
+    /// When the settings in force did not come from the file (it was unreadable or invalid at
+    /// startup), the defaults are in force and there are no colors to lay over a theme.
+    pub fn preview_theme(&self, theme: BuiltInTheme) -> ThemePreview {
+        let source = match self.baseline() {
+            SourceBaseline::Bytes(text) => text.as_str(),
+            SourceBaseline::NoFile => "",
+            SourceBaseline::NotFromFile => return bare_theme(theme),
+        };
+        let Ok(mut document) = source.parse::<DocumentMut>() else {
+            return bare_theme(theme);
+        };
+        let Ok(edited) = edit_theme_base(&mut document, source, theme) else {
+            return bare_theme(theme);
+        };
+        match parse_and_validate(&edited) {
+            Ok(outcome) => ThemePreview {
+                settings: outcome.document.theme,
+                not_used: outcome
+                    .fallbacks
+                    .into_iter()
+                    .filter(|fallback| {
+                        fallback.setting.starts_with("theme.")
+                            && matches!(fallback.reason, FallbackReason::LowContrast { .. })
+                    })
+                    .collect(),
+            },
+            Err(_) => bare_theme(theme),
+        }
+    }
+
     /// Sets `[theme] base` in the configuration file to `theme` and returns the path it wrote, or says
     /// why it did not. **Steps 1 to 7, in this order, each refusing with its own reason.** Nothing is
     /// kept in memory: the caller reloads through the `Ctrl+Alt+C` path, so the window is what the
@@ -119,6 +169,16 @@ impl ConfigStore {
         write_whole(&file, edited.as_bytes(), &mut |_| Ok(()))
             .map_err(|_| ThemeBaseRefusal::CannotWrite)?;
         Ok(file)
+    }
+}
+
+fn bare_theme(theme: BuiltInTheme) -> ThemePreview {
+    ThemePreview {
+        settings: ThemeSettings {
+            base: theme,
+            overrides: Default::default(),
+        },
+        not_used: Vec::new(),
     }
 }
 

@@ -14175,7 +14175,7 @@ fn opening_help_through_a_real_key_event_shows_every_live_binding() {
     );
     assert_eq!(
         lines.len(),
-        26,
+        27,
         "the Help modal's own data source must list every live binding, Ctrl+Alt+K included"
     );
 }
@@ -24693,8 +24693,9 @@ fn the_ui_font_is_set_at_boot_and_at_every_reload() {
         .find(|(path, _)| path.ends_with("crates/tekstide/src/shell.rs"))
         .expect("shell.rs");
     assert_eq!(shell.matches("crate::theme::set_ui_font(").count(), 2);
-    // One of the two is inside the reload function, not merely somewhere.
-    let reload = shell.find("fn reload_configuration(").expect("reload");
+    // One of the two is inside the reload itself, not merely somewhere. (RFC-083 T3: `reload_configuration`
+    // is the modal guard and `reload_configuration_now` is the reload, which the theme picker calls too.)
+    let reload = shell.find("fn reload_configuration_now(").expect("reload");
     let reload_body = &shell[reload..];
     let reload_end = reload_body.find("\n}\n").expect("end of reload");
     assert!(reload_body[..reload_end].contains("crate::theme::set_ui_font("));
@@ -28348,4 +28349,558 @@ fn a_background_projects_exited_terminal_is_recognised_as_already_exited() {
         !super::terminal_already_exited(&state, &other_terminal),
         "a terminal no open project owns is not reported exited"
     );
+}
+
+// --- RFC-083 T3, slice B (review 763): the theme picker ---------------------------------------------
+
+/// Presses the real `Ctrl+Alt+E` chord, through the `RoutedInput::Shell` path the keyboard produces.
+fn press_open_theme_picker(state: &mut State) {
+    let shell_input = crate::input::shell_input_for_test(
+        tekstide_core::navigation::NavigationAction::OpenThemePicker,
+    );
+    let _ = super::update(
+        state,
+        Message::Input(crate::input::RoutedInput::Shell(shell_input)),
+    );
+}
+
+fn picker(state: &State) -> &super::theme_picker::ThemePickerModal {
+    match state.modal.as_ref() {
+        Some(ModalContent::ThemePicker(modal)) => modal,
+        other => panic!("the theme picker is not open: {other:?}"),
+    }
+}
+
+fn picker_statement(state: &State) -> Vec<String> {
+    super::theme_picker::statement(state, picker(state))
+        .iter()
+        .map(|line| plain_words(line))
+        .collect()
+}
+
+fn config_file_of(home: &Path) -> PathBuf {
+    home.join("tekstide").join("config.toml")
+}
+
+fn down(state: &mut State) {
+    let _ = super::update(state, Message::ModalFocusNext);
+}
+
+fn up(state: &mut State) {
+    let _ = super::update(state, Message::ModalFocusPrevious);
+}
+
+fn enter(state: &mut State) {
+    let _ = super::update(state, Message::ModalActivate);
+}
+
+fn escape(state: &mut State) {
+    let _ = super::update(state, Message::ModalDismiss);
+}
+
+/// **Moving the selection changes the window's `Theme`, the `iced` theme and the terminal's palette,**
+/// for each of the three, and the rows say which is shown (`>`) and which is in use.
+#[test]
+fn moving_the_selection_shows_each_theme_in_the_window_the_iced_theme_and_the_terminal() {
+    use tekstide_core::config::BuiltInTheme;
+    let (mut state, _home) = state_from_config("picker-move", "");
+    press_open_theme_picker(&mut state);
+    assert_eq!(
+        super::theme_picker::row_lines(&state.catalog, picker(&state)),
+        [
+            "> Dark, the default (in use)",
+            "  Light",
+            "  High contrast: text at 7:1"
+        ]
+    );
+
+    for shown in [BuiltInTheme::Light, BuiltInTheme::HighContrast] {
+        down(&mut state);
+        let palette = shown.palette();
+        assert_eq!(
+            state.theme.background().r,
+            palette.background.r,
+            "{shown:?}"
+        );
+        assert_eq!(*state.theme.terminal_palette(), shown.terminal_palette());
+        assert_eq!(
+            state.iced_theme().palette().background,
+            state.theme.background(),
+            "{shown:?}: the iced theme follows"
+        );
+        assert_eq!(picker(&state).shown, shown);
+    }
+    assert_eq!(
+        super::theme_picker::row_lines(&state.catalog, picker(&state)),
+        [
+            "  Dark, the default (in use)",
+            "  Light",
+            "> High contrast: text at 7:1"
+        ]
+    );
+    // Clamped, not wrapping.
+    down(&mut state);
+    assert_eq!(picker(&state).shown, BuiltInTheme::HighContrast);
+    up(&mut state);
+    up(&mut state);
+    assert_eq!(state.theme, crate::theme::Theme::default());
+    up(&mut state);
+    assert_eq!(picker(&state).shown, BuiltInTheme::Dark);
+    assert_eq!(state.theme, crate::theme::Theme::default());
+    // A click on a row shows it, and keeps nothing.
+    let _ = super::update(&mut state, Message::ThemePickerRowPressed(1));
+    assert_eq!(picker(&state).shown, BuiltInTheme::Light);
+    assert_eq!(
+        *state.theme.terminal_palette(),
+        BuiltInTheme::Light.terminal_palette()
+    );
+}
+
+/// **`Escape` gives back the very `Theme` in force,** compared whole, with your colors over it and a
+/// fallback in force: `#8A8A8A` is taken back under high contrast, and the cyan border is kept.
+#[test]
+fn escape_gives_back_the_very_theme_in_force_with_colors_over_it_and_a_fallback() {
+    let (mut state, _home) = state_from_config(
+        "picker-escape",
+        "[theme]\nbase = \"high-contrast\"\nforeground = \"#8A8A8A\"\nborder_focused = \"#00FFFF\"\n",
+    );
+    assert_eq!(
+        state.configuration.fallbacks.len(),
+        1,
+        "the gray is taken back under high contrast"
+    );
+    let kept = state.theme;
+    let fallbacks = state.configuration.fallbacks.clone();
+    press_open_theme_picker(&mut state);
+    up(&mut state);
+    up(&mut state);
+    assert_ne!(state.theme, kept, "dark is shown");
+    escape(&mut state);
+    assert!(state.modal.is_none());
+    assert_eq!(state.theme, kept, "the very value, whole");
+    assert_eq!(state.configuration.fallbacks, fallbacks);
+}
+
+/// **`Enter` writes, reloads and says so:** the file has the line, the window *is* what the file says
+/// (the store, the board's configuration `Theme` and the view's `Theme` agree), and the picker stays open
+/// naming the file; `Enter` or `Escape` then closes it and nothing is reverted.
+#[test]
+fn enter_writes_reloads_and_shows_the_written_line_with_the_path() {
+    use tekstide_core::config::BuiltInTheme;
+    for closing in ["enter", "escape"] {
+        let (mut state, home) = state_from_config(
+            &format!("picker-enter-{closing}"),
+            "[font]\nbody_size = 18\n",
+        );
+        press_open_theme_picker(&mut state);
+        assert_eq!(
+            picker_statement(&state),
+            ["This is the theme in use. Enter closes this."],
+            "dark is shown first: nothing to write"
+        );
+        down(&mut state);
+        assert_eq!(
+            picker_statement(&state),
+            [format!(
+                "Enter writes base = \"light\" into {}.",
+                config_file_of(&home).display()
+            )]
+        );
+        let shown = state.theme;
+        enter(&mut state);
+
+        assert_eq!(
+            std::fs::read_to_string(config_file_of(&home)).unwrap(),
+            "[font]\nbody_size = 18\n\n[theme]\nbase = \"light\"\n"
+        );
+        let store = state.configuration.store.as_ref().unwrap();
+        assert_eq!(
+            store.current().theme.base,
+            BuiltInTheme::Light,
+            "the reload read it: the window is what the file says"
+        );
+        assert_eq!(state.configuration.theme, state.theme);
+        assert_eq!(state.theme, shown, "what Enter gave is what was shown");
+        assert_eq!(
+            picker_statement(&state),
+            [
+                format!(
+                    "Written: base = \"light\" in {}.",
+                    config_file_of(&home).display()
+                ),
+                "Enter or Escape closes this.".to_owned()
+            ]
+        );
+        // Up and Down do nothing once it is written.
+        up(&mut state);
+        assert_eq!(state.theme, shown);
+
+        if closing == "enter" {
+            enter(&mut state);
+        } else {
+            escape(&mut state);
+        }
+        assert!(state.modal.is_none());
+        assert_eq!(state.theme, shown, "{closing}: nothing is reverted");
+        assert_eq!(store_base(&state), BuiltInTheme::Light);
+    }
+}
+
+fn store_base(state: &State) -> tekstide_core::config::BuiltInTheme {
+    state
+        .configuration
+        .store
+        .as_ref()
+        .unwrap()
+        .current()
+        .theme
+        .base
+}
+
+/// **`Enter` on the theme in use writes nothing:** the file's bytes and its modification time are
+/// unchanged (and with no file, none is made), whether the file says nothing, says `dark`, or says
+/// the theme shown.
+#[test]
+fn enter_on_the_theme_in_use_writes_nothing() {
+    for (label, text) in [
+        ("says-nothing", "[font]\nbody_size = 18\n"),
+        ("says-dark", "[theme]\nbase = \"dark\"  # mine\n"),
+        ("says-light", "[theme]\nbase = \"light\"\n"),
+    ] {
+        let (mut state, home) = state_from_config(&format!("picker-same-{label}"), text);
+        let file = config_file_of(&home);
+        let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+        press_open_theme_picker(&mut state);
+        let in_use = state.theme;
+        enter(&mut state);
+        assert!(state.modal.is_none(), "{label}: it closes");
+        assert_eq!(state.theme, in_use, "{label}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "{label}");
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            modified,
+            "{label}: the modification time is unchanged"
+        );
+    }
+    // Moving away and back is also the theme in use.
+    let (mut state, home) = state_from_config("picker-same-roundtrip", "");
+    press_open_theme_picker(&mut state);
+    down(&mut state);
+    up(&mut state);
+    enter(&mut state);
+    assert!(state.modal.is_none());
+    assert_eq!(std::fs::read_to_string(config_file_of(&home)).unwrap(), "");
+}
+
+/// Each refusal shows its own sentence, then the line to add by hand, and **the theme in use is back in
+/// force**; `Up` and `Down` can then choose again.
+#[test]
+fn each_refusal_shows_its_sentence_and_the_line_by_hand_and_the_theme_in_use_is_back() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let by_hand = "To keep it, add this under [theme] yourself: base = \"light\"";
+    let refused = "Not written, and the theme in use stays. ";
+
+    // Each case edits the world after the picker has opened and the store has read the file.
+    type Spoil = fn(&Path);
+    let cases: [(&str, Spoil, &str); 5] = [
+        (
+            "changed-since-read",
+            |file| std::fs::write(file, "[font]\nbody_size = 20\n").unwrap(),
+            "{path} changed after Tekstide read it. Press Ctrl+Alt+J to read it again, then choose again.",
+        ),
+        (
+            "does-not-parse",
+            |file| std::fs::write(file, "[theme\nbase = \n").unwrap(),
+            "{path} is not valid TOML, so Tekstide does not edit it.",
+        ),
+        (
+            "cannot-read",
+            |file| std::fs::write(file, [0xFF, 0xFE, 0x00]).unwrap(),
+            "{path} could not be read.",
+        ),
+        (
+            "path-refused",
+            |file| {
+                let target = file.with_file_name("elsewhere.toml");
+                std::fs::write(&target, "[font]\nbody_size = 18\n").unwrap();
+                std::fs::remove_file(file).unwrap();
+                std::os::unix::fs::symlink(&target, file).unwrap();
+            },
+            "Tekstide does not read a configuration file at {path}, because it is a symbolic link or not a file, so it does not write one there.",
+        ),
+        (
+            "cannot-write",
+            |file| {
+                let dir = file.parent().unwrap();
+                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+            },
+            "{path} could not be written.",
+        ),
+    ];
+    for (label, spoil, sentence) in cases {
+        let (mut state, home) = state_from_config(
+            &format!("picker-refused-{label}"),
+            "[keybindings]\nreload_configuration = \"Ctrl+Alt+J\"\n\n[font]\nbody_size = 18\n",
+        );
+        let file = config_file_of(&home);
+        press_open_theme_picker(&mut state);
+        let in_use = state.theme;
+        down(&mut state);
+        assert_ne!(state.theme, in_use);
+        spoil(&file);
+        if label == "cannot-write"
+            && std::fs::write(file.parent().unwrap().join(".probe"), "x").is_ok()
+        {
+            eprintln!("skipped cannot-write: this user can write into a read-only directory");
+            continue;
+        }
+        enter(&mut state);
+        let _ = std::fs::set_permissions(
+            file.parent().unwrap(),
+            std::fs::Permissions::from_mode(0o755),
+        );
+
+        let expected = format!(
+            "{refused}{}",
+            sentence.replace("{path}", &file.display().to_string())
+        );
+        assert_eq!(
+            picker_statement(&state),
+            [expected, by_hand.to_owned()],
+            "{label}"
+        );
+        assert_eq!(
+            state.theme, in_use,
+            "{label}: the theme in use is back in force"
+        );
+        assert_eq!(
+            picker(&state).shown,
+            picker(&state).in_use_base,
+            "{label}: and shown again"
+        );
+
+        // Choosing again clears it.
+        down(&mut state);
+        assert!(picker(&state).outcome.is_none(), "{label}");
+        assert_ne!(state.theme, in_use, "{label}");
+        escape(&mut state);
+        assert_eq!(state.theme, in_use, "{label}");
+    }
+}
+
+/// The two refusals a real store cannot reach from outside (`theme` that is not a section is a file the
+/// loader never accepts, and `edit-not-safe` needs an editor that misbehaves) still have their
+/// sentences, and so does every other reason: all seven, word for word, with the line by hand.
+#[test]
+fn all_seven_refusals_have_their_sentence() {
+    use super::theme_picker::ThemePickerOutcome;
+    use tekstide_core::config::{BuiltInTheme, ThemeBaseRefusal};
+    let (mut state, home) = state_from_config("picker-seven", "");
+    let path = config_file_of(&home).display().to_string();
+    press_open_theme_picker(&mut state);
+    for (reason, sentence) in [
+        (
+            ThemeBaseRefusal::PathRefused,
+            format!(
+                "Tekstide does not read a configuration file at {path}, because it is a symbolic link or not a file, so it does not write one there."
+            ),
+        ),
+        (
+            ThemeBaseRefusal::CannotRead,
+            format!("{path} could not be read."),
+        ),
+        (
+            ThemeBaseRefusal::DoesNotParse,
+            format!("{path} is not valid TOML, so Tekstide does not edit it."),
+        ),
+        (
+            ThemeBaseRefusal::ChangedSinceRead,
+            format!(
+                "{path} changed after Tekstide read it. Press Ctrl+Alt+C to read it again, then choose again."
+            ),
+        ),
+        (
+            ThemeBaseRefusal::ThemeNotASection,
+            format!("In {path}, theme is not a section, so Tekstide does not edit it."),
+        ),
+        (
+            ThemeBaseRefusal::EditNotSafe,
+            format!("Tekstide could not change only that line in {path}, so it changed nothing."),
+        ),
+        (
+            ThemeBaseRefusal::CannotWrite,
+            format!("{path} could not be written."),
+        ),
+    ] {
+        let Some(ModalContent::ThemePicker(modal)) = state.modal.as_mut() else {
+            unreachable!()
+        };
+        modal.outcome = Some(ThemePickerOutcome::Refused {
+            attempted: BuiltInTheme::HighContrast,
+            reason,
+        });
+        assert_eq!(
+            picker_statement(&state),
+            [
+                format!("Not written, and the theme in use stays. {sentence}"),
+                "To keep it, add this under [theme] yourself: base = \"high-contrast\"".to_owned()
+            ],
+            "{}",
+            reason.config_name()
+        );
+    }
+}
+
+/// **The fallback line** names the settings, never a value: under high contrast, `foreground =
+/// "#8A8A8A"` gives one, and dark gives none.
+#[test]
+fn the_fallback_line_names_the_colors_the_shown_theme_would_not_use() {
+    let (mut state, _home) = state_from_config(
+        "picker-fallback",
+        "[theme]\nforeground = \"#8A8A8A\"\naccent = \"#33CCFF\"\n",
+    );
+    press_open_theme_picker(&mut state);
+    assert_eq!(
+        super::theme_picker::falls_back_line(&state.catalog, picker(&state)),
+        None
+    );
+    down(&mut state);
+    down(&mut state);
+    let line = super::theme_picker::falls_back_line(&state.catalog, picker(&state))
+        .map(|line| plain_words(&line));
+    assert_eq!(
+        line.as_deref(),
+        Some(
+            "Under this theme, one of your colors is not used: theme.foreground. \
+             The Project Board says why once you keep it."
+        )
+    );
+    // Two colors: the plural, in the guard's order, and no value anywhere.
+    let (mut state, _home) = state_from_config(
+        "picker-fallback-two",
+        "[theme]\nforeground = \"#8A8A8A\"\nborder_focused = \"#444444\"\n",
+    );
+    press_open_theme_picker(&mut state);
+    down(&mut state);
+    down(&mut state);
+    let line =
+        plain_words(&super::theme_picker::falls_back_line(&state.catalog, picker(&state)).unwrap());
+    assert!(
+        line.starts_with("Under this theme, 2 of your colors are not used: theme."),
+        "{line}"
+    );
+    assert!(!line.contains('#'), "{line}");
+}
+
+/// **Enter keeps the one shown through the mouse too:** `Keep` is `Enter`, `Cancel` is `Escape`.
+#[test]
+fn the_keep_and_cancel_buttons_do_what_enter_and_escape_do() {
+    use tekstide_core::config::BuiltInTheme;
+    let (mut state, home) = state_from_config("picker-buttons", "");
+    press_open_theme_picker(&mut state);
+    let in_use = state.theme;
+    let _ = super::update(&mut state, Message::ThemePickerRowPressed(2));
+    let _ = super::update(&mut state, Message::ModalDismiss);
+    assert!(state.modal.is_none());
+    assert_eq!(state.theme, in_use, "Cancel returns to the theme in use");
+    assert_eq!(std::fs::read_to_string(config_file_of(&home)).unwrap(), "");
+
+    press_open_theme_picker(&mut state);
+    let _ = super::update(&mut state, Message::ThemePickerRowPressed(2));
+    let _ = super::update(&mut state, Message::ThemePickerKeepPressed);
+    assert_eq!(store_base(&state), BuiltInTheme::HighContrast);
+    assert_eq!(
+        std::fs::read_to_string(config_file_of(&home)).unwrap(),
+        "[theme]\nbase = \"high-contrast\"\n"
+    );
+}
+
+/// With no file, `Enter` says it will **create** it, holding only the line.
+#[test]
+fn with_no_file_the_picker_says_it_will_create_one_and_does() {
+    let (_first, home) = state_from_config("picker-no-file", "");
+    std::fs::remove_file(config_file_of(&home)).unwrap();
+    let mut unconfigured = state_with(ApplicationShell::new());
+    press_open_theme_picker(&mut unconfigured);
+    assert!(
+        unconfigured.modal.is_none(),
+        "with no configuration path there is nothing to name"
+    );
+    // A store started with no file at all.
+    let provider = tekstide_core::config::ConfigPathProvider::linux_from_env(
+        Some(home.as_os_str()),
+        None::<&std::ffi::OsStr>,
+    );
+    let mut state = state_with_configuration(
+        ApplicationShell::new(),
+        super::load_configuration_at_boot(provider),
+    );
+    press_open_theme_picker(&mut state);
+    down(&mut state);
+    let file = config_file_of(&home);
+    assert_eq!(
+        picker_statement(&state),
+        [format!(
+            "Enter creates {}, holding only base = \"light\".",
+            file.display()
+        )]
+    );
+    enter(&mut state);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[theme]\nbase = \"light\"\n"
+    );
+}
+
+/// **A key the picker does not use is swallowed while it is open,** like any modal: letters map to no
+/// message, and the messages the other modals' keys produce change nothing here.
+#[test]
+fn a_key_the_picker_does_not_use_is_swallowed_while_it_is_open() {
+    let (mut state, home) = state_from_config("picker-swallow", "");
+    press_open_theme_picker(&mut state);
+    down(&mut state);
+    let (shown, theme) = (picker(&state).shown, state.theme);
+    let letter = iced::keyboard::Event::KeyPressed {
+        key: iced::keyboard::Key::Character("x".into()),
+        modified_key: iced::keyboard::Key::Character("x".into()),
+        physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::KeyX),
+        location: iced::keyboard::Location::Standard,
+        modifiers: iced::keyboard::Modifiers::empty(),
+        text: Some("x".into()),
+        repeat: false,
+    };
+    assert!(super::modal_key_message(letter).is_none());
+    // `Space` (the folder browser's key), a page key and `Tab`'s own focus messages leave it alone.
+    let _ = super::update(&mut state, Message::FolderBrowserChooseCurrentDirectory);
+    let _ = super::update(
+        &mut state,
+        Message::ModalScroll(super::ModalScrollKey::PageDown),
+    );
+    assert_eq!(picker(&state).shown, shown);
+    assert_eq!(state.theme, theme);
+    assert!(picker(&state).outcome.is_none());
+    assert_eq!(std::fs::read_to_string(config_file_of(&home)).unwrap(), "");
+    // And the chord that opens it does not open a second one, or anything else, over it.
+    press_open_theme_picker(&mut state);
+    assert_eq!(picker(&state).shown, shown);
+}
+
+/// The chord is in the keyboard reference, with its sentence, and `--help` lists it too.
+#[test]
+fn the_theme_picker_is_in_the_keyboard_reference() {
+    let catalog = Catalog::resolve(LocalePreference::default());
+    let lines = crate::keyboard_help::keyboard_help_lines(
+        &catalog,
+        &tekstide_core::navigation::KeybindingPolicy::linux_mvp(),
+    );
+    let spelled = tekstide_core::navigation::Chord::display_spelling("Ctrl+Alt+E");
+    let line = lines
+        .iter()
+        .find(|line| line.binding == spelled)
+        .expect("Ctrl+Alt+E must be one of the advertised live bindings");
+    assert_eq!(
+        line.description,
+        "Choose the theme: dark, light or high contrast"
+    );
+    assert!(crate::keyboard_help::usage_text(&catalog, "tekstide").contains(&spelled));
 }

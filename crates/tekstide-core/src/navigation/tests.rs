@@ -585,6 +585,8 @@ fn advertised_bindings_are_exactly_the_live_ones() {
             "Ctrl+Alt+4",
             "Ctrl+Alt+5",
             "Ctrl+Alt+0",
+            // RFC-083 T3 (review 763).
+            "Ctrl+Alt+E",
         ],
     );
 
@@ -777,8 +779,8 @@ fn every_advertised_chord_round_trips() {
         checked += 1;
     }
     assert_eq!(
-        checked, 27,
-        "twenty-seven chords are held (twenty-six bound, one reserved)"
+        checked, 28,
+        "twenty-eight chords are held (twenty-seven bound, one reserved)"
     );
 }
 
@@ -1118,4 +1120,37 @@ fn the_withdrawn_plus_minus_zero_chords_confirm_why_they_were_withdrawn() {
         Chord::parse("Ctrl+-"),
         Err(ChordError::KeyNotRebindable)
     ));
+}
+
+/// RFC-083 T3 (review 763): `Ctrl+Alt+E` opens the theme picker, checked mechanically against every
+/// other rule, reserved ones included.
+#[test]
+fn open_theme_picker_shortcut_is_a_candidate_that_collides_with_no_other_rule() {
+    let policy = KeybindingPolicy::linux_mvp();
+    let rule = policy
+        .rule_for(NavigationAction::OpenThemePicker)
+        .expect("Open Theme Picker should have a keyboard policy");
+
+    assert_eq!(rule.default_binding(), Some("Ctrl+Alt+E"));
+    assert_eq!(rule.status(), KeybindingStatus::Bound);
+    assert_eq!(
+        NavigationAction::OpenThemePicker.config_name(),
+        "open_theme_picker"
+    );
+    assert_eq!(
+        NavigationAction::from_config_name("open_theme_picker"),
+        Some(NavigationAction::OpenThemePicker)
+    );
+
+    let collisions: Vec<NavigationAction> = policy
+        .rules
+        .iter()
+        .filter(|other| other.action != NavigationAction::OpenThemePicker)
+        .filter(|other| other.default_binding() == rule.default_binding())
+        .map(|other| other.action)
+        .collect();
+    assert!(
+        collisions.is_empty(),
+        "Ctrl+Alt+E must not collide with any other rule, reserved or not: {collisions:?}"
+    );
 }

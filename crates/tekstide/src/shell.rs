@@ -1001,6 +1001,10 @@ pub(crate) enum ModalContent {
     /// of the three things that removes a record, and declining what is left untouched
     /// means exactly that: the *remaining* records, never the ones already accepted).
     RecoveryOffer(RecoveryOfferModal),
+    /// **RFC-083 T3 (review 763):** the theme picker, opened by `open_theme_picker`. A list modal like
+    /// `FolderBrowser`, with three rows; `Up`/`Down` *show* a theme and `Enter` keeps it (writing
+    /// `[theme] base` and reloading), so the keys and the activation are [`theme_picker`]'s.
+    ThemePicker(Box<theme_picker::ThemePickerModal>),
 }
 
 /// RFC-038 PR-038-G: `scan`/`highlight` are always a **valid** scan --
@@ -2155,6 +2159,11 @@ pub enum Message {
     /// `Message::FolderBrowserChooseCurrentDirectory` directly rather
     /// than adding a second message for it.
     FolderBrowserRowPressed(usize),
+    /// **RFC-083 T3 (review 763):** a theme row clicked in the picker. It *shows* that theme (as `Up`
+    /// and `Down` do) and keeps nothing: `Keep` or `Enter` keeps.
+    ThemePickerRowPressed(usize),
+    /// The picker's `Keep` button: the same as `Enter` on the row shown.
+    ThemePickerKeepPressed,
     /// RFC-027 PR-027-C: a real, clickable row on the recovery offer -- same shape as
     /// [`Message::FolderBrowserRowPressed`]: sets `highlight` to this index and calls
     /// [`activate_current_modal`], the function `Enter` already calls for this modal, so
@@ -2707,6 +2716,10 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         | Message::ProjectCloseClosePressed
         | Message::QuitDialogQuitPressed
         | Message::FolderBrowserRowPressed(_)
+        // RFC-083 T3: a row click only shows a theme, and `Keep` keeps it: both are decisions made on
+        // this modal, the same classification as a folder browser row.
+        | Message::ThemePickerRowPressed(_)
+        | Message::ThemePickerKeepPressed
         | Message::FolderBrowserChooseCurrentDirectory
         // RFC-027 PR-027-C: a recovery-offer row, the same classification as a folder
         // browser row -- a real click committing a real decision against this modal.
@@ -2888,6 +2901,9 @@ fn activate_current_modal(state: &mut State) {
             recover_highlighted_offer_item(state, &mut modal);
             state.modal = Some(ModalContent::RecoveryOffer(modal));
         }
+        // RFC-083 T3: `Enter` keeps the theme shown. `modal` is put back by `activate` when the
+        // picker has something to say (written, or refused), and not when it closes.
+        Some(ModalContent::ThemePicker(modal)) => theme_picker::activate(state, *modal),
         Some(ModalContent::LayerDemo { .. })
         | Some(ModalContent::PasteConfirmation(_))
         | Some(ModalContent::ExternalChange(_))
@@ -3104,6 +3120,10 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             // the command.
             if action == NavigationAction::ReloadConfiguration {
                 reload_configuration(state);
+            }
+            // RFC-083 T3 (review 763): the theme picker, shell-local UI state like `OpenHelp`.
+            if action == NavigationAction::OpenThemePicker {
+                theme_picker::open(state);
             }
             // RFC-039 PR-039-B: no single `AppCommand` can express
             // "switch to the next project" -- *which* project that is
@@ -3420,6 +3440,8 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                 modal.highlight = (modal.highlight + 1).min(modal.items.len() - 1);
             }
             Some(ModalContent::RecoveryOffer(_)) => {}
+            // RFC-083 T3: `Down` shows the next theme.
+            Some(ModalContent::ThemePicker(_)) => theme_picker::focus_next(state),
             None => {}
         },
         Message::ModalFocusPrevious => match state.modal.as_mut() {
@@ -3448,6 +3470,7 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             Some(ModalContent::RecoveryOffer(modal)) => {
                 modal.highlight = modal.highlight.saturating_sub(1);
             }
+            Some(ModalContent::ThemePicker(_)) => theme_picker::focus_previous(state),
             None => {}
         },
         // RFC-018 PR-018-C: the layer-demo placeholder still has no
@@ -3562,6 +3585,12 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             }
             activate_current_modal(state);
         }
+        Message::ThemePickerRowPressed(index) => theme_picker::row_pressed(state, index),
+        Message::ThemePickerKeepPressed => {
+            if matches!(state.modal, Some(ModalContent::ThemePicker(_))) {
+                activate_current_modal(state);
+            }
+        }
         Message::ToggleProjectModeButtonPressed => toggle_active_project_mode(state),
         Message::LaunchTerminalButtonPressed => launch_terminal_in_active_project(state),
         Message::SaveActiveDocumentButtonPressed => save_active_document_button_pressed(state),
@@ -3617,6 +3646,8 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             // offered for the user to decline -- the assessment already blocked the
             // close before this dialog existed. Escape on that modal records `Blocked`,
             // not `Cancelled`.
+            // RFC-083 T3: `Escape` puts the `Theme` in force back, whole, before the picker closes.
+            theme_picker::dismiss(state);
             if let Some(ModalContent::ProjectClose(modal)) = state.modal.take() {
                 if modal.can_close {
                     record_project_close_cancelled(state, &modal.project_id);
@@ -7839,7 +7870,9 @@ fn trusted_ui_state(state: &State) -> TerminalTrustedUiState {
         // RFC-027 PR-027-C: same generic bucket, same reason -- not a terminal-paste
         // concern, but modal exclusivity still needs it to read as active while it is
         // open.
-        | Some(ModalContent::RecoveryOffer(_)) => {
+        | Some(ModalContent::RecoveryOffer(_))
+        // RFC-083 T3: same generic bucket, same reason.
+        | Some(ModalContent::ThemePicker(_)) => {
             TerminalTrustedUiState::SecurityDialogActive
         }
     }
@@ -9491,6 +9524,8 @@ fn app_command_for(action: NavigationAction) -> Option<AppCommand> {
         // `update`'s `Shell` arm calls `reload_configuration` directly,
         // the same shape `OpenHelp`/`OpenFolderBrowser` above use.
         | NavigationAction::ReloadConfiguration
+        // RFC-083 T3: opening the picker is shell-local UI state, the same reason as `OpenHelp`.
+        | NavigationAction::OpenThemePicker
         | NavigationAction::OpenCommandPalette
         | NavigationAction::CycleVisibleTerminalSession
         | NavigationAction::OpenSafeCloseDialog => None,
@@ -9619,6 +9654,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
                 configuration_reload_dialog_view(state, modal)
             }
             ModalContent::RecoveryOffer(modal) => recovery_offer_modal_view(state, modal),
+            ModalContent::ThemePicker(modal) => theme_picker::view(state, modal),
         };
         let scrim = center(modal_view).style(modal_scrim_style(state.theme));
         stack![base, opaque(scrim)].into()
@@ -12072,7 +12108,11 @@ fn modal_body_scroll_id() -> iced::widget::Id {
 /// a new modal has to decide.
 fn modal_scrolls_by_keys(modal: &ModalContent) -> bool {
     match modal {
-        ModalContent::FolderBrowser(_) | ModalContent::RecoveryOffer(_) => false,
+        // RFC-083 T3: three rows and a few lines; `Up`/`Down` move the row shown, and there is
+        // nothing to scroll away from it.
+        ModalContent::FolderBrowser(_)
+        | ModalContent::RecoveryOffer(_)
+        | ModalContent::ThemePicker(_) => false,
         ModalContent::LayerDemo { .. }
         | ModalContent::PasteConfirmation(_)
         | ModalContent::ExternalChange(_)
@@ -13265,8 +13305,17 @@ fn reload_configuration(state: &mut State) {
     if state.modal.is_some() {
         return;
     }
+    reload_configuration_now(state);
+}
+
+/// The reload itself, without the modal guard: `Ctrl+Alt+C`'s own work. **RFC-083 T3:** the theme
+/// picker calls this with its modal taken out of `state.modal`, so what `Enter` does after it writes
+/// `base` is this exact reload, not a second one. `true` when the file was read and applied (a
+/// confirmation for a security-sensitive increase may then be open in `state.modal`); `false` when
+/// there is no store or the file could not be read, and what was in force stays.
+fn reload_configuration_now(state: &mut State) -> bool {
     let Some(store) = state.configuration.store.as_mut() else {
-        return;
+        return false;
     };
     let outcome = match store.reload() {
         Ok(outcome) => outcome,
@@ -13282,7 +13331,7 @@ fn reload_configuration(state: &mut State) {
             });
             state.configuration.warnings = Vec::new();
             state.configuration.fallbacks = Vec::new();
-            return;
+            return false;
         }
     };
     state.configuration.diagnostic = None;
@@ -13343,7 +13392,7 @@ fn reload_configuration(state: &mut State) {
         // Nothing needs an act, so nothing is held: a reload that only
         // tightened, or changed nothing sensitive at all, is finished.
         state.configuration.pending_reload = None;
-        return;
+        return true;
     }
 
     state.configuration.pending_reload = Some(PendingConfigurationReload {
@@ -13357,6 +13406,7 @@ fn reload_configuration(state: &mut State) {
             focus: ConfiguredProfileButton::Cancel,
         },
     ));
+    true
 }
 
 fn apply_workspace_trust_grant(state: &mut State, modal: &TrustGrantModal) {
@@ -16664,6 +16714,7 @@ mod audit_view {
 use audit_view::AuditViewState;
 
 mod run_report;
+mod theme_picker;
 use run_report::{RunReportField, RunReportFieldKind, RunReportNotice};
 
 /// RFC-042 D2's structural half: the content preview's own render

@@ -5641,3 +5641,28 @@ one call in `shell.rs`) and a test-only module's visibility; nothing in `runtime
 
 Recorded as a datum, not a verdict, as the row asks. Not disposed. **A thing worth a standing line if it recurs:** a capture in which
 the heat guard paused the run, to be told apart from one in which it did not.
+
+
+## 2026-12-23 (review 763) -- the containment guard fired again locally, in `real_output_wraps_at_the_new_column_count_not_the_old_one`
+
+**Row:** *the containment guard, firing locally* (`assert_session_is_empty`, `runtime/terminal/launch.rs`), in the table above.
+
+**Captured verbatim**, on the dev team's own Linux machine, in the first full `cargo test --locked -p tekstide --no-fail-fast -- --test-threads=4`
+run (`TMPDIR=/tmp/t750`) of the theme picker's slice (`crates/tekstide/src/shell/theme_picker.rs`, a `ModalContent` variant and eleven tests in
+`shell/tests.rs`; nothing in `runtime/terminal/` and nothing in `surface/terminal/`):
+
+- Test: `surface::terminal::tests::real_output_wraps_at_the_new_column_count_not_the_old_one`
+  (942 passed, 4 failed, 10 ignored; the other three were this change's own: two count assertions, 26 to 27, and a source scan that looked for the
+  reload in the function the picker's slice had split in two; all fixed).
+- From `runtime/terminal/launch.rs:851`: *"RunningTerminal::drop's own containment sequence for session 1499778 finished, but a real re-enumeration afterward still found: Some([1499778])."*
+- The diagnostic's own line: *"[p-stat-at-assertion] pid 1499778: getsid=1499778, matches session 1499778 -- not a session escape; state='D', ppid=1496258; gone within 50.074201ms of this diagnostic's own poll starting -- candidate 1, an exit-path read earlier than this enumeration."*
+  **The survivor pid equals the session id**, in uninterruptible sleep, **gone in 50 ms**: the same shape as the two captures above.
+- **The run was heated.** `heat-guard.sh` reported **1 pause, 6.1 s paused in total, peak Tctl 85.4 C**, the run having started at 63.8 C. As in
+  the 2026-12-21 row, the pauses were not timestamped against the test, so whether this test was mid-drop when the process group was stopped
+  cannot be read from the log. **A hypothesis about this capture, not a finding.**
+- **Cleared with no code change:** the whole run again, **946 passed, 0 failed** (1 pause, 36.5 s, peak 88.9 C), and again after the docs count was
+  corrected, **946 passed, 0 failed** (1 pause, 6.1 s, peak 92.6 C).
+- The full first-run log is kept at `.git-exclude/release-evidence/t3-763/logs/g1-test-tekstide.log`.
+
+Recorded as a datum, not a verdict, as the row asks. Not disposed. **The second capture in three days in which the guard had paused the run**; the
+two cleared reruns also paused and passed, so a pause alone does not make it fire.

@@ -209,29 +209,15 @@ fn comments_and_blank_lines_throughout_and_sections_before_and_after_are_kept() 
 }
 
 #[test]
-fn a_theme_that_is_only_an_implicit_table_is_edited_safely_or_not_at_all() {
-    // `[theme.sub]` makes `theme` a table nobody wrote a header for. Whatever the editor does with it,
-    // the net holds: the answer is a safe edit or a refusal, never a different configuration.
+fn a_theme_that_is_only_an_implicit_table_gets_its_section_in_front_of_the_subtable() {
+    // `[theme.sub]` makes `theme` a table nobody wrote a header for. The editor writes the `[theme]`
+    // header with the one line in front of it (review 762 asked for the one outcome to be stated), and the
+    // net passes it: the data equals the old data but for `base`.
     let old = "[theme.sub]\nx = 1\n";
     let (dir, store) = store_with("implicit", old);
-    match store.write_theme_base(BuiltInTheme::Light) {
-        Ok(_) => {
-            let new = fs::read_to_string(dir.config_file()).unwrap();
-            assert_eq!(
-                check_edit(old, &new, BuiltInTheme::Light),
-                Ok(()),
-                "{new:?}"
-            );
-        }
-        Err(refusal) => assert!(
-            matches!(
-                refusal,
-                ThemeBaseRefusal::EditNotSafe | ThemeBaseRefusal::ChangedSinceRead
-            ),
-            "{}",
-            refusal.config_name()
-        ),
-    }
+    let new = wrote(&dir, &store, BuiltInTheme::Light);
+    assert_eq!(new, "[theme]\nbase = \"light\"\n[theme.sub]\nx = 1\n");
+    assert_eq!(check_edit(old, &new, BuiltInTheme::Light), Ok(()));
 }
 
 // --- every refusal, from a real file ----------------------------------------------------------------
@@ -627,4 +613,59 @@ fn a_successful_reload_moves_the_baseline_a_failed_one_does_not_and_a_missing_fi
     fs::write(dir.config_file(), first).unwrap();
     store.reload().unwrap();
     assert_eq!(*store.baseline(), SourceBaseline::Bytes(first.to_owned()));
+}
+
+// --- RFC-083 T3, slice B (review 763): what the window would be under a theme -----------------------
+
+#[test]
+fn the_preview_is_what_enter_would_put_in_force_for_each_theme() {
+    let old = "[theme]\nbackground = \"#101010\"\nforeground = \"#8A8A8A\"\naccent = \"#33CCFF\"\n";
+    for theme in BuiltInTheme::ALL {
+        let (dir, mut store) = store_with("preview-equals-write", old);
+        let preview = store.preview_theme(theme);
+        wrote(&dir, &store, theme);
+        store.reload().unwrap();
+        assert_eq!(
+            preview.settings,
+            store.current().theme,
+            "{}: the preview is the settings a write and a reload give",
+            theme.config_name()
+        );
+    }
+}
+
+#[test]
+fn under_high_contrast_a_gray_foreground_is_named_as_not_used_and_under_dark_it_is_kept() {
+    let (_dir, store) = store_with("preview-gray", "[theme]\nforeground = \"#8A8A8A\"\n");
+    let high = store.preview_theme(BuiltInTheme::HighContrast);
+    let named: Vec<&str> = high.not_used.iter().map(|f| f.setting.as_str()).collect();
+    assert_eq!(named, ["theme.foreground"]);
+    assert!(
+        !high
+            .settings
+            .overrides
+            .contains_key(&crate::config::ThemeRole::Foreground)
+    );
+    let dark = store.preview_theme(BuiltInTheme::Dark);
+    assert!(dark.not_used.is_empty());
+    assert!(
+        dark.settings
+            .overrides
+            .contains_key(&crate::config::ThemeRole::Foreground)
+    );
+}
+
+#[test]
+fn a_preview_with_no_file_or_settings_not_from_the_file_has_no_colors_over_the_theme() {
+    let dir = TestDir::new("preview-no-file");
+    let (store, _) = ConfigStore::load(dir.config_file());
+    for theme in BuiltInTheme::ALL {
+        let preview = store.preview_theme(theme);
+        assert_eq!(preview.settings.base, theme);
+        assert!(preview.settings.overrides.is_empty() && preview.not_used.is_empty());
+    }
+    let (_dir, store) = store_with("preview-invalid", "[ui]\nx = 1\n");
+    let preview = store.preview_theme(BuiltInTheme::Light);
+    assert_eq!(preview.settings.base, BuiltInTheme::Light);
+    assert!(preview.settings.overrides.is_empty());
 }

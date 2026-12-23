@@ -91,6 +91,7 @@ fn action_catalog_key(action: NavigationAction) -> Option<&'static str> {
             Some("keyboard-help-set-interface-scale-to-step-5")
         }
         NavigationAction::ResetInterfaceScale => Some("keyboard-help-reset-interface-scale"),
+        NavigationAction::OpenThemePicker => Some("keyboard-help-open-theme-picker"),
         NavigationAction::CycleVisibleTerminalSession
         | NavigationAction::OpenSafeCloseDialog
         | NavigationAction::OpenCommandPalette => None,
@@ -311,6 +312,15 @@ pub(crate) fn control_coverage(action: NavigationAction) -> Option<ControlCovera
                           (top_bar_title_and_actions_row, RFC-076 PR-076-C)",
             on_press_snippet: ".on_press(Message::ResetInterfaceScaleButtonPressed)",
         }),
+        // RFC-083 T3 (review 763): the file is the interface, and the picker sets one line of it. A
+        // top-bar button is not in the order, and a button for a command that has a chord and a file
+        // line would be surface the RFC's non-goals do not ask for.
+        NavigationAction::OpenThemePicker => Some(ControlCoverage::KeyboardOnly(
+            "RFC-083 T3: the picker is a keyboard-first way to set one line of the configuration \
+             file, which stays the interface (RFC-045's own \"the file is the interface\"). The \
+             order lists a chord, the modal's own rows and its `Keep` and `Cancel` buttons, and no \
+             top-bar control. Revisit when the owner asks for one.",
+        )),
         NavigationAction::CycleVisibleTerminalSession
         | NavigationAction::OpenSafeCloseDialog
         | NavigationAction::OpenCommandPalette => None,

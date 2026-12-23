@@ -1882,3 +1882,38 @@ quit-dialog-not-confirmed-title = Some processes may still be running
 quit-dialog-not-confirmed-body = Tekstide could not confirm that everything started from its terminals ended. Some processes may still be running.
 quit-dialog-not-confirmed-quit = Quit
 quit-dialog-not-confirmed-hint = Enter or Escape closes Tekstide.
+
+# RFC-083 T3 (review 763): the theme picker. The strings are the work order's, word for word, but for the
+# two button labels (`-keep`, `-cancel`), which the order names (`Keep`, `Cancel`) and does not give keys.
+keyboard-help-open-theme-picker = Choose the theme: dark, light or high contrast
+theme-picker-title = Theme
+theme-picker-row = { $theme ->
+    [dark] Dark, the default
+    [light] Light
+   *[high-contrast] High contrast: text at 7:1
+}
+theme-picker-in-use = (in use)
+theme-picker-hint = Up and Down show each theme. Enter keeps the one shown. Escape returns to the theme in use.
+theme-picker-will-write = { $exists ->
+    [yes] Enter writes base = "{ $name }" into { $path }.
+   *[no] Enter creates { $path }, holding only base = "{ $name }".
+}
+theme-picker-will-not-write = This is the theme in use. Enter closes this.
+theme-picker-falls-back = { $count ->
+    [one] Under this theme, one of your colors is not used: { $settings }. The Project Board says why once you keep it.
+   *[other] Under this theme, { $count } of your colors are not used: { $settings }. The Project Board says why once you keep it.
+}
+theme-picker-written = Written: base = "{ $name }" in { $path }.
+theme-picker-done-hint = Enter or Escape closes this.
+theme-picker-refused = Not written, and the theme in use stays. { $reason ->
+    [path-refused] Tekstide does not read a configuration file at { $path }, because it is a symbolic link or not a file, so it does not write one there.
+    [cannot-read] { $path } could not be read.
+    [does-not-parse] { $path } is not valid TOML, so Tekstide does not edit it.
+    [changed-since-read] { $path } changed after Tekstide read it. Press { $reload_chord } to read it again, then choose again.
+    [theme-not-a-section] In { $path }, theme is not a section, so Tekstide does not edit it.
+    [edit-not-safe] Tekstide could not change only that line in { $path }, so it changed nothing.
+   *[cannot-write] { $path } could not be written.
+}
+theme-picker-by-hand = To keep it, add this under [theme] yourself: base = "{ $name }"
+theme-picker-keep = Keep
+theme-picker-cancel = Cancel

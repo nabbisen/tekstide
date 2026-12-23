@@ -615,6 +615,18 @@ fn generic_args() -> CatalogArgs<'static> {
         // RFC-083 T2: `project-board-configuration-fallback`'s head names the theme whose color
         // stands (`dark`, `light`, `high-contrast`), or `none` for every other setting.
         .trusted_symbol("theme", "dark")
+        // RFC-083 T3: the theme picker's `theme-picker-will-write` selects on `$exists` and its
+        // `theme-picker-falls-back` names `$settings`; `theme-picker-refused` names the chord that
+        // reloads. `name` and `path` are shared with other messages above.
+        .trusted_symbol("exists", "yes")
+        .untrusted(
+            "settings",
+            &tekstide_core::text_safety::quote_untrusted("theme.foreground, theme.accent"),
+        )
+        .untrusted(
+            "reload_chord",
+            &tekstide_core::text_safety::quote_untrusted("Ctrl+Alt+C"),
+        )
         .number("limit", 1u32)
         // RFC-054 PR-054-B: `project-board-configuration-fallback`.
         .number("ratio_whole", 1u32)

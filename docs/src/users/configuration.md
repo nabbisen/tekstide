@@ -100,6 +100,7 @@ terminal, and a dialog still swallows every key but its own.
 | `switch_active_document` | `Ctrl+Alt+F` |
 | `save_all_documents` | `Ctrl+Shift+S` |
 | `open_audit_view` | `Ctrl+Alt+V` |
+| `open_theme_picker` | `Ctrl+Alt+E` |
 | `set_interface_scale_to_step_1` | `Ctrl+Alt+1` |
 | `set_interface_scale_to_step_2` | `Ctrl+Alt+2` |
 | `set_interface_scale_to_step_3` | `Ctrl+Alt+3` |
