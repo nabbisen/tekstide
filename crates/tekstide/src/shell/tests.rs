@@ -28904,3 +28904,56 @@ fn the_theme_picker_is_in_the_keyboard_reference() {
     );
     assert!(crate::keyboard_help::usage_text(&catalog, "tekstide").contains(&spelled));
 }
+
+/// **A security-sensitive change already in the file is asked about again.** A reload that raised a
+/// weakening change and was declined leaves it held back; the picker's `Enter` writes `base`, reloads
+/// through the same path, and so the same confirmation opens (taking the picker's place: one modal at a
+/// time). The theme is already what the file says.
+#[test]
+fn enter_asks_again_about_a_security_sensitive_change_already_in_the_file() {
+    use tekstide_core::config::BuiltInTheme;
+    let state_dir = temp_audit_state_dir("picker-sensitive");
+    let _audit_state_dir = test_audit_state_dir(&state_dir);
+    let (configuration, home) = configuration_from_file(
+        "picker-sensitive",
+        "[agent]\ntranscript_retention_days = 30\n",
+    );
+    let mut state = state_with_configuration(ApplicationShell::new(), configuration);
+    rewrite_config(&home, "[agent]\ntranscript_retention_days = 365\n");
+    press_reload_configuration(&mut state);
+    assert!(matches!(
+        state.modal,
+        Some(ModalContent::ConfigurationReload(_))
+    ));
+    escape(&mut state);
+    assert!(state.modal.is_none());
+    assert_eq!(
+        state.configuration.transcript_retention_days(),
+        30,
+        "declined: still held back"
+    );
+
+    press_open_theme_picker(&mut state);
+    down(&mut state);
+    enter(&mut state);
+
+    assert!(
+        matches!(state.modal, Some(ModalContent::ConfigurationReload(_))),
+        "the confirmation is asked again: {:?}",
+        state.modal
+    );
+    assert_eq!(
+        state.configuration.transcript_retention_days(),
+        30,
+        "and still waits"
+    );
+    assert_eq!(
+        store_base(&state),
+        BuiltInTheme::Light,
+        "the theme is what the file says"
+    );
+    assert_eq!(
+        state.theme.background().r,
+        BuiltInTheme::Light.palette().background.r
+    );
+}
