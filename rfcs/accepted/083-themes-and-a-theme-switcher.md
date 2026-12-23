@@ -460,3 +460,21 @@ again, as on `Ctrl+Alt+C`.
   changes only `base`. So any held-back change was held back by the reload those bytes came from,
   and was already answered there. Nothing is weakened. `Ctrl+Alt+C` still asks.
 - *Not misunderstood:* the picker never raises a question about something it did not do.
+
+## Decided 2026-12-24: T4's spike
+
+The reviewer's order is `rfcs/handoffs/rfc-083-t4-spike-work-order.md` (review 764). **Read before
+ordering it:**
+- **T4 needs no new dependency.** `iced` 0.14's `system::theme()` and `system::theme_changes()` are
+  fed by a default feature that is already in the build: `mundy` reads the desktop portal on Linux,
+  and `winit` reports the appearance on macOS.
+- RFC-083's *"if a dependency is needed, it goes through the licence gate"* does not arise.
+
+**What the spike measures:**
+- what each portal state gives;
+- how long startup waits;
+- whether a slow portal makes the window start in one theme and switch a moment later;
+- how fast a change while running arrives.
+
+**It does so on a private session bus with a fake portal.** The owner's desktop is read, never
+changed.
