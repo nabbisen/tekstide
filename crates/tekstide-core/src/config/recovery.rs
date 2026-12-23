@@ -37,6 +37,7 @@ pub(super) fn take_persist_unsaved_buffers(
         },
         Some(_) => {
             fallbacks.push(SettingFallback {
+                theme: None,
                 setting: "recovery.persist_unsaved_buffers".to_owned(),
                 reason: FallbackReason::NotABoolean,
             });

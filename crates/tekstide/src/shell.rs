@@ -8383,6 +8383,7 @@ fn appearance_in_force(
         let found = lookup(name);
         if found.is_none() {
             fallbacks.push(tekstide_core::config::SettingFallback {
+                theme: None,
                 setting: "font.family".to_owned(),
                 reason: tekstide_core::config::FallbackReason::FamilyUnavailable,
             });
@@ -11219,7 +11220,9 @@ pub(crate) fn configuration_fallback_text(
     catalog: &Catalog,
     fallback: &tekstide_core::config::SettingFallback,
 ) -> String {
-    use tekstide_core::config::{ColourError, ContrastFor, FallbackReason, FamilyError, ThemeRole};
+    use tekstide_core::config::{
+        BuiltInTheme, ColourError, ContrastFor, FallbackReason, FamilyError, ThemeRole,
+    };
     use tekstide_core::navigation::{ChordError, KeybindingStatus};
 
     // What kind of value the setting takes decides which sentence a
@@ -11260,11 +11263,17 @@ pub(crate) fn configuration_fallback_text(
         FallbackReason::LowContrast {
             against, purpose, ..
         } => (
-            match purpose {
-                ContrastFor::Text => "low-contrast",
-                ContrastFor::FocusIndicator => "low-contrast-focus",
-                ContrastFor::ScrollbarHandle => "low-contrast-scrollbar",
-                ContrastFor::DialogBorder => "low-contrast-dialog-border",
+            // **RFC-083 T2.** Under high contrast the four rules hold 7:1 and 4.5:1, and the sentence
+            // says so (the number it quotes is the theme's, not dark's). Dark and light keep today's four.
+            match (fallback.theme == Some(BuiltInTheme::HighContrast), purpose) {
+                (false, ContrastFor::Text) => "low-contrast",
+                (false, ContrastFor::FocusIndicator) => "low-contrast-focus",
+                (false, ContrastFor::ScrollbarHandle) => "low-contrast-scrollbar",
+                (false, ContrastFor::DialogBorder) => "low-contrast-dialog-border",
+                (true, ContrastFor::Text) => "low-contrast-high-contrast",
+                (true, ContrastFor::FocusIndicator) => "low-contrast-focus-high-contrast",
+                (true, ContrastFor::ScrollbarHandle) => "low-contrast-scrollbar-high-contrast",
+                (true, ContrastFor::DialogBorder) => "low-contrast-dialog-border-high-contrast",
             },
             Some(match against {
                 ThemeRole::Background => "theme.background",
@@ -11290,6 +11299,8 @@ pub(crate) fn configuration_fallback_text(
             ("family-forbidden-character", None)
         }
         FallbackReason::FamilyUnavailable => ("family-unavailable", None),
+        // The word that was written is not here to echo: the sentence names the three choices.
+        FallbackReason::ThemeBaseUnknown => ("theme-base-unknown", None),
     };
     // The measured ratio, as three digits (`4.49`): a number the user can act
     // on, quoted by the catalog rather than localised by it.
@@ -11315,6 +11326,12 @@ pub(crate) fn configuration_fallback_text(
         message,
         &CatalogArgs::new()
             .untrusted("setting", &setting)
+            // **RFC-083 T2.** The head of the eight color keys names the theme whose color stands
+            // ("the light theme's color stands"); every other setting keeps "its default stands".
+            .trusted_symbol(
+                "theme",
+                fallback.theme.map_or("none", BuiltInTheme::config_name),
+            )
             .trusted_symbol("reason", reason)
             .trusted_symbol("other", other.unwrap_or(""))
             .number("ratio_whole", whole)
@@ -11957,6 +11974,7 @@ fn terminal_workspace_view(state: &State) -> Element<'_, Message> {
                     pane,
                     font_size,
                     keyboard.as_ref() == Some(pane.terminal_id()),
+                    state.theme.terminal_palette(),
                 )
             })
             .collect::<Vec<Element<'_, Message>>>())

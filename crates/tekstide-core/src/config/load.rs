@@ -782,6 +782,7 @@ fn extract_keybindings(
         let setting = format!("keybindings.{}", action.config_name());
         let toml::Value::String(spelling) = value else {
             fallbacks.push(SettingFallback {
+                theme: None,
                 setting,
                 reason: FallbackReason::NotAString,
             });
@@ -790,6 +791,7 @@ fn extract_keybindings(
         match crate::navigation::Chord::parse(&spelling) {
             Ok(chord) => wanted.push((action, chord)),
             Err(error) => fallbacks.push(SettingFallback {
+                theme: None,
                 setting,
                 reason: FallbackReason::BadChord(error),
             }),
@@ -799,6 +801,7 @@ fn extract_keybindings(
     let resolution = KeybindingPolicy::linux_mvp().with_overrides(&wanted);
     for refusal in &resolution.refusals {
         fallbacks.push(SettingFallback {
+            theme: None,
             setting: format!("keybindings.{}", refusal.action.config_name()),
             reason: match refusal.reason {
                 RefusalReason::NotRebindable(status) => FallbackReason::NotRebindable(status),

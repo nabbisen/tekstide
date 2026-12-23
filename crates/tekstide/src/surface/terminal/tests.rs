@@ -1557,3 +1557,64 @@ fn building_a_full_pane_of_runs_with_backgrounds_cost_measurement() {
         samples[samples.len() - 1]
     );
 }
+
+/// **RFC-083 T2: a terminal's colors are resolved from the palette when it is drawn,** so changing the
+/// palette (`Ctrl+Alt+C` after a changed `base`) recolors what is on screen *and* what is in
+/// scrollback, for each of the three themes, with nothing re-fed.
+#[test]
+fn a_changed_palette_recolors_what_is_on_screen_and_in_scrollback() {
+    use alacritty_terminal::grid::Scroll;
+    use tekstide_core::config::BuiltInTheme;
+    let mut term = cursor_term(5, 20);
+    for line in 0..30 {
+        feed(
+            &mut term,
+            format!("\x1b[31mred {line}\x1b[0m plain\r\n").as_bytes(),
+        );
+    }
+    for scrolled in [false, true] {
+        term.scroll_display(if scrolled {
+            Scroll::Delta(10)
+        } else {
+            Scroll::Bottom
+        });
+        let mut reds = Vec::new();
+        for theme in BuiltInTheme::ALL {
+            let palette = theme.terminal_palette();
+            let rows = styled_runs(&term, 5, 20, &palette);
+            let red_rows: Vec<&Vec<Run>> = rows
+                .iter()
+                .filter(|row| row[0].text.starts_with("red"))
+                .collect();
+            assert!(
+                red_rows.len() >= 3,
+                "{}, scrolled {scrolled}: {} rows of text",
+                theme.config_name(),
+                red_rows.len()
+            );
+            for row in red_rows {
+                assert_eq!(
+                    row[0].fg,
+                    rgb3(palette.named[1]),
+                    "{}: Red",
+                    theme.config_name()
+                );
+                let plain = row
+                    .iter()
+                    .find(|run| run.text.contains("plain"))
+                    .expect("the plain text");
+                assert_eq!(
+                    plain.fg,
+                    rgb3(palette.foreground),
+                    "{}: the default foreground",
+                    theme.config_name()
+                );
+            }
+            reds.push(rgb3(palette.named[1]));
+        }
+        assert!(
+            reds[0] != reds[1] && reds[1] != reds[2],
+            "the three themes' Reds differ, so this test can tell them apart"
+        );
+    }
+}

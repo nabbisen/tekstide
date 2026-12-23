@@ -417,7 +417,15 @@ project-board-configuration-unknown-key = Configuration: { $key } is not a setti
 # write `"⌘+Alt+J"` into `config.toml`, which the parser then refuses --
 # the same defect the reverted `macos_mvp()` experiment proved real,
 # reappearing here instead of in the policy table.
-project-board-configuration-fallback = Configuration: { $setting } was not used, so its default stands. { $reason ->
+#
+# **RFC-083 T2: one selector for the reason, and a small one for the head.** A theme color that fell
+# back names the theme whose color stands (`$theme` is `dark`, `light` or `high-contrast`): "its
+# default" would read as dark's under another base. Every other setting passes `none` and keeps
+# "its default stands". Never the word the user wrote: `[theme-base-unknown]` names the three choices.
+project-board-configuration-fallback = Configuration: { $setting } was not used, so { $theme ->
+    [none] its default stands.
+   *[named] the { $theme } theme's color stands.
+} { $reason ->
     [not-a-string] It must be a chord in quotes, such as "Ctrl+Alt+J".
     [chord-empty] It is empty; write a chord such as "Ctrl+Alt+J".
     [chord-unknown-part] It has a part that is not Ctrl, Alt, Shift or a single letter or digit.
@@ -438,6 +446,11 @@ project-board-configuration-fallback = Configuration: { $setting } was not used,
     [low-contrast-focus] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 3:1 that keeps the focus border visible.
     [low-contrast-scrollbar] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 3:1 that keeps a scrollbar's handle visible.
     [low-contrast-dialog-border] The dialog's border (theme.accent) against the window as the scrim dims it (theme.background with theme.scrim over it) is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 3:1 that keeps the dialog's edge visible.
+    [low-contrast-high-contrast] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 7:1 the high-contrast theme holds text to.
+    [low-contrast-focus-high-contrast] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 4.5:1 the high-contrast theme holds the focus border to.
+    [low-contrast-scrollbar-high-contrast] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 4.5:1 the high-contrast theme holds a scrollbar's handle to.
+    [low-contrast-dialog-border-high-contrast] The dialog's border (theme.accent) against the window as the scrim dims it (theme.background with theme.scrim over it) is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 4.5:1 the high-contrast theme holds the dialog's edge to.
+    [theme-base-unknown] It must be "dark", "light" or "high-contrast", in quotes; the default is "dark".
     [not-a-whole-number] It must be a whole number of lines, 0 or more, such as 5000.
     [not-a-boolean] It must be true or false, without quotes.
     [not-a-number] It must be a number, such as 14.

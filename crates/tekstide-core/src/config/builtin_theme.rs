@@ -2,8 +2,9 @@
 //! light and high contrast. Each gives its window palette (the eight roles), its terminal palette,
 //! its minimums (one per [`ContrastFor`]) and its name in the configuration file.
 //!
-//! **Nothing reads this yet** (slice A): the guard, the window and the terminal still draw dark.
-//! `[theme] base` (slice B) connects it. Dark **is** [`Palette::default`] and
+//! **`[theme] base` (slice B) connects it:** the guard measures at the chosen theme's minimums, the
+//! eight color keys sit over its palette, and the terminal draws in its terminal palette (and only
+//! that: the color keys never reach the terminal). Dark **is** [`Palette::default`] and
 //! [`TerminalPalette::default`], so the default look cannot drift from the dark theme's.
 //!
 //! The rules each theme meets are held by tests (`config/tests/builtin_themes.rs` and
@@ -14,8 +15,10 @@
 use super::appearance::{Colour, ContrastFor, Palette, TerminalPalette};
 
 /// A built-in theme. The names in the configuration file are [`Self::config_name`].
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum BuiltInTheme {
+    /// The default: `[theme] base` absent means this.
+    #[default]
     Dark,
     Light,
     HighContrast,
@@ -133,11 +136,19 @@ impl BuiltInTheme {
     /// ([`ContrastFor::minimum`]: 4.5:1 for text, 3:1 for the rest). **High contrast holds 7:1 for
     /// text and 4.5:1 for the focus border, a scrollbar's handle and a dialog's border:** its name
     /// is earned by these numbers.
+    ///
+    /// **High contrast names each of the four purposes, with no wildcard** (review 760): a new
+    /// [`ContrastFor`] does not compile until someone gives it this theme's number, instead of
+    /// silently getting 4.5 where a text rule needs 7.
     pub fn minimum(self, purpose: ContrastFor) -> f32 {
-        match (self, purpose) {
-            (BuiltInTheme::HighContrast, ContrastFor::Text) => 7.0,
-            (BuiltInTheme::HighContrast, _) => 4.5,
-            (_, purpose) => purpose.minimum(),
+        match self {
+            BuiltInTheme::Dark | BuiltInTheme::Light => purpose.minimum(),
+            BuiltInTheme::HighContrast => match purpose {
+                ContrastFor::Text => 7.0,
+                ContrastFor::FocusIndicator => 4.5,
+                ContrastFor::ScrollbarHandle => 4.5,
+                ContrastFor::DialogBorder => 4.5,
+            },
         }
     }
 }

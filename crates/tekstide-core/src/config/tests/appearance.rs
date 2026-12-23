@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use crate::config::{
-    CONTRAST_RULES, Colour, ColourError, ContrastFor, ContrastRatio, FallbackReason, FamilyError,
-    MAX_FONT_FAMILY_CHARS, MAX_SCRIM_ALPHA, MIN_DIALOG_BORDER_CONTRAST, MIN_FOCUS_CONTRAST,
-    MIN_SCROLLBAR_CONTRAST, MIN_TEXT_CONTRAST, Palette, SettingFallback, ThemeRole, contrast_ratio,
-    enforce_contrast, parse_and_validate, rule_ratio,
+    BuiltInTheme, CONTRAST_RULES, Colour, ColourError, ContrastFor, ContrastRatio, FallbackReason,
+    FamilyError, MAX_FONT_FAMILY_CHARS, MAX_SCRIM_ALPHA, MIN_DIALOG_BORDER_CONTRAST,
+    MIN_FOCUS_CONTRAST, MIN_SCROLLBAR_CONTRAST, MIN_TEXT_CONTRAST, Palette, SettingFallback,
+    ThemeRole, contrast_ratio, enforce_contrast, parse_and_validate, rule_ratio,
 };
 
 fn outcome(source: &str) -> crate::config::ConfigLoadOutcome {
@@ -125,6 +125,7 @@ fn the_minimum_is_inclusive_at_exactly_4_5() {
 
     let mut fallbacks = Vec::new();
     let kept = enforce_contrast(
+        BuiltInTheme::Dark,
         BTreeMap::from([
             (ThemeRole::Background, background),
             (
@@ -142,6 +143,7 @@ fn the_minimum_is_inclusive_at_exactly_4_5() {
 
     let mut fallbacks = Vec::new();
     let kept = enforce_contrast(
+        BuiltInTheme::Dark,
         BTreeMap::from([
             (ThemeRole::Background, background),
             (
@@ -195,52 +197,58 @@ fn reverting_colours_can_fail_another_pair_so_the_check_repeats() {
 }
 
 /// The property, over input nobody chose: **whatever a file says, the palette
-/// that comes out meets D5**, every colour kept is one the user wrote, and every
-/// colour dropped was reported.
+/// that comes out meets every rule at the chosen theme's own minimums** (RFC-083 T2: dark and light at
+/// 4.5 and 3, high contrast at 7 and 4.5), every colour kept is one the user wrote, and every
+/// colour dropped was reported, naming the theme. Run for each of the three themes.
 #[test]
 fn the_palette_that_comes_out_always_meets_every_rule() {
-    let mut state = 0x2545_F491_4F6C_DD1Du64;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
-    for _ in 0..3000 {
-        let mut wanted = BTreeMap::new();
-        for role in ThemeRole::ALL {
-            if next() % 2 == 0 {
-                let bits = next();
-                wanted.insert(
-                    role,
-                    Colour::rgb(
-                        (bits & 0xFF) as f32 / 255.0,
-                        (bits >> 8 & 0xFF) as f32 / 255.0,
-                        (bits >> 16 & 0xFF) as f32 / 255.0,
-                    ),
+    for base in BuiltInTheme::ALL {
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..3000 {
+            let mut wanted = BTreeMap::new();
+            for role in ThemeRole::ALL {
+                if next() % 2 == 0 {
+                    let bits = next();
+                    wanted.insert(
+                        role,
+                        Colour::rgb(
+                            (bits & 0xFF) as f32 / 255.0,
+                            (bits >> 8 & 0xFF) as f32 / 255.0,
+                            (bits >> 16 & 0xFF) as f32 / 255.0,
+                        ),
+                    );
+                }
+            }
+            let mut fallbacks: Vec<SettingFallback> = Vec::new();
+            let kept = enforce_contrast(base, wanted.clone(), &mut fallbacks);
+
+            let palette = Palette::with_overrides(base, &kept);
+            for (drawn, surface, purpose) in CONTRAST_RULES {
+                assert!(
+                    rule_ratio(&palette, drawn, surface, purpose) >= base.minimum(purpose),
+                    "{}: {wanted:?} produced an unreadable {drawn:?} on {surface:?}",
+                    base.config_name()
                 );
             }
-        }
-        let mut fallbacks: Vec<SettingFallback> = Vec::new();
-        let kept = enforce_contrast(wanted.clone(), &mut fallbacks);
-
-        let palette = Palette::with_overrides(&kept);
-        for (drawn, surface, purpose) in CONTRAST_RULES {
-            assert!(
-                rule_ratio(&palette, drawn, surface, purpose) >= purpose.minimum(),
-                "{wanted:?} produced an unreadable {drawn:?} on {surface:?}"
-            );
-        }
-        for (role, colour) in &kept {
-            assert_eq!(wanted.get(role), Some(colour), "kept a colour nobody wrote");
-        }
-        for role in wanted.keys().filter(|role| !kept.contains_key(role)) {
-            assert!(
-                fallbacks
-                    .iter()
-                    .any(|f| f.setting == format!("theme.{}", role.config_name())),
-                "{role:?} was dropped without a word"
-            );
+            for (role, colour) in &kept {
+                assert_eq!(wanted.get(role), Some(colour), "kept a colour nobody wrote");
+            }
+            for role in wanted.keys().filter(|role| !kept.contains_key(role)) {
+                assert!(
+                    fallbacks
+                        .iter()
+                        .any(|f| f.setting == format!("theme.{}", role.config_name())
+                            && f.theme == Some(base)),
+                    "{}: {role:?} was dropped without a word, or without naming the theme",
+                    base.config_name()
+                );
+            }
         }
     }
 }
@@ -544,6 +552,7 @@ fn a_scrim_more_opaque_than_the_cap_is_reduced_to_it_with_a_diagnostic() {
     assert_eq!(
         found.fallbacks,
         vec![SettingFallback {
+            theme: None,
             setting: "theme.scrim".to_owned(),
             reason: FallbackReason::ScrimTooOpaque,
         }]
@@ -611,7 +620,10 @@ fn the_scrollbar_handle_is_a_role_with_its_key_and_its_default() {
     // A configured one is what the palette carries, and no other role moves.
     let document = outcome("[theme]\nscrollbar_handle = \"#7A8A93\"\n");
     assert!(document.fallbacks.is_empty(), "{:?}", document.fallbacks);
-    let palette = Palette::with_overrides(&document.document.theme.overrides);
+    let palette = Palette::with_overrides(
+        document.document.theme.base,
+        &document.document.theme.overrides,
+    );
     assert_eq!(
         palette.scrollbar_handle,
         Colour::parse_hex("#7A8A93", false).unwrap()
@@ -865,7 +877,7 @@ fn a_dark_accent_costs_a_light_theme_only_the_accent() {
     ] {
         assert!(overrides.contains_key(&role), "{role:?} was taken back");
     }
-    let palette = Palette::with_overrides(&overrides);
+    let palette = Palette::with_overrides(BuiltInTheme::Dark, &overrides);
     for (drawn, surface, purpose) in CONTRAST_RULES {
         assert!(rule_ratio(&palette, drawn, surface, purpose) >= purpose.minimum());
     }
@@ -888,7 +900,7 @@ fn a_dark_accent_under_a_dark_scrim_takes_back_only_the_accent() {
     let overrides = outcome(source).document.theme.overrides;
     assert_eq!(overrides.len(), 1);
     assert!(overrides.contains_key(&ThemeRole::Scrim), "the scrim stays");
-    let palette = Palette::with_overrides(&overrides);
+    let palette = Palette::with_overrides(BuiltInTheme::Dark, &overrides);
     let default_accent = rule_ratio(
         &palette,
         ThemeRole::Accent,

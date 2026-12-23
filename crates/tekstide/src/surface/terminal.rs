@@ -106,7 +106,8 @@
 //! a caller sees once it becomes visible again, not a reset.
 //!
 //! **The grid renders as data, never as chrome** (RFC-015/RFC-018):
-//! [`grid_colors::view`] takes `&TerminalPane` and a font size only --
+//! [`grid_colors::view`] takes `&TerminalPane`, a font size, the keyboard flag and the terminal's
+//! palette only (RFC-083 T2: the caller's, the chosen theme's) --
 //! nothing here can reach `shell::State`'s modal or chrome fields, the
 //! same "cannot construct/cannot reach" shape `surface::board` already
 //! established.

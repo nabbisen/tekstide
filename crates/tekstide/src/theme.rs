@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 
 use iced::{Color, Font};
-use tekstide_core::config::{Colour, FontSettings, Palette, ThemeSettings};
+use tekstide_core::config::{Colour, FontSettings, Palette, TerminalPalette, ThemeSettings};
 
 // theme-contrast-verification handoff: exists to verify `Theme::default`'s
 // palette against real WCAG thresholds, not to be drawn with -- no
@@ -56,6 +56,10 @@ pub struct Theme {
     scrim: Color,
     /// RFC-083 T0 slice B: a scrollbar's handle, the same color in every state.
     scrollbar_handle: Color,
+    /// **RFC-083 T2.** The terminal's colors: the chosen built-in theme's own, and **only** its. The
+    /// `[theme]` color keys never reach the terminal, so `base = "dark"` with a white `background`
+    /// keeps a dark terminal, as before.
+    terminal_palette: TerminalPalette,
     font_size_body: f32,
     font_size_heading: f32,
     font_size_status: f32,
@@ -94,7 +98,7 @@ impl Theme {
         font: &FontSettings,
         family: Option<&'static str>,
     ) -> Self {
-        let palette = Palette::with_overrides(&theme.overrides);
+        let palette = Palette::with_overrides(theme.base, &theme.overrides);
         let sizes = font.sizes();
         Self {
             background: colour(palette.background),
@@ -105,6 +109,7 @@ impl Theme {
             surface_elevated: colour(palette.surface_elevated),
             scrim: colour(palette.scrim),
             scrollbar_handle: colour(palette.scrollbar_handle),
+            terminal_palette: theme.base.terminal_palette(),
             font_size_body: sizes.body,
             font_size_heading: sizes.heading,
             font_size_status: sizes.status,
@@ -115,6 +120,13 @@ impl Theme {
 
     pub fn font(&self) -> Font {
         self.font
+    }
+
+    /// **RFC-083 T2.** The colors every terminal draws in: the chosen built-in theme's terminal
+    /// palette. `Ctrl+Alt+C` replaces the `Theme`, so open terminals, scrollback included, draw in the
+    /// new palette on the next frame (the grid keeps the program's color *choices*, not resolved RGB).
+    pub fn terminal_palette(&self) -> &TerminalPalette {
+        &self.terminal_palette
     }
 
     /// **RFC-057, the owner's font ruling.** The editor body's own face --

@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use super::builtin_theme::BuiltInTheme;
 use super::model::{FallbackReason, SettingFallback};
 
 /// WCAG AA for body text. RFC-054 D5.
@@ -299,9 +300,10 @@ impl Palette {
         }
     }
 
-    /// The shipped palette with `overrides` laid over it.
-    pub fn with_overrides(overrides: &BTreeMap<ThemeRole, Colour>) -> Self {
-        let mut palette = Self::default();
+    /// `base`'s palette with `overrides` laid over it. **A color not set is `base`'s, not dark's**
+    /// (RFC-083 T2): this is what the guard measures and what the window draws.
+    pub fn with_overrides(base: BuiltInTheme, overrides: &BTreeMap<ThemeRole, Colour>) -> Self {
+        let mut palette = base.palette();
         for (role, colour) in overrides {
             palette.set(*role, *colour);
         }
@@ -351,9 +353,10 @@ pub const TERMINAL_NAMED_COLOUR_NAMES: [&str; 16] = [
 ];
 
 /// RFC-083 T0: the terminal's own colors -- its background, its default foreground and the sixteen
-/// named colors. **They are not `[theme]` roles and have no configuration key in T0:** the terminal
-/// paints its own background, so a light `[theme]` leaves it readable on its own dark ground, and
-/// themes (T1, T2) will set the window's colors and these together. `Default` is the dark theme's
+/// named colors. **They are not `[theme]` roles and have no configuration key:** the terminal
+/// paints its own background, so a `[theme]` color leaves it readable on its own ground. The chosen
+/// built-in theme (`[theme] base`, RFC-083 T2) sets the window's colors and these together
+/// ([`BuiltInTheme::terminal_palette`]), and **only** it does. `Default` is the dark theme's
 /// terminal.
 ///
 /// What is held to a number (D3, D8): the default foreground and every named color but Black reach
@@ -460,6 +463,9 @@ impl Default for FontSizes {
 /// [`CONTRAST_RULES`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ThemeSettings {
+    /// **RFC-083 T2.** The built-in theme the colors below sit over: `[theme] base`, dark when absent
+    /// or refused. The window's palette, the guard's minimums and the terminal's palette all follow it.
+    pub base: BuiltInTheme,
     pub overrides: BTreeMap<ThemeRole, Colour>,
 }
 
@@ -583,9 +589,13 @@ pub fn contrast_ratio(first: Colour, second: Colour) -> f32 {
 /// `[theme]`. A bad or unreadable colour falls back **on its own**, and the rest
 /// of the file still applies (D4).
 ///
+/// **`base` (RFC-083 T2)** chooses the built-in theme the colours sit over: `"dark"`, `"light"` or
+/// `"high-contrast"`, dark when absent. Anything else (another word, another case, `"system"`, a number)
+/// is refused, dark is in force, and the board does not echo what was written.
+///
 /// The contrast rule is evaluated over the palette the user's colours *make*,
-/// against the shipped colours they left alone -- so setting only `background`
-/// to white is measured against the default foreground, and fails. When a text
+/// against the chosen theme's colours they left alone -- so setting only `background`
+/// to white under dark is measured against dark's foreground, and fails. When a text
 /// pair is below [`MIN_TEXT_CONTRAST`], **every configured member of it** goes
 /// back to its default and says the measured ratio; then the palette is
 /// measured again, because reverting one member can fail a pair it had passed
@@ -599,8 +609,23 @@ pub(super) fn extract_theme(
     warnings: &mut Vec<super::load::ConfigWarning>,
     fallbacks: &mut Vec<SettingFallback>,
 ) -> Result<ThemeSettings, super::load::ConfigDiagnostic> {
-    let Some(table) = super::load::section_table(root, "theme")? else {
+    let Some(mut table) = super::load::section_table(root, "theme")? else {
         return Ok(ThemeSettings::default());
+    };
+
+    let base = match table.remove("base") {
+        None => BuiltInTheme::default(),
+        Some(value) => match value.as_str().and_then(BuiltInTheme::from_config_name) {
+            Some(base) => base,
+            None => {
+                fallbacks.push(SettingFallback {
+                    theme: None,
+                    setting: "theme.base".to_owned(),
+                    reason: FallbackReason::ThemeBaseUnknown,
+                });
+                BuiltInTheme::default()
+            }
+        },
     };
 
     let mut wanted: BTreeMap<ThemeRole, Colour> = BTreeMap::new();
@@ -614,6 +639,7 @@ pub(super) fn extract_theme(
         let setting = format!("theme.{}", role.config_name());
         let toml::Value::String(spelling) = value else {
             fallbacks.push(SettingFallback {
+                theme: Some(base),
                 setting,
                 reason: FallbackReason::NotAString,
             });
@@ -625,6 +651,8 @@ pub(super) fn extract_theme(
                 if role == ThemeRole::Scrim && colour.a > MAX_SCRIM_ALPHA {
                     colour.a = MAX_SCRIM_ALPHA;
                     fallbacks.push(SettingFallback {
+                        // Reduced, not refused: no theme's color stands in its place.
+                        theme: None,
                         setting,
                         reason: FallbackReason::ScrimTooOpaque,
                     });
@@ -632,24 +660,28 @@ pub(super) fn extract_theme(
                 wanted.insert(role, colour);
             }
             Err(error) => fallbacks.push(SettingFallback {
+                theme: Some(base),
                 setting,
                 reason: FallbackReason::BadColour(error),
             }),
         }
     }
 
-    let overrides = enforce_contrast(wanted, fallbacks);
-    Ok(ThemeSettings { overrides })
+    let overrides = enforce_contrast(base, wanted, fallbacks);
+    Ok(ThemeSettings { base, overrides })
 }
 
 /// The contrast half of `extract_theme`, on its own so it can be held to its
-/// invariant over generated palettes.
+/// invariant over generated palettes. **It measures at `base`'s minimums** (RFC-083 T2): under
+/// `HighContrast` a configured color is held to 7:1 for text and 4.5:1 for the rest, or taken back to
+/// `base`'s own color. A theme called high contrast is high contrast, whatever is added to it.
 pub fn enforce_contrast(
+    base: BuiltInTheme,
     mut kept: BTreeMap<ThemeRole, Colour>,
     fallbacks: &mut Vec<SettingFallback>,
 ) -> BTreeMap<ThemeRole, Colour> {
     loop {
-        let palette = Palette::with_overrides(&kept);
+        let palette = Palette::with_overrides(base, &kept);
         let failing: Vec<(ThemeRole, ThemeRole, ContrastFor, f32)> = CONTRAST_RULES
             .iter()
             .map(|&(drawn, surface, purpose)| {
@@ -660,7 +692,7 @@ pub fn enforce_contrast(
                     rule_ratio(&palette, drawn, surface, purpose),
                 )
             })
-            .filter(|&(_, _, purpose, ratio)| ratio < purpose.minimum())
+            .filter(|&(_, _, purpose, ratio)| ratio < base.minimum(purpose))
             .collect();
         if failing.is_empty() {
             return kept;
@@ -676,10 +708,11 @@ pub fn enforce_contrast(
         //      itself fix this rule, so this one is not judged on a palette that is about to change);
         //   2. `accent` is taken back first, and if the rule then holds nothing else goes;
         //   3. `scrim` is taken back only if the rule still fails with `accent` at its default.
-        // **It terminates:** with `accent` and `scrim` both at their defaults the rule holds on *any*
-        // `background` (the worst case is white, which the default scrim dims to a 0.25 gray; the
-        // default accent measures 3.62:1 against it, over the 3:1), and each round takes back at
-        // least one configured color.
+        // **It terminates:** with `accent` and `scrim` both at `base`'s own values the rule holds on
+        // *any* `background` at `base`'s minimum (dark and light: the worst case is white, which the
+        // scrim dims to a 0.25 gray, where their accent measures 3.62:1, over 3:1; high contrast: its
+        // yellow accent measures 7.51:1 there, over 4.5:1; `builtin_themes.rs` holds this for each
+        // theme over all 256 grays), and each round takes back at least one configured color.
         let others_failing = failing
             .iter()
             .any(|&(_, _, purpose, _)| purpose != ContrastFor::DialogBorder);
@@ -700,6 +733,7 @@ pub fn enforce_contrast(
                 if kept.remove(&member).is_some() {
                     reverted = true;
                     fallbacks.push(SettingFallback {
+                        theme: Some(base),
                         setting: format!("theme.{}", member.config_name()),
                         reason: FallbackReason::LowContrast {
                             ratio: ContrastRatio::from_ratio(ratio),
@@ -711,8 +745,8 @@ pub fn enforce_contrast(
             }
         }
         if !reverted {
-            // Only reachable if the *shipped* palette failed its own rules,
-            // which `the_shipped_palette_meets_the_rules_it_enforces` forbids.
+            // Only reachable if `base`'s own palette failed its own rules, which
+            // `builtin_themes.rs` forbids for each built-in theme.
             // Returning keeps a broken build from looping forever.
             return kept;
         }
@@ -736,11 +770,13 @@ pub(super) fn extract_font(
             toml::Value::String(spelling) => match parse_family(&spelling) {
                 Ok(name) => settings.family = Some(name),
                 Err(error) => fallbacks.push(SettingFallback {
+                    theme: None,
                     setting,
                     reason: FallbackReason::BadFamily(error),
                 }),
             },
             _ => fallbacks.push(SettingFallback {
+                theme: None,
                 setting,
                 reason: FallbackReason::NotAString,
             }),
@@ -763,6 +799,7 @@ pub(super) fn extract_font(
         };
         match number {
             None => fallbacks.push(SettingFallback {
+                theme: None,
                 setting,
                 reason: FallbackReason::NotANumber,
             }),
@@ -771,6 +808,7 @@ pub(super) fn extract_font(
                 *slot = Some(size);
             }
             Some(_) => fallbacks.push(SettingFallback {
+                theme: None,
                 setting,
                 reason: FallbackReason::SizeOutOfRange,
             }),

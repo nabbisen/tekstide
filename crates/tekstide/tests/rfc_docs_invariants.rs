@@ -856,6 +856,24 @@ fn the_configuration_page_names_every_theme_role_font_key_and_bound() {
         eprintln!("skipped: docs/ is not packaged with this crate");
         return;
     };
+    // RFC-083 T2: `[theme] base` is the section's first line, naming each of the three choices.
+    let example = source
+        .split("## Colors and text")
+        .nth(1)
+        .and_then(|section| section.split("[theme]\n").nth(1))
+        .expect("the [theme] example under *Colors and text*");
+    let first = example.lines().next().unwrap_or_default().trim_start();
+    assert!(
+        first.starts_with("base") && first[4..].trim_start().starts_with('='),
+        "the page's [theme] example must open with the `base` line: {first:?}"
+    );
+    for theme in tekstide_core::config::BuiltInTheme::ALL {
+        assert!(
+            first.contains(&format!("\"{}\"", theme.config_name())),
+            "the `base` line names `{}`: {first:?}",
+            theme.config_name()
+        );
+    }
     for role in tekstide_core::config::ThemeRole::ALL {
         let name = role.config_name();
         assert!(

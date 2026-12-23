@@ -61,6 +61,7 @@ fn derived_contrast_pairs(theme: &Theme) -> Vec<DerivedContrastPair> {
         surface_elevated,
         scrim,
         scrollbar_handle,
+        terminal_palette,
         font_size_body,
         font_size_heading,
         font_size_status,
@@ -69,6 +70,7 @@ fn derived_contrast_pairs(theme: &Theme) -> Vec<DerivedContrastPair> {
     } = *theme;
     let _ = (
         scrim,
+        terminal_palette,
         font_size_body,
         font_size_heading,
         font_size_status,
@@ -1016,5 +1018,208 @@ fn the_scrollable_scan_goes_red_on_an_unstyled_scrollable_and_ignores_formatting
     assert_eq!(
         scrollables_without_the_themes_style(not_a_widget),
         (0, vec![])
+    );
+}
+
+// --- RFC-083 T2, review 761: `[theme] base` reaches the window, the iced theme and the terminal ----
+
+fn theme_over(
+    base: tekstide_core::config::BuiltInTheme,
+    overrides: &[(
+        tekstide_core::config::ThemeRole,
+        tekstide_core::config::Colour,
+    )],
+) -> Theme {
+    use tekstide_core::config::{FontSettings, ThemeSettings};
+    let mut settings = ThemeSettings {
+        base,
+        ..ThemeSettings::default()
+    };
+    settings.overrides.extend(overrides.iter().copied());
+    Theme::from_settings(&settings, &FontSettings::default(), None)
+}
+
+/// **The terminal draws in the chosen theme's palette, for each of the three.** Ablated by building
+/// the `Theme` with `TerminalPalette::default()` whatever the base is (this goes red for light and
+/// high contrast).
+#[test]
+fn the_terminal_draws_in_the_chosen_themes_palette_for_each_of_the_three() {
+    use tekstide_core::config::BuiltInTheme;
+    let mut seen = Vec::new();
+    for base in BuiltInTheme::ALL {
+        let theme = theme_over(base, &[]);
+        assert_eq!(
+            *theme.terminal_palette(),
+            base.terminal_palette(),
+            "{}: the terminal's palette is the chosen theme's",
+            base.config_name()
+        );
+        assert_eq!(
+            theme.terminal_palette().background,
+            tekstide_core::config::Palette::with_overrides(base, &Default::default()).background,
+            "{}: the terminal and the window are one ground",
+            base.config_name()
+        );
+        seen.push(*theme.terminal_palette());
+    }
+    assert!(
+        seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2],
+        "three themes, three palettes"
+    );
+    assert_eq!(
+        *Theme::default().terminal_palette(),
+        tekstide_core::config::TerminalPalette::default(),
+        "no file: dark's, as before"
+    );
+}
+
+/// **The `[theme]` color keys never reach the terminal:** `base = "dark"` with a white `background`
+/// keeps today's dark terminal, and a light base with a dark `background` keeps the light one.
+#[test]
+fn the_color_keys_never_reach_the_terminal() {
+    use tekstide_core::config::{BuiltInTheme, Colour, ThemeRole};
+    let white = Colour::rgb(1.0, 1.0, 1.0);
+    let black = Colour::rgb(0.0, 0.0, 0.0);
+    let dark_with_white = theme_over(BuiltInTheme::Dark, &[(ThemeRole::Background, white)]);
+    assert_eq!(dark_with_white.background(), Color::WHITE);
+    assert_eq!(
+        *dark_with_white.terminal_palette(),
+        tekstide_core::config::TerminalPalette::default()
+    );
+    let light_with_black = theme_over(
+        BuiltInTheme::Light,
+        &[
+            (ThemeRole::Background, black),
+            (ThemeRole::Foreground, white),
+        ],
+    );
+    assert_eq!(
+        *light_with_black.terminal_palette(),
+        BuiltInTheme::Light.terminal_palette()
+    );
+}
+
+/// **The window follows the chosen theme too:** with nothing else set, each base's eight roles are
+/// what is drawn, and a color you set sits over that base (not over dark).
+#[test]
+fn the_window_draws_the_chosen_themes_roles_with_your_colors_over_them() {
+    use tekstide_core::config::{BuiltInTheme, Colour, ThemeRole};
+    for base in BuiltInTheme::ALL {
+        let palette = base.palette();
+        let theme = theme_over(base, &[]);
+        let drawn = |role: ThemeRole| match role {
+            ThemeRole::Background => theme.background(),
+            ThemeRole::Foreground => theme.foreground(),
+            ThemeRole::Accent => theme.accent(),
+            ThemeRole::BorderDefault => theme.border_default(),
+            ThemeRole::BorderFocused => theme.border_focused(),
+            ThemeRole::SurfaceElevated => theme.surface_elevated(),
+            ThemeRole::Scrim => theme.scrim(),
+            ThemeRole::ScrollbarHandle => theme.scrollbar_handle(),
+        };
+        for role in ThemeRole::ALL {
+            let want = palette.get(role);
+            assert_eq!(
+                drawn(role),
+                Color::from_rgba(want.r, want.g, want.b, want.a),
+                "{}: {}",
+                base.config_name(),
+                role.config_name()
+            );
+        }
+    }
+    // One color set, the rest the base's.
+    let mint = Colour::rgb(0.2, 0.8, 0.5);
+    let theme = theme_over(BuiltInTheme::Light, &[(ThemeRole::Accent, mint)]);
+    assert_eq!(theme.accent(), Color::from_rgb(0.2, 0.8, 0.5));
+    assert_eq!(
+        theme.foreground(),
+        Color::from_rgb(0.10, 0.10, 0.10),
+        "light's foreground, not dark's"
+    );
+}
+
+/// **The `iced` theme follows the chosen theme,** since it is built from the roles.
+#[test]
+fn the_iced_theme_is_built_from_the_chosen_themes_roles() {
+    use tekstide_core::config::BuiltInTheme;
+    let mut backgrounds = Vec::new();
+    for base in BuiltInTheme::ALL {
+        let theme = theme_over(base, &[]);
+        let palette = base.palette();
+        let iced_theme = theme.iced_theme();
+        let (background, text, primary) = (
+            Color::from_rgb(
+                palette.background.r,
+                palette.background.g,
+                palette.background.b,
+            ),
+            Color::from_rgb(
+                palette.foreground.r,
+                palette.foreground.g,
+                palette.foreground.b,
+            ),
+            Color::from_rgb(palette.accent.r, palette.accent.g, palette.accent.b),
+        );
+        assert_eq!(
+            iced_theme.palette().background,
+            background,
+            "{}",
+            base.config_name()
+        );
+        assert_eq!(iced_theme.palette().text, text, "{}", base.config_name());
+        assert_eq!(
+            iced_theme.palette().primary,
+            primary,
+            "{}",
+            base.config_name()
+        );
+        let base_style = iced::theme::Base::base(&iced_theme);
+        assert_eq!(base_style.background_color, background);
+        assert_eq!(base_style.text_color, text);
+        backgrounds.push(iced_theme.palette().background);
+    }
+    assert!(
+        backgrounds[0] != backgrounds[1] && backgrounds[1] != backgrounds[2],
+        "the three themes give three windows"
+    );
+}
+
+/// The terminal's view is given the theme's palette by its one production caller, and nothing in the
+/// view builds a palette of its own. (`styled_rows`, which reads text only, is the one place that
+/// still names the default, for colors it throws away.)
+#[test]
+fn the_production_terminal_view_is_given_the_themes_terminal_palette() {
+    let mut calls = 0;
+    for (path, code) in crate::shell::tests::production_sources() {
+        let mut from = 0;
+        while let Some(found) = code[from..].find("terminal::view(") {
+            let at = from + found;
+            from = at + "terminal::view(".len();
+            calls += 1;
+            let open = at + "terminal::view".len();
+            let end = after_balanced_parens(&code, open);
+            let call: String = code[at..end].split_whitespace().collect();
+            assert!(
+                call.contains("state.theme.terminal_palette()"),
+                "{path}: the terminal view is not given the theme's palette: {call}"
+            );
+        }
+    }
+    assert_eq!(calls, 1, "one production caller of the terminal's view");
+    let grid = crate::shell::tests::production_sources()
+        .into_iter()
+        .find(|(path, _)| path.ends_with("surface/terminal/grid_colors.rs"))
+        .expect("grid_colors.rs")
+        .1;
+    let view = &grid[grid.find("pub fn view<").expect("the terminal's view")..];
+    let view = &view[..view.find("\n}\n").expect("the end of the view")];
+    assert!(
+        !view.contains("TerminalPalette::default()"),
+        "the view builds no palette of its own: it draws in the one it is given"
+    );
+    assert!(
+        view.contains("palette: &TerminalPalette"),
+        "the view takes the terminal's palette as a parameter"
     );
 }

@@ -23773,6 +23773,7 @@ fn every_way_a_setting_falls_back_has_its_own_sentence() {
         let text = plain_words(&super::configuration_fallback_text(
             &catalog,
             &SettingFallback {
+                theme: None,
                 setting: "keybindings.open_help".to_owned(),
                 reason,
             },
@@ -23794,6 +23795,7 @@ fn every_way_a_setting_falls_back_has_its_own_sentence() {
     let collision = plain_words(&super::configuration_fallback_text(
         &catalog,
         &SettingFallback {
+            theme: None,
             setting: "keybindings.open_help".to_owned(),
             reason: FallbackReason::Collision {
                 with: NavigationAction::OpenApprovalHistory,
@@ -24106,14 +24108,30 @@ fn every_way_an_appearance_setting_falls_back_has_its_own_sentence() {
     ];
     let mut seen = std::collections::BTreeSet::new();
     for (setting, reason) in cases {
+        // The eight color keys name the theme whose color stands (dark here); every other setting
+        // keeps "its default stands" (RFC-083 T2).
+        let theme = (setting.starts_with("theme.") && setting != "theme.base")
+            .then_some(tekstide_core::config::BuiltInTheme::Dark);
         let text = plain_words(&super::configuration_fallback_text(
             &catalog,
             &SettingFallback {
+                theme,
                 setting: setting.to_owned(),
                 reason,
             },
         ));
         assert!(text.contains(&format!("{setting} was not used")), "{text}");
+        if theme.is_some() {
+            assert!(
+                text.contains("so the dark theme's color stands."),
+                "a theme color names the theme whose color stands: {text}"
+            );
+        } else {
+            assert!(
+                text.contains("so its default stands."),
+                "every other setting keeps its default: {text}"
+            );
+        }
         assert!(
             !text.contains("It could not be used."),
             "{reason:?} fell through: {text}"
@@ -24157,6 +24175,227 @@ fn every_way_an_appearance_setting_falls_back_has_its_own_sentence() {
         seen.iter().any(|t| t.contains("font family name")),
         "{seen:?}"
     );
+
+    // **RFC-083 T2: the five new sentences, word for word, each with its measured ratio.** `base`
+    // refused names the three choices, never the word that was written; under high contrast the four
+    // rules say 7:1 and 4.5:1 and name the theme that holds them.
+    use tekstide_core::config::{BuiltInTheme, ContrastFor};
+    let contrast = |setting: &str, ratio: f32, against: ThemeRole, purpose: ContrastFor| {
+        plain_words(&super::configuration_fallback_text(
+            &catalog,
+            &SettingFallback {
+                theme: Some(BuiltInTheme::HighContrast),
+                setting: setting.to_owned(),
+                reason: FallbackReason::LowContrast {
+                    ratio: ContrastRatio::from_ratio(ratio),
+                    against,
+                    purpose,
+                },
+            },
+        ))
+    };
+    let new_sentences = [
+        (
+            plain_words(&super::configuration_fallback_text(
+                &catalog,
+                &SettingFallback {
+                    theme: None,
+                    setting: "theme.base".to_owned(),
+                    reason: FallbackReason::ThemeBaseUnknown,
+                },
+            )),
+            "Configuration: theme.base was not used, so its default stands. It must be \"dark\", \
+             \"light\" or \"high-contrast\", in quotes; the default is \"dark\".",
+        ),
+        (
+            contrast(
+                "theme.foreground",
+                6.089,
+                ThemeRole::Background,
+                ContrastFor::Text,
+            ),
+            "Configuration: theme.foreground was not used, so the high-contrast theme's color \
+             stands. Its contrast with theme.background is 6.08:1, below the 7:1 the high-contrast \
+             theme holds text to.",
+        ),
+        (
+            contrast(
+                "theme.border_focused",
+                4.249,
+                ThemeRole::SurfaceElevated,
+                ContrastFor::FocusIndicator,
+            ),
+            "Configuration: theme.border_focused was not used, so the high-contrast theme's color \
+             stands. Its contrast with theme.surface_elevated is 4.24:1, below the 4.5:1 the \
+             high-contrast theme holds the focus border to.",
+        ),
+        (
+            contrast(
+                "theme.scrollbar_handle",
+                3.999,
+                ThemeRole::Background,
+                ContrastFor::ScrollbarHandle,
+            ),
+            "Configuration: theme.scrollbar_handle was not used, so the high-contrast theme's color \
+             stands. Its contrast with theme.background is 3.99:1, below the 4.5:1 the \
+             high-contrast theme holds a scrollbar's handle to.",
+        ),
+        (
+            contrast(
+                "theme.accent",
+                4.249,
+                ThemeRole::Background,
+                ContrastFor::DialogBorder,
+            ),
+            "Configuration: theme.accent was not used, so the high-contrast theme's color stands. \
+             The dialog's border (theme.accent) against the window as the scrim dims it \
+             (theme.background with theme.scrim over it) is 4.24:1, below the 4.5:1 the \
+             high-contrast theme holds the dialog's edge to.",
+        ),
+    ];
+    for (found, expected) in new_sentences {
+        assert_eq!(found, expected);
+        assert!(seen.insert(found.clone()), "two reasons share: {found}");
+        assert!(
+            !found.contains("solarized"),
+            "a configured word is never echoed"
+        );
+    }
+}
+
+/// **A theme color that falls back names the theme whose color stands, and only the eight color keys
+/// do.** One head, three theme names; every other setting keeps *"its default stands"*.
+#[test]
+fn a_theme_color_that_falls_back_names_the_theme_whose_color_stands() {
+    use tekstide_core::config::{BuiltInTheme, ColourError, FallbackReason, SettingFallback};
+    let catalog = Catalog::resolve(LocalePreference::default());
+    for theme in BuiltInTheme::ALL {
+        let text = plain_words(&super::configuration_fallback_text(
+            &catalog,
+            &SettingFallback {
+                theme: Some(theme),
+                setting: "theme.background".to_owned(),
+                reason: FallbackReason::BadColour(ColourError::Malformed),
+            },
+        ));
+        assert!(
+            text.starts_with(&format!(
+                "Configuration: theme.background was not used, so the {} theme's color stands. ",
+                theme.config_name()
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("default stands"), "{text}");
+    }
+    for setting in ["font.body_size", "terminal.scrollback_lines", "theme.base"] {
+        let text = plain_words(&super::configuration_fallback_text(
+            &catalog,
+            &SettingFallback {
+                theme: None,
+                setting: setting.to_owned(),
+                reason: FallbackReason::NotANumber,
+            },
+        ));
+        assert!(
+            text.starts_with(&format!(
+                "Configuration: {setting} was not used, so its default stands. "
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("theme's color"), "{text}");
+    }
+}
+
+/// **Through the real boot path:** under `base = "light"` a white `foreground` is taken back and the
+/// board says so naming `light`; a refused `base` is named with the three choices and not echoed.
+#[test]
+fn the_board_names_the_theme_whose_color_stands_and_never_echoes_a_refused_base() {
+    let (state, _home) = state_from_config(
+        "base-board-light",
+        "[theme]\nbase = \"light\"\nforeground = \"#FFFFFF\"\n",
+    );
+    let lines = config_state_lines(&state);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with(
+            "Configuration: theme.foreground was not used, so the light theme's color stands. "
+        ) && lines[0].contains("below the 4.5:1 that keeps text readable"),
+        "{lines:?}"
+    );
+
+    let (state, _home) = state_from_config("base-board-refused", "[theme]\nbase = \"solarized\"\n");
+    let lines = config_state_lines(&state);
+    assert_eq!(
+        lines,
+        [
+            "Configuration: theme.base was not used, so its default stands. It must be \"dark\", \
+             \"light\" or \"high-contrast\", in quotes; the default is \"dark\"."
+        ]
+    );
+    assert_eq!(
+        state.theme,
+        crate::theme::Theme::default(),
+        "dark is in force"
+    );
+}
+
+/// **`Ctrl+Alt+C` applies a changed `base`:** the window's roles, the `iced` theme and the palette
+/// every open terminal draws with all change, back and forth, and removing the line puts dark back.
+#[test]
+fn reloading_a_changed_base_changes_the_window_the_iced_theme_and_the_terminals_palette() {
+    use tekstide_core::config::BuiltInTheme;
+    let (mut state, home) = state_from_config("base-reload", "");
+    assert_eq!(
+        *state.theme.terminal_palette(),
+        BuiltInTheme::Dark.terminal_palette()
+    );
+    let dark_window = state.theme.background();
+
+    for (written, base) in [
+        ("light", BuiltInTheme::Light),
+        ("high-contrast", BuiltInTheme::HighContrast),
+        ("dark", BuiltInTheme::Dark),
+        ("light", BuiltInTheme::Light),
+    ] {
+        rewrite_config(&home, &format!("[theme]\nbase = \"{written}\"\n"));
+        press_reload_configuration(&mut state);
+        assert_eq!(
+            *state.theme.terminal_palette(),
+            base.terminal_palette(),
+            "{written}: open terminals draw in the new palette"
+        );
+        let palette = base.palette();
+        assert_eq!(
+            state.theme.background().r,
+            palette.background.r,
+            "{written}"
+        );
+        assert_eq!(
+            state.iced_theme().palette().background,
+            state.theme.background(),
+            "{written}: the iced theme follows"
+        );
+        assert!(config_state_lines(&state).is_empty(), "{written}");
+    }
+    assert_ne!(state.theme.background(), dark_window);
+
+    rewrite_config(&home, "");
+    press_reload_configuration(&mut state);
+    assert_eq!(
+        state.theme,
+        crate::theme::Theme::default(),
+        "the line removed: dark again"
+    );
+    assert_eq!(
+        *state.theme.terminal_palette(),
+        BuiltInTheme::Dark.terminal_palette()
+    );
+
+    // A base that is refused on reload leaves dark in force, and says so.
+    rewrite_config(&home, "[theme]\nbase = \"system\"\n");
+    press_reload_configuration(&mut state);
+    assert_eq!(state.theme, crate::theme::Theme::default());
+    assert_eq!(config_state_lines(&state).len(), 1);
 }
 
 /// **D8, for colours and sizes.** Edit the file, press `Ctrl+Alt+C`: the theme
@@ -24249,6 +24488,7 @@ fn a_family_is_used_only_if_the_lookup_finds_it_and_is_named_when_not() {
     assert_eq!(
         fallbacks,
         vec![tekstide_core::config::SettingFallback {
+            theme: None,
             setting: "font.family".to_owned(),
             reason: tekstide_core::config::FallbackReason::FamilyUnavailable,
         }]
@@ -24472,6 +24712,7 @@ fn a_reduced_value_says_what_it_was_reduced_to_not_that_its_default_stands() {
         plain_words(&super::configuration_fallback_text(
             &catalog,
             &SettingFallback {
+                theme: None,
                 setting: setting.to_owned(),
                 reason,
             },

@@ -123,6 +123,7 @@ restart, and removing a line and reloading puts the default back.
 
 ```toml
 [theme]
+base             = "dark"      # "dark", "light" or "high-contrast"; the colors below sit over it
 background       = "#0B1F2A"   # the window
 foreground       = "#F5F0E1"   # text
 surface_elevated = "#12303F"   # the bar, dialogs and cards text sits on

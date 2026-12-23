@@ -28,6 +28,7 @@ pub(super) fn take_show_ignored(
         Some(toml::Value::Boolean(show_ignored)) => ExplorerSettings { show_ignored },
         Some(_) => {
             fallbacks.push(SettingFallback {
+                theme: None,
                 setting: "explorer.show_ignored".to_owned(),
                 reason: FallbackReason::NotABoolean,
             });

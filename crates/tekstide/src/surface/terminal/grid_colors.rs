@@ -254,9 +254,10 @@ pub(super) fn run_span(run: Run, keyboard: bool, palette: &TerminalPalette) -> S
 /// would corrupt the grid the way it must not for `surface::board`'s
 /// trusted-chrome fields.
 ///
-/// **The terminal's colors (RFC-083 T0).** The rows are painted on the terminal's own background
+/// **The terminal's colors (RFC-083 T0, T2).** The rows are painted on the terminal's own background
 /// ([`TerminalPalette`]), whatever the window's is; the session bar and buttons above them are not
-/// part of this view and stay on the window's.
+/// part of this view and stay on the window's. **`palette` is the caller's, like the font size:** the
+/// chosen built-in theme's (`Theme::terminal_palette`), and the `[theme]` color keys never reach it.
 ///
 /// **The cursor (RFC-083 F9).** `keyboard` says whether this pane is the terminal that has the keyboard
 /// (the shell's `terminal_with_the_keyboard`); it is the caller's, like the font size: this module
@@ -265,22 +266,22 @@ pub fn view<'a, Message: 'a>(
     pane: &TerminalPane,
     font_size: f32,
     keyboard: bool,
+    palette: &TerminalPalette,
 ) -> Element<'a, Message> {
-    let palette = TerminalPalette::default();
     let (row_count, column_count) = pane.dimensions();
     let rows = styled_runs(
         &pane.term,
         row_count as usize,
         column_count as usize,
-        &palette,
+        palette,
     );
-    let ground = terminal_ground(&palette);
+    let ground = terminal_ground(palette);
     container(column(
         rows.into_iter()
             .map(|runs| {
                 let spans: Vec<Span<'static, ()>> = runs
                     .into_iter()
-                    .map(|run| run_span(run, keyboard, &palette))
+                    .map(|run| run_span(run, keyboard, palette))
                     .collect();
                 rich_text(spans)
                     .size(font_size)

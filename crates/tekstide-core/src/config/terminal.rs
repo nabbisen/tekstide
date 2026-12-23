@@ -114,6 +114,7 @@ pub(super) fn take_scrollback(
             let lines = usize::try_from(lines).unwrap_or(usize::MAX);
             if lines > MAX_SCROLLBACK_LINES {
                 fallbacks.push(SettingFallback {
+                    theme: None,
                     setting,
                     reason: FallbackReason::ScrollbackAboveCap,
                 });
@@ -128,6 +129,7 @@ pub(super) fn take_scrollback(
         }
         _ => {
             fallbacks.push(SettingFallback {
+                theme: None,
                 setting,
                 reason: FallbackReason::NotAWholeNumber,
             });

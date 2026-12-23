@@ -612,6 +612,9 @@ fn generic_args() -> CatalogArgs<'static> {
         .number("number", 1u32)
         .trusted_symbol("slot", "hidden")
         .trusted_symbol("reason", "limit")
+        // RFC-083 T2: `project-board-configuration-fallback`'s head names the theme whose color
+        // stands (`dark`, `light`, `high-contrast`), or `none` for every other setting.
+        .trusted_symbol("theme", "dark")
         .number("limit", 1u32)
         // RFC-054 PR-054-B: `project-board-configuration-fallback`.
         .number("ratio_whole", 1u32)

@@ -65,6 +65,11 @@ pub struct SettingFallback {
     /// escaping; none is, today, because an unknown name is a warning instead.
     pub setting: String,
     pub reason: FallbackReason,
+    /// **RFC-083 T2.** For one of the eight `[theme]` color keys that was refused or taken back: the
+    /// built-in theme whose color stands in its place, so the board says *"so the light theme's color
+    /// stands"*, not "its default", which would read as dark's under another `base`. It is also the
+    /// theme whose minimums measured it. `None` for every other setting (their default stands).
+    pub theme: Option<super::BuiltInTheme>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,6 +106,10 @@ pub enum FallbackReason {
     /// Outside [`super::MIN_FONT_SIZE_PX`]..=[`super::MAX_FONT_SIZE_PX`].
     SizeOutOfRange,
     BadFamily(FamilyError),
+    /// **RFC-083 T2.** `[theme] base` was not one of `"dark"`, `"light"` or `"high-contrast"`: another
+    /// word, another case, `"system"` (until T4), or not a string. Dark is in force. **The word is not
+    /// kept**, so it cannot be echoed.
+    ThemeBaseUnknown,
     /// A well-formed name that no installed font family answers to. Decided by
     /// the shell, which holds the renderer's font database -- the core cannot
     /// know what is installed, and must not go and look.
