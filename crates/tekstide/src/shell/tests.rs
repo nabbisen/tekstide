@@ -28940,6 +28940,13 @@ fn enter_does_not_ask_again_about_a_security_sensitive_change_that_is_already_wa
         "declined: held back"
     );
 
+    // What the declined reload left (the candidate it parsed, the fields it held back).
+    let pending_before = format!("{:?}", state.configuration.pending_reload);
+    assert!(
+        pending_before.contains("Some("),
+        "a declined reload leaves its held-back fields"
+    );
+
     // 2. The picker, `Enter`.
     press_open_theme_picker(&mut state);
     down(&mut state);
@@ -28963,6 +28970,14 @@ fn enter_does_not_ask_again_about_a_security_sensitive_change_that_is_already_wa
         BuiltInTheme::Light,
         "the theme is what the file says"
     );
+    // The reload raised no confirmation behind the picker's back either: what it held back is exactly as
+    // the declined reload left it, not a new candidate (a dialog the picker then covered would have
+    // replaced it with the file as just written).
+    assert_eq!(
+        format!("{:?}", state.configuration.pending_reload),
+        pending_before,
+        "the held-back change is as it was, not asked about again"
+    );
     // 4. The weakened setting is still unapplied.
     assert_eq!(
         state.configuration.transcript_retention_days(),
@@ -28978,6 +28993,11 @@ fn enter_does_not_ask_again_about_a_security_sensitive_change_that_is_already_wa
         matches!(state.modal, Some(ModalContent::ConfigurationReload(_))),
         "Ctrl+Alt+C still asks: {:?}",
         state.modal
+    );
+    assert_ne!(
+        format!("{:?}", state.configuration.pending_reload),
+        pending_before,
+        "and what it asks about is the file as now written"
     );
     assert_eq!(state.configuration.transcript_retention_days(), 30);
 }
