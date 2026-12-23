@@ -38,6 +38,12 @@ Earlier releases stay as they shipped.
   **`MIN_SCROLLBAR_CONTRAST`** and **`MIN_DIALOG_BORDER_CONTRAST`**, both 3.0.
 - `tekstide-core`: **`config::BuiltInTheme`**, the three built-in themes (dark, light and high
   contrast), each with its window palette, its terminal palette and its contrast minimums.
+- `tekstide-core`: **`ConfigStore::write_theme_base`**, which sets `[theme] base` in the
+  configuration file and changes nothing else, or refuses with a **`config::ThemeBaseRefusal`**
+  naming why. It writes the whole file or nothing.
+  - **A new direct dependency, `toml_edit` 0.25.13,** which edits the file without disturbing its
+    other lines and comments. It was already in the build, used only at compile time; now it ships.
+    The licence and advisory checks pass.
 
 ### Changed
 
