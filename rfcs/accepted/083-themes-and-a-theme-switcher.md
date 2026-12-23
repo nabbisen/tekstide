@@ -448,3 +448,15 @@ each checked against the owner's philosophy.
 **Known, and accepted:** there is no lock between two Tekstide processes. A second process's picker
 refuses with `changed-since-read` once the first has written. Its window keeps its theme until
 `Ctrl+Alt+C`.
+
+## Decided 2026-12-23: the picker does not ask again (review 763)
+
+**After the picker writes, security-sensitive changes already waiting in the file stay as they
+were: held back, and not asked about.** This corrects T3's order, which said they are asked about
+again, as on `Ctrl+Alt+C`.
+- *Found:* the dialog says *"Your configuration file changed 1 security-relevant setting…"*. Right
+  after the picker changed that file, a user reads it as the theme weakening a security setting.
+- *Why it is safe:* the picker writes only over the bytes the settings in force came from, and
+  changes only `base`. So any held-back change was held back by the reload those bytes came from,
+  and was already answered there. Nothing is weakened. `Ctrl+Alt+C` still asks.
+- *Not misunderstood:* the picker never raises a question about something it did not do.
