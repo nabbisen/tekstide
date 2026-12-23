@@ -13305,15 +13305,22 @@ fn reload_configuration(state: &mut State) {
     if state.modal.is_some() {
         return;
     }
-    reload_configuration_now(state);
+    reload_configuration_now(state, true);
 }
 
 /// The reload itself, without the modal guard: `Ctrl+Alt+C`'s own work. **RFC-083 T3:** the theme
 /// picker calls this with its modal taken out of `state.modal`, so what `Enter` does after it writes
-/// `base` is this exact reload, not a second one. `true` when the file was read and applied (a
-/// confirmation for a security-sensitive increase may then be open in `state.modal`); `false` when
-/// there is no store or the file could not be read, and what was in force stays.
-fn reload_configuration_now(state: &mut State) -> bool {
+/// `base` is this exact reload, not a second one. `true` when the file was read and applied (when
+/// `ask_about_increases` is set, a confirmation for a security-sensitive increase may then be open in
+/// `state.modal`); `false` when there is no store or the file could not be read, and what was in force
+/// stays.
+///
+/// **`ask_about_increases` is `false` for the picker only (review 763, round 2).** A weakening the
+/// file holds back was held back by the reload the file's bytes came from, which asked and was
+/// declined, and the picker's write changes `base` alone. Asking again would read as the theme change
+/// weakening a security setting. So the increases stay held back, unasked, exactly as they were, and
+/// `Ctrl+Alt+C` still asks.
+fn reload_configuration_now(state: &mut State, ask_about_increases: bool) -> bool {
     let Some(store) = state.configuration.store.as_mut() else {
         return false;
     };
@@ -13392,6 +13399,10 @@ fn reload_configuration_now(state: &mut State) -> bool {
         // Nothing needs an act, so nothing is held: a reload that only
         // tightened, or changed nothing sensitive at all, is finished.
         state.configuration.pending_reload = None;
+        return true;
+    }
+    if !ask_about_increases {
+        // Held back, as the reload leaves them, and not asked about; `pending_reload` is as it was.
         return true;
     }
 

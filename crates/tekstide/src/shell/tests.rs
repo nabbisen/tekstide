@@ -28910,12 +28910,13 @@ fn the_theme_picker_is_in_the_keyboard_reference() {
     assert!(crate::keyboard_help::usage_text(&catalog, "tekstide").contains(&spelled));
 }
 
-/// **A security-sensitive change already in the file is asked about again.** A reload that raised a
-/// weakening change and was declined leaves it held back; the picker's `Enter` writes `base`, reloads
-/// through the same path, and so the same confirmation opens (taking the picker's place: one modal at a
-/// time). The theme is already what the file says.
+/// **After `Enter`, a security-sensitive change already waiting is not asked about again** (review 763,
+/// round 2). A weakening was raised by a reload and declined; the picker's write changes `base` alone and
+/// reloads through the same path, which holds the weakening back as it was and does not open its dialog
+/// over a theme change. The picker says *written*; the weakened setting is still unapplied; and
+/// `Ctrl+Alt+C` afterwards asks, as it always did.
 #[test]
-fn enter_asks_again_about_a_security_sensitive_change_already_in_the_file() {
+fn enter_does_not_ask_again_about_a_security_sensitive_change_that_is_already_waiting() {
     use tekstide_core::config::BuiltInTheme;
     let state_dir = temp_audit_state_dir("picker-sensitive");
     let _audit_state_dir = test_audit_state_dir(&state_dir);
@@ -28924,6 +28925,7 @@ fn enter_asks_again_about_a_security_sensitive_change_already_in_the_file() {
         "[agent]\ntranscript_retention_days = 30\n",
     );
     let mut state = state_with_configuration(ApplicationShell::new(), configuration);
+    // 1. A weakening in the file, declined.
     rewrite_config(&home, "[agent]\ntranscript_retention_days = 365\n");
     press_reload_configuration(&mut state);
     assert!(matches!(
@@ -28935,30 +28937,47 @@ fn enter_asks_again_about_a_security_sensitive_change_already_in_the_file() {
     assert_eq!(
         state.configuration.transcript_retention_days(),
         30,
-        "declined: still held back"
+        "declined: held back"
     );
 
+    // 2. The picker, `Enter`.
     press_open_theme_picker(&mut state);
     down(&mut state);
     enter(&mut state);
 
+    // 3. No dialog, and the picker says written.
     assert!(
-        matches!(state.modal, Some(ModalContent::ConfigurationReload(_))),
-        "the confirmation is asked again: {:?}",
+        matches!(state.modal, Some(ModalContent::ThemePicker(_))),
+        "the picker stays: {:?}",
         state.modal
     );
     assert_eq!(
-        state.configuration.transcript_retention_days(),
-        30,
-        "and still waits"
+        picker_statement(&state)[0],
+        format!(
+            "Written: base = \"light\" in {}.",
+            config_file_of(&home).display()
+        )
     );
     assert_eq!(
         store_base(&state),
         BuiltInTheme::Light,
         "the theme is what the file says"
     );
+    // 4. The weakened setting is still unapplied.
     assert_eq!(
-        state.theme.background().r,
-        BuiltInTheme::Light.palette().background.r
+        state.configuration.transcript_retention_days(),
+        30,
+        "still held back"
     );
+    escape(&mut state);
+    assert!(state.modal.is_none());
+
+    // 5. `Ctrl+Alt+C` afterwards asks.
+    press_reload_configuration(&mut state);
+    assert!(
+        matches!(state.modal, Some(ModalContent::ConfigurationReload(_))),
+        "Ctrl+Alt+C still asks: {:?}",
+        state.modal
+    );
+    assert_eq!(state.configuration.transcript_retention_days(), 30);
 }

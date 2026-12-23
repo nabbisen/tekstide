@@ -7,6 +7,10 @@
 //! - **`Up`/`Down` (and a row click) show a theme at once:** `state.theme` is replaced by the theme
 //!   with *your* `[theme]` colors over it, through the guard ([`tekstide_core::config::ConfigStore::preview_theme`]), which is
 //!   exactly what `Enter` would give. Fonts and everything else are as they were.
+//! - **A security-sensitive change held back stays held back, unasked** (review 763, round 2). The picker's
+//!   write changes `base` alone, and anything the reload holds back was held back, asked about and
+//!   declined by the reload the file's bytes came from. Asking again would read as the theme change
+//!   weakening a security setting. `Ctrl+Alt+C` still asks.
 //! - **`Escape` puts the `Theme` in force back, as the value it was:** the modal holds it
 //!   ([`ThemePickerModal::in_use`]) and restores it whole, it does not rebuild one.
 //! - **`Enter` keeps the one shown.** The theme in use is not written (the file's bytes and
@@ -174,12 +178,10 @@ pub(super) fn activate(state: &mut State, mut modal: ThemePickerModal) {
     match store.write_theme_base(attempted) {
         Ok(_path) => {
             // **The `Ctrl+Alt+C` path**, not a second one: the same reload, so the window is what the
-            // file says and a security-sensitive change already in the file is asked about again.
-            let reloaded = reload_configuration_now(state);
-            if state.modal.is_some() {
-                // The reload raised its own confirmation, which takes the slot (one modal at a time).
-                return;
-            }
+            // file says. It does not ask about a security-sensitive increase the file already had
+            // waiting (review 763, round 2): that was asked, and declined, by the reload these bytes
+            // came from; it stays held back, and `Ctrl+Alt+C` still asks.
+            let reloaded = reload_configuration_now(state, false);
             if reloaded {
                 modal.in_use = state.theme;
                 modal.in_use_base = attempted;
