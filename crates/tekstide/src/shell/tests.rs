@@ -28606,7 +28606,7 @@ fn each_refusal_shows_its_sentence_and_the_line_by_hand_and_the_theme_in_use_is_
         (
             "changed-since-read",
             |file| std::fs::write(file, "[font]\nbody_size = 20\n").unwrap(),
-            "{path} changed after Tekstide read it. Press Ctrl+Alt+J to read it again, then choose again.",
+            "{path} changed after Tekstide read it. Press {chord} to read it again, then choose again.",
         ),
         (
             "does-not-parse",
@@ -28660,9 +28660,13 @@ fn each_refusal_shows_its_sentence_and_the_line_by_hand_and_the_theme_in_use_is_
             std::fs::Permissions::from_mode(0o755),
         );
 
+        // The chord is spelled for the host (`Cmd+Option+J` on macOS), as the keyboard reference spells it.
+        let chord = tekstide_core::navigation::Chord::display_spelling("Ctrl+Alt+J");
         let expected = format!(
             "{refused}{}",
-            sentence.replace("{path}", &file.display().to_string())
+            sentence
+                .replace("{path}", &file.display().to_string())
+                .replace("{chord}", &chord)
         );
         assert_eq!(
             picker_statement(&state),
@@ -28716,7 +28720,8 @@ fn all_seven_refusals_have_their_sentence() {
         (
             ThemeBaseRefusal::ChangedSinceRead,
             format!(
-                "{path} changed after Tekstide read it. Press Ctrl+Alt+C to read it again, then choose again."
+                "{path} changed after Tekstide read it. Press {} to read it again, then choose again.",
+                tekstide_core::navigation::Chord::display_spelling("Ctrl+Alt+C")
             ),
         ),
         (

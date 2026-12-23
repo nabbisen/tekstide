@@ -5666,3 +5666,32 @@ run (`TMPDIR=/tmp/t750`) of the theme picker's slice (`crates/tekstide/src/shell
 
 Recorded as a datum, not a verdict, as the row asks. Not disposed. **The second capture in three days in which the guard had paused the run**; the
 two cleared reruns also paused and passed, so a pause alone does not make it fire.
+
+
+## 2026-12-23 (review 763) -- `enter_on_the_highlighted_live_entry_opens_the_real_dialog`, one failure in a heated run
+
+**Disclosed while gating review 763's last commit** (two test literals in `shell/tests.rs`, nothing else; the third full `cargo test --locked -p tekstide
+--no-fail-fast -- --test-threads=4` run of that slice). One test failed, unrelated to the change:
+
+```
+thread 'shell::tests::enter_on_the_highlighted_live_entry_opens_the_real_dialog' panicked at crates/tekstide/src/shell/tests.rs:11194:22:
+index out of bounds: the len is 0 but the index is 0
+```
+
+**The shape is the one `test-flake-disposition.md` calls category A, "the wait is weaker than the condition it waits for."** The test launches a real
+managed agent run and waits with `poll_approval_channels_until`, which is **200 polls of 20 ms, 4 s in all**, and **returns a `bool` that this test
+does not read**; the next line indexes `approval_requests()[0]`, so a proposal that has not arrived in 4 s shows as an index panic and not as a timeout.
+**The run was heated:** `heat-guard.sh` reported **1 pause, 24.3 s paused in total, peak Tctl 91.8 C** (start 60.6 C). The guard pauses the command's
+process group, including the reference adapter, so the 4 s window can pass with the adapter stopped. **A hypothesis about this capture, not a finding**:
+the pauses are not timestamped against the test.
+
+**Cleared with no code change:** the whole run again, **947 passed, 0 failed** (no pause, peak 83.0 C). The same test passed in the five other full
+`tekstide` runs of this slice (three of them with one pause each).
+
+**Not fixed here:** out of this slice's scope, and `test-flake-disposition.md`'s rule 4 forbids reporting an unablated fix. **A fix would assert the
+`bool`** (`assert!(poll_approval_channels_until(..), "no proposal within 4 s")`), so the failure names its cause, which is the smallest change that does not
+change what is waited for.
+
+- The first-run log is kept at `.git-exclude/release-evidence/t3-763/logs/g9-test-tekstide.log`.
+
+Recorded as a datum, not a verdict, as the row asks. Not disposed.
