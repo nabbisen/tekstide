@@ -367,8 +367,8 @@ not used (the terminal takes its colors from the built-in theme you choose, neve
 see [Configuration](./configuration.md)), a
 font is a name and never a file, a terminal's scrollback is capped so one cannot take unbounded
 memory, and the Project Board says which setting fell back and why. **`Ctrl+Alt+E` chooses one of
-the three themes in the window,** and keeping it writes that one line into the file and nothing
-else. A project can never supply configuration. See [Configuration](./configuration.md).
+the three themes in the window, or follows the system's light or dark setting** (not yet on macOS),
+and keeping it writes that one line into the file and nothing else. A project can never supply configuration. See [Configuration](./configuration.md).
 
 ## Not built
 

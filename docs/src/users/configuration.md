@@ -149,6 +149,17 @@ status_size  = 16              # badges and the status bar
 and change only what you want. Anything else written in `base` is not used, dark is in force, and
 the Project Board says so. The theme also sets the terminal's colors: see *The terminal*, below.
 
+**`base = "system"` follows your system's light or dark setting.** It is not a fourth theme: it
+chooses dark or light, and everything on this page then works as if you had written that one.
+- **A change while Tekstide runs is followed at once,** and nothing is written to this file.
+- **High contrast is never chosen by the system.** Write `"high-contrast"` to have it.
+- **When the system has not said,** dark is in force, and the Project Board says: *"theme.base is
+  "system", and the system has not said whether it prefers light or dark, so the dark theme is in
+  force."* On Linux the setting comes from the desktop portal, so a desktop without one, or one set
+  to no preference, has not said.
+- **On macOS, Tekstide cannot follow the system's setting yet.** Dark is in force, and the board
+  says so.
+
 A color is `#` and six hex digits (`#RRGGBB`; eight for the scrim, `#RRGGBBAA`). Nothing else —
 no color names, no `rgb()`.
 
@@ -248,7 +259,7 @@ empty `[ui]` header is passed over.
 
 **`Ctrl+Alt+E` opens the theme picker.**
 - **`Up` and `Down` show each theme in the window at once,** with your colors over it, exactly as
-  keeping it would.
+  keeping it would. The fourth row follows the system, and says what that gives now.
 - **`Escape` puts back the theme you had,** exactly.
 - **`Enter` keeps the one shown.** Before you press it, the picker says which file it will write.
   Afterwards it says what it wrote.

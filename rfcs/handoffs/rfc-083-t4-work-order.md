@@ -4,10 +4,11 @@
 - `rfcs/handoffs/083-t4-spike.md`, the spike's findings;
 - RFC-083's last section, *Decided 2026-12-24: T4's spike accepted*.
 
-**Two slices, each its own review request:**
+**Three slices, each its own review request:**
 - **765, `base = "system"`,** on every platform, with macOS saying it cannot follow yet;
 - **766, the macOS measurement:** a committed probe and an advisory CI job. It changes no product
-  behavior.
+  behavior;
+- **767, the remembered mode,** added after 765 found a dark frame at startup.
 
 They are independent; do 765 first. What macOS then does is ordered from 766's result. The book and
 the changelog are mine: give me the facts, not the text.
@@ -154,6 +155,60 @@ Use a nested niri and the spike's private bus with the fake portal, as before.
    Report only. The macOS design is mine.
 
 **No product change in this slice.** The job must not gate anything until I say so.
+
+## Slice C (767): the remembered mode, added 2026-12-24 after review 765
+
+**Why:** review 765's trace shows that, with a light system, the first frame Tekstide commits is
+dark. Wayland paces a client by frame callbacks, so the light frame cannot be committed before the
+compositor has presented the dark one. That is one dark frame at every start, which RFC-083's
+decision of 2026-12-24 answers with the remembered mode.
+
+### What it does
+
+1. **A file in the per-user state directory, `system-theme.json`,** beside `interface-scale.json`,
+   with the same shape and the same rules:
+   - `{ "state_version": 1, "theme": "light" }`, where `theme` is `"dark"` or `"light"`: the theme
+     `"system"` resolved to after the system's last answer;
+   - read through the same bounded reader, at most 4 KiB;
+   - **any problem at all gives dark,** silently: missing, unreadable, too large, not parsed,
+     another version, or another word. It is today's behavior, and it costs one frame;
+   - written as `interface-scale.json` is, a write then a rename.
+2. **Read at startup only when `base` is `"system"`.** Until the reply, the window is in the
+   remembered theme, with no line, where today it is dark.
+3. **Written only when `base` is `"system"`,** after an answer, and only when the theme it resolves
+   to differs from the file's, or there is no file. **Never on an ordinary start that changes
+   nothing,** and never under a named theme.
+   - On macOS, while `"system"` is *unavailable*, it resolves to dark like everything else.
+4. **Two corrections from review 765, in the same commit:**
+   - `keyboard-help-open-theme-picker` becomes, word for word:
+     `Choose the theme: dark, light, high contrast, or follow the system's setting`;
+   - after a system change, the recomputed `theme.*` board lines take the place a fresh load would
+     give them, not first.
+
+### Tests
+
+**In `tekstide-core`:**
+- **Every way the file gives dark,** as `interface_scale`'s tests do for each problem.
+- **A round trip** for both words.
+
+**In `tekstide`:**
+- **Startup with a remembered light:** the first view is light, with no line. A reply of `Light`
+  then changes nothing, and the file is not written: compare its modification time.
+- **A remembered light and a reply of `Dark`:** dark is put in force, and the file says dark.
+- **A reply of `None`:** dark, with the *not said* line, and the file says dark.
+- **Under a named theme,** the file is neither read nor created.
+- **The keyboard reference's line,** and the order of the board lines after a change.
+
+**Two ablations, with `ablate.sh`.** Each must go red on the test named:
+1. the remembered theme is not read: the first-view test;
+2. the file is written on every answer: the modification-time test.
+
+### The trace again
+
+**Repeat review 765's uncommitted trace patch**, with a light portal and a remembered light. The
+first view's background must be `0.98`, and every view before the reply too.
+
+Report it as 765 did, with the log's lines. No recording is needed: the protocol argument stands.
 
 ## Evidence, for each slice
 

@@ -28,7 +28,11 @@ Earlier releases stay as they shipped.
   - **The terminal follows the theme,** and only the theme. Under light it draws on a light
     background. There, White and Bright White text cannot be seen, and some of a program's own color
     pairs are hard to read.
-  - Anything else in `base` is not used, and dark is in force. The board names the three choices.
+  - **`base = "system"` follows your system's light or dark setting,** at once while Tekstide
+    runs, without writing the file. It chooses dark or light, never high contrast. When the system
+    has not said, dark is in force and the board says so. **Not yet on macOS,** where dark is in
+    force and the board says that.
+  - Anything else in `base` is not used, and dark is in force. The board names the four choices.
 - **A theme picker, `Ctrl+Alt+E`** (the action `open_theme_picker`, rebindable).
   - `Up` and `Down` show each theme in the window at once, and `Escape` puts back the one you had.
   - `Enter` keeps the one shown, by writing `[theme] base` into your configuration file. That is
@@ -50,6 +54,10 @@ Earlier releases stay as they shipped.
   naming why. It writes the whole file or nothing.
   - `ConfigStore::preview_theme` and `config::ThemePreview`: what a theme would put in force,
     with your colors over it, without writing anything.
+  - `config::ThemeChoice`, `config::resolve_system_theme` and its types (`SystemPlatform`,
+    `SystemAnswer`, `SystemNote`, `SystemResolution`), and `ConfigStore`'s `note_system_theme`,
+    `set_system_theme`, `system_theme`, `preview_choice`, `theme_fallbacks` and
+    `write_theme_choice`. `ThemeSettings` has a new field, `choice`, so its literals need it.
   - `NavigationAction::OpenThemePicker`, a new variant, so an exhaustive `match` on
     `NavigationAction` no longer compiles.
   - **A new direct dependency, `toml_edit` 0.25.13,** which edits the file without disturbing its
