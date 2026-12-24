@@ -1,4 +1,5 @@
-//! **RFC-083 T3, slice B (review 763): the theme picker.** A modal of the three built-in themes, opened
+//! **RFC-083 T3, slice B (review 763): the theme picker.** A modal of the three built-in themes (and, from
+//! T4, a fourth row that follows the system: `base = "system"`), opened
 //! by `open_theme_picker` (`Ctrl+Alt+E`). It is a second way to set one line of the configuration file,
 //! and the file stays the one place the theme is set (D2 (a)): `Enter` writes `[theme] base` through
 //! [`tekstide_core::config::ConfigStore::write_theme_base`] and the window reloads through the
@@ -26,17 +27,17 @@ use super::*;
 
 use iced::widget::{column, row};
 
-use tekstide_core::config::{BuiltInTheme, ThemeBaseRefusal};
+use tekstide_core::config::{BuiltInTheme, ThemeBaseRefusal, ThemeChoice};
 
 /// What happened at `Enter`, kept so the picker can say it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ThemePickerOutcome {
     /// `base` is in the file, the window has reloaded, and this theme is in force.
-    Written(BuiltInTheme),
+    Written(ThemeChoice),
     /// Nothing was written, and the theme in use is back in force. `attempted` is the theme the line
     /// by hand names.
     Refused {
-        attempted: BuiltInTheme,
+        attempted: ThemeChoice,
         reason: ThemeBaseRefusal,
     },
 }
@@ -46,10 +47,10 @@ pub(crate) struct ThemePickerModal {
     /// **The `Theme` in force, kept whole** and put back by `Escape` (and by a refusal). Taken when the
     /// picker opens, and again after a write: a write moves what is in force, and nothing is reverted.
     pub(super) in_use: Theme,
-    /// The built-in theme `in_use` is: `[theme] base` as the settings in force have it.
-    pub(super) in_use_base: BuiltInTheme,
-    /// The row with the `>`: the theme the window is showing.
-    pub(super) shown: BuiltInTheme,
+    /// What `[theme] base` says in the settings in force: a theme, or `"system"` (RFC-083 T4).
+    pub(super) in_use_base: ThemeChoice,
+    /// The row with the `>`: the choice the window is showing.
+    pub(super) shown: ThemeChoice,
     /// Your colors the shown theme's guard would not use, by setting name (never a value).
     pub(super) not_used: Vec<String>,
     /// Whether the configuration file exists, for what `Enter` will say it does.
@@ -72,7 +73,7 @@ pub(super) fn open(state: &mut State) {
     let Some(store) = state.configuration.store.as_ref() else {
         return;
     };
-    let in_use_base = store.current().theme.base;
+    let in_use_base = store.current().theme.choice;
     let mut modal = ThemePickerModal {
         in_use: state.theme,
         in_use_base,
@@ -82,7 +83,7 @@ pub(super) fn open(state: &mut State) {
         outcome: None,
     };
     modal.not_used = store
-        .preview_theme(in_use_base)
+        .preview_choice(in_use_base, system_theme_now(state))
         .not_used
         .into_iter()
         .map(|fallback| fallback.setting)
@@ -92,7 +93,8 @@ pub(super) fn open(state: &mut State) {
 
 /// Shows `theme`: the window takes the theme with your colors over it, and the modal says which of them
 /// that theme's guard would not use.
-fn show(state: &mut State, theme: BuiltInTheme) {
+fn show(state: &mut State, theme: ThemeChoice) {
+    let system_theme = system_theme_now(state);
     let Some(ModalContent::ThemePicker(modal)) = state.modal.as_mut() else {
         return;
     };
@@ -103,7 +105,7 @@ fn show(state: &mut State, theme: BuiltInTheme) {
     let Some(store) = state.configuration.store.as_ref() else {
         return;
     };
-    let preview = store.preview_theme(theme);
+    let preview = store.preview_choice(theme, system_theme);
     let document = store.current();
     let family = document
         .font
@@ -121,8 +123,13 @@ fn show(state: &mut State, theme: BuiltInTheme) {
         .collect();
 }
 
-fn position(theme: BuiltInTheme) -> usize {
-    BuiltInTheme::ALL
+/// The theme `"system"` resolves to now: the latest answer, held back or not.
+fn system_theme_now(state: &State) -> BuiltInTheme {
+    state.configuration.system_theme.resolution().theme
+}
+
+fn position(theme: ThemeChoice) -> usize {
+    ThemeChoice::ALL
         .iter()
         .position(|candidate| *candidate == theme)
         .unwrap_or(0)
@@ -131,8 +138,8 @@ fn position(theme: BuiltInTheme) -> usize {
 /// `Down`: the next row, clamped (not wrapping), like the other list modals.
 pub(super) fn focus_next(state: &mut State) {
     if let Some(ModalContent::ThemePicker(modal)) = state.modal.as_ref() {
-        let next = (position(modal.shown) + 1).min(BuiltInTheme::ALL.len() - 1);
-        show(state, BuiltInTheme::ALL[next]);
+        let next = (position(modal.shown) + 1).min(ThemeChoice::ALL.len() - 1);
+        show(state, ThemeChoice::ALL[next]);
     }
 }
 
@@ -140,13 +147,13 @@ pub(super) fn focus_next(state: &mut State) {
 pub(super) fn focus_previous(state: &mut State) {
     if let Some(ModalContent::ThemePicker(modal)) = state.modal.as_ref() {
         let previous = position(modal.shown).saturating_sub(1);
-        show(state, BuiltInTheme::ALL[previous]);
+        show(state, ThemeChoice::ALL[previous]);
     }
 }
 
 /// A row clicked: it is shown, as `Up`/`Down` would show it. Nothing is kept by a click on a row.
 pub(super) fn row_pressed(state: &mut State, index: usize) {
-    if let Some(theme) = BuiltInTheme::ALL.get(index).copied() {
+    if let Some(theme) = ThemeChoice::ALL.get(index).copied() {
         show(state, theme);
     }
 }
@@ -175,7 +182,7 @@ pub(super) fn activate(state: &mut State, mut modal: ThemePickerModal) {
         state.theme = modal.in_use;
         return;
     };
-    match store.write_theme_base(attempted) {
+    match store.write_theme_choice(attempted) {
         Ok(_path) => {
             // **The `Ctrl+Alt+C` path**, not a second one: the same reload, so the window is what the
             // file says. It does not ask about a security-sensitive increase the file already had
@@ -215,7 +222,7 @@ fn refresh_notes(state: &State, modal: &mut ThemePickerModal) {
     if let Some(store) = state.configuration.store.as_ref() {
         modal.file_exists = store.config_file().is_file();
         modal.not_used = store
-            .preview_theme(modal.shown)
+            .preview_choice(modal.shown, system_theme_now(state))
             .not_used
             .into_iter()
             .map(|fallback| fallback.setting)
@@ -242,16 +249,41 @@ pub(super) fn row_text(catalog: &Catalog, theme: BuiltInTheme, in_use: bool) -> 
     }
 }
 
-/// The three rows, in order: the `>` on the one shown, and `(in use)` on the one in force.
-pub(super) fn row_lines(catalog: &Catalog, modal: &ThemePickerModal) -> Vec<String> {
-    BuiltInTheme::ALL
+/// **RFC-083 T4: the fourth row**, which follows the system. Its label says what it is now: `light`,
+/// `dark`, `not-said` (the system has not said, so dark) or `unavailable` (macOS cannot follow yet, so
+/// dark). `(in use)` follows it when `[theme] base` is `"system"`.
+pub(super) fn system_row_text(
+    catalog: &Catalog,
+    system: &system_theme::SystemThemeState,
+    in_use: bool,
+) -> String {
+    let label = catalog.get_with_args(
+        "theme-picker-system-row",
+        &CatalogArgs::new().trusted_symbol("state", system.resolution().state_name()),
+    );
+    if in_use {
+        format!("{label} {}", catalog.get("theme-picker-in-use"))
+    } else {
+        label
+    }
+}
+
+/// The rows, in order (the three themes, then the system): the `>` on the one shown, and `(in use)` on
+/// the one in force.
+pub(super) fn row_lines(state: &State, modal: &ThemePickerModal) -> Vec<String> {
+    let catalog = &state.catalog;
+    ThemeChoice::ALL
         .into_iter()
-        .map(|theme| {
-            let marker = if theme == modal.shown { "> " } else { "  " };
-            format!(
-                "{marker}{}",
-                row_text(catalog, theme, theme == modal.in_use_base)
-            )
+        .map(|choice| {
+            let marker = if choice == modal.shown { "> " } else { "  " };
+            let in_use = choice == modal.in_use_base;
+            let text = match choice {
+                ThemeChoice::Fixed(theme) => row_text(catalog, theme, in_use),
+                ThemeChoice::System => {
+                    system_row_text(catalog, &state.configuration.system_theme, in_use)
+                }
+            };
+            format!("{marker}{text}")
         })
         .collect()
 }
@@ -335,7 +367,7 @@ pub(super) fn view<'a>(state: &'a State, modal: &'a ThemePickerModal) -> Element
     let header = text(catalog.get("theme-picker-title")).size(state.theme.font_size_heading());
 
     let mut rows = column![].spacing(6);
-    for (index, line) in row_lines(catalog, modal).into_iter().enumerate() {
+    for (index, line) in row_lines(state, modal).into_iter().enumerate() {
         rows = rows.push(
             crate::theme::button(state.theme, text(line).size(state.theme.font_size_body()))
                 .on_press(Message::ThemePickerRowPressed(index)),

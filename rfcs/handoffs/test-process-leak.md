@@ -5695,3 +5695,14 @@ change what is waited for.
 - The first-run log is kept at `.git-exclude/release-evidence/t3-763/logs/g9-test-tekstide.log`.
 
 Recorded as a datum, not a verdict, as the row asks. Not disposed.
+
+## 2026-12-24 (review 765) -- `change_review_content_view_build_cost_by_line_count_measurement`, one failure in a heated run
+
+The test the row above closed in `0.29.0` (a paired ratio against a reference workload timed in the same run) failed once, in the second full run of `tekstide` and `tekstide-core` of RFC-083 T4 slice A:
+*"ten times the work cost more than 30 times the time: 100000 lines took 6353205us against a 10000-line reference of 27122us in the same run."* The ratio was 234, against a bound of 30.
+
+**The run was heated:** `heat-guard.sh` reported `CROSSED 85 C: yes (peak 90.0 C)`, and other projects' cargo and test runs were on the machine for the whole of the 46 minutes it waited and ran. The slice changes nothing the test measures (`shell/system_theme.rs`, the picker, `[theme] base`; the change-review view is untouched).
+
+**Cleared with no code change:** the same test, run alone with the slice's other new tests (`cargo test -p tekstide --bin tekstide -- system_theme change_review_content_view_build_cost`), **13 passed, 0 failed** (`CROSSED 85 C: no`, load 10.4 at the start). It passed in the first full run of the slice, failed in the second (the heated one), and passed alone.
+
+**Not fixed here:** out of this slice's scope. Recorded as a datum, as the row asks, because the test was closed and this is the first failure since. Not disposed.

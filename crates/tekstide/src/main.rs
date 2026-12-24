@@ -160,7 +160,7 @@ fn handle_informational_flags() {
 /// it rather than in `main` beforehand -- `iced`'s `BootFn` requires
 /// `Fn() -> State`, not `FnOnce`, which rules out constructing state in
 /// `main` and moving it in.
-fn boot() -> shell::State {
+fn boot() -> (shell::State, iced::Task<shell::Message>) {
     let mut app_shell = ApplicationShell::new();
     // RFC-047 PR-047-A: threaded through `open_cli_project_path_and_record`
     // and into `State::new` below, rather than started fresh at each --
@@ -283,7 +283,7 @@ fn boot() -> shell::State {
     // `State::new`, not from this function (response 397, U2) -- a call site
     // here would be a line someone can delete with no test noticing, which is
     // how the command-line open came to have no cleanup at all.
-    shell::State::new(
+    let state = shell::State::new(
         app_shell,
         catalog,
         audit_health,
@@ -293,7 +293,10 @@ fn boot() -> shell::State {
         interface_scale,
     )
     .with_recent_project_list_repair(recent_projects_repair)
-    .with_recent_project_store(store)
+    .with_recent_project_store(store);
+    // RFC-083 T4: the window starts dark, and the system's answer, asked for here, is put in force
+    // when it comes.
+    (state, shell::ask_system_theme())
 }
 
 /// Review 520: `boot()`'s own CLI loop is the "last refusal wins" step

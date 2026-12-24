@@ -47,7 +47,7 @@ fn the_three_names_are_parsed_and_absent_gives_dark() {
     );
 }
 
-/// Another word, another case, `"system"` (until T4), a number: each is refused with its own reason,
+/// Another word, another case, a number: each is refused with its own reason,
 /// dark is in force, and the fallback carries nothing the user wrote.
 #[test]
 fn a_refused_base_leaves_dark_in_force_with_the_one_reason() {
@@ -56,7 +56,7 @@ fn a_refused_base_leaves_dark_in_force_with_the_one_reason() {
         "\"LIGHT\"",
         "\"High-Contrast\"",
         "\"high_contrast\"",
-        "\"system\"",
+        "\"System\"",
         "\"solarized\"",
         "\"\"",
         "3",

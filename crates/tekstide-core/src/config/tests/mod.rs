@@ -6,6 +6,7 @@ mod model;
 mod path;
 mod profile;
 mod sensitive;
+mod system_theme;
 mod terminal;
 mod terminal_palette;
 mod theme_base;

@@ -106,8 +106,8 @@ pub enum FallbackReason {
     /// Outside [`super::MIN_FONT_SIZE_PX`]..=[`super::MAX_FONT_SIZE_PX`].
     SizeOutOfRange,
     BadFamily(FamilyError),
-    /// **RFC-083 T2.** `[theme] base` was not one of `"dark"`, `"light"` or `"high-contrast"`: another
-    /// word, another case, `"system"` (until T4), or not a string. Dark is in force. **The word is not
+    /// **RFC-083 T2, T4.** `[theme] base` was not one of `"dark"`, `"light"`, `"high-contrast"` or
+    /// `"system"`: another word, another case, or not a string. Dark is in force. **The word is not
     /// kept**, so it cannot be echoed.
     ThemeBaseUnknown,
     /// A well-formed name that no installed font family answers to. Decided by

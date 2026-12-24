@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 
 use crate::audit::AuditReference;
 use crate::config::ConfigurationDocument;
+use crate::config::builtin_theme::BuiltInTheme;
 use crate::config::model::{
     AgentSettings, ConfiguredAiCliAdapter, ConfiguredAiCliProfile, FallbackReason,
     KeybindingSettings, ResourceSettings, SettingFallback,
 };
 use crate::config::sensitive::{self, SecuritySensitiveField};
+use crate::config::system_theme::ThemeChoice;
 
 /// RFC-023 PR-023-C: a bounded, content-free diagnostic. `message` is
 /// `&'static str` -- a compile-time-fixed string, never `String` --
@@ -283,6 +285,17 @@ pub struct ConfigLoadOutcome {
 /// that is a refusal and not a warning, and `PERMANENTLY_REFUSED_KEYS`
 /// for the three whose refusal is not waiting on anything.
 pub fn parse_and_validate(source: &str) -> Result<ConfigLoadOutcome, ConfigDiagnostic> {
+    parse_and_validate_resolving(source, super::BuiltInTheme::Dark)
+}
+
+/// [`parse_and_validate`] with `[theme] base = "system"` resolved to `system_theme` (RFC-083 T4): the
+/// caller knows what the system said, and the parser only needs the theme it came to. A file that does
+/// not say `"system"` is not affected. [`parse_and_validate`] is this with dark, the state before the
+/// system has answered.
+pub(super) fn parse_and_validate_resolving(
+    source: &str,
+    system_theme: super::BuiltInTheme,
+) -> Result<ConfigLoadOutcome, ConfigDiagnostic> {
     let mut root: toml::Table =
         source
             .parse()
@@ -318,7 +331,12 @@ pub fn parse_and_validate(source: &str) -> Result<ConfigLoadOutcome, ConfigDiagn
         agent: extract_agent(&mut root, &mut warnings)?,
         resources: extract_resources(&mut root, &mut warnings)?,
         keybindings: extract_keybindings(&mut root, &mut warnings, &mut fallbacks)?,
-        theme: super::appearance::extract_theme(&mut root, &mut warnings, &mut fallbacks)?,
+        theme: super::appearance::extract_theme(
+            &mut root,
+            &mut warnings,
+            &mut fallbacks,
+            system_theme,
+        )?,
         font: super::appearance::extract_font(&mut root, &mut warnings, &mut fallbacks)?,
     };
 
@@ -894,6 +912,10 @@ pub struct ConfigStore {
     /// is still what the settings in force were read from. It changes exactly where `current` does:
     /// at load, and at a reload that succeeds. A reload that fails leaves it as it was.
     baseline: SourceBaseline,
+    /// **RFC-083 T4.** The theme `[theme] base = "system"` resolves to: what the system's answer came to
+    /// (dark or light, never high contrast). Dark until the system has answered. The store does not
+    /// ask the system; the shell tells it ([`Self::set_system_theme`]).
+    system_theme: BuiltInTheme,
 }
 
 /// What a [`ConfigStore`]'s `current` came from (RFC-083 T3): one of three things.
@@ -922,9 +944,40 @@ impl ConfigStore {
                 config_file,
                 current,
                 baseline,
+                system_theme: BuiltInTheme::Dark,
             },
             report,
         )
+    }
+
+    /// **RFC-083 T4: only remembers** what the system's answer came to, without changing the settings in
+    /// force: a reload, a preview and [`Self::theme_fallbacks`] resolve `"system"` with it from now on.
+    /// For a change the window holds back (the theme picker is open), which `Enter`'s reload must still
+    /// see as the latest. `theme` is taken as dark unless it is light.
+    pub fn note_system_theme(&mut self, theme: BuiltInTheme) {
+        self.system_theme = match theme {
+            BuiltInTheme::Light => BuiltInTheme::Light,
+            BuiltInTheme::Dark | BuiltInTheme::HighContrast => BuiltInTheme::Dark,
+        };
+    }
+
+    /// The theme `"system"` resolves to now: what the shell last told the store ([`Self::set_system_theme`]).
+    pub fn system_theme(&self) -> BuiltInTheme {
+        self.system_theme
+    }
+
+    /// **RFC-083 T4: what the system's answer came to.** `theme` is dark or light (anything else is
+    /// taken as dark: high contrast is never the system's choice). A reload resolves `"system"` with it
+    /// from now on. **If the settings in force say `"system"`, their `[theme]` part is recomputed** from
+    /// the bytes they came from, as `Enter` in the theme picker would compute it: the colors over the
+    /// new theme, through its guard. Nothing is read from the disk and nothing is written, and no other
+    /// setting changes.
+    pub fn set_system_theme(&mut self, theme: BuiltInTheme) {
+        self.note_system_theme(theme);
+        let theme = self.system_theme;
+        if self.current.theme.choice == ThemeChoice::System {
+            self.current.theme = self.preview_choice(ThemeChoice::System, theme).settings;
+        }
     }
 
     /// What `current` came from (RFC-083 T3); see [`SourceBaseline`].
@@ -983,8 +1036,8 @@ impl ConfigStore {
                 .with_path(&self.config_file));
             }
         };
-        let outcome =
-            parse_and_validate(&source).map_err(|error| error.with_path(&self.config_file))?;
+        let outcome = parse_and_validate_resolving(&source, self.system_theme)
+            .map_err(|error| error.with_path(&self.config_file))?;
         let pending = sensitive::security_sensitive_diff(&self.current, &outcome.document);
         self.current = sensitive::apply_safe_fields(&self.current, &outcome.document);
         // Where `current` changed, and only there (RFC-083 T3).

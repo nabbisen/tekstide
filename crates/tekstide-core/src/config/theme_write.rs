@@ -25,9 +25,10 @@ use toml_edit::{DocumentMut, Item, Value};
 
 use super::appearance::ThemeSettings;
 use super::builtin_theme::BuiltInTheme;
-use super::load::{ConfigStore, SourceBaseline, parse_and_validate};
+use super::load::{ConfigStore, SourceBaseline, parse_and_validate, parse_and_validate_resolving};
 use super::model::{FallbackReason, SettingFallback};
 use super::path::{ConfigPathProvider, ConfigPathResolver};
+use super::system_theme::ThemeChoice;
 
 /// Why `base` was not written, in the order the steps run. **Each is the only reason its step has**, so
 /// the picker can say which line to fix. None carries a path or a configured value.
@@ -87,18 +88,27 @@ impl ConfigStore {
     /// When the settings in force did not come from the file (it was unreadable or invalid at
     /// startup), the defaults are in force and there are no colors to lay over a theme.
     pub fn preview_theme(&self, theme: BuiltInTheme) -> ThemePreview {
+        self.preview_choice(ThemeChoice::Fixed(theme), self.system_theme())
+    }
+
+    /// **RFC-083 T4.** [`preview_theme`](Self::preview_theme) for any choice. `system_theme` is the theme
+    /// `"system"` would resolve to (the caller's latest answer, which the store may not have been told
+    /// yet while a system change is held); a choice of one theme by name ignores it.
+    pub fn preview_choice(&self, choice: ThemeChoice, system_theme: BuiltInTheme) -> ThemePreview {
+        let resolved = resolved_theme(choice, system_theme);
+        let bare = || bare_theme(choice, resolved);
         let source = match self.baseline() {
             SourceBaseline::Bytes(text) => text.as_str(),
             SourceBaseline::NoFile => "",
-            SourceBaseline::NotFromFile => return bare_theme(theme),
+            SourceBaseline::NotFromFile => return bare(),
         };
         let Ok(mut document) = source.parse::<DocumentMut>() else {
-            return bare_theme(theme);
+            return bare();
         };
-        let Ok(edited) = edit_theme_base(&mut document, source, theme) else {
-            return bare_theme(theme);
+        let Ok(edited) = edit_theme_base(&mut document, source, choice.config_name()) else {
+            return bare();
         };
-        match parse_and_validate(&edited) {
+        match parse_and_validate_resolving(&edited, system_theme) {
             Ok(outcome) => ThemePreview {
                 settings: outcome.document.theme,
                 not_used: outcome
@@ -110,8 +120,28 @@ impl ConfigStore {
                     })
                     .collect(),
             },
-            Err(_) => bare_theme(theme),
+            Err(_) => bare(),
         }
+    }
+
+    /// **RFC-083 T4.** Every `theme.*` setting the settings in force did not use, as the guard measured
+    /// them under the theme `"system"` resolves to now: the board's lines for them, which a change of
+    /// the system's answer changes (a color's contrast is measured at the theme in force, and the line
+    /// names that theme). Empty when the settings in force did not come from a file.
+    pub fn theme_fallbacks(&self) -> Vec<SettingFallback> {
+        let source = match self.baseline() {
+            SourceBaseline::Bytes(text) => text.as_str(),
+            SourceBaseline::NoFile | SourceBaseline::NotFromFile => return Vec::new(),
+        };
+        parse_and_validate_resolving(source, self.system_theme())
+            .map(|outcome| {
+                outcome
+                    .fallbacks
+                    .into_iter()
+                    .filter(|fallback| fallback.setting.starts_with("theme."))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Sets `[theme] base` in the configuration file to `theme` and returns the path it wrote, or says
@@ -122,6 +152,12 @@ impl ConfigStore {
     /// There is no lock between two Tekstide processes: a second process's picker refuses with
     /// [`ThemeBaseRefusal::ChangedSinceRead`] once the first has written (accepted, RFC-083).
     pub fn write_theme_base(&self, theme: BuiltInTheme) -> Result<PathBuf, ThemeBaseRefusal> {
+        self.write_theme_choice(ThemeChoice::Fixed(theme))
+    }
+
+    /// **RFC-083 T4.** [`write_theme_base`](Self::write_theme_base) for any choice: `"system"` is written
+    /// as that one word, like the three names, by the same seven steps.
+    pub fn write_theme_choice(&self, choice: ThemeChoice) -> Result<PathBuf, ThemeBaseRefusal> {
         // 1. Resolve the path now, as the loader does, not from memory.
         let directory = self
             .config_file()
@@ -160,10 +196,10 @@ impl ConfigStore {
         }
 
         // 5. Edit.
-        let edited = edit_theme_base(&mut document, source, theme)?;
+        let edited = edit_theme_base(&mut document, source, choice.config_name())?;
 
         // 6. Check the edit.
-        check_edit(source, &edited, theme)?;
+        check_edit(source, &edited, choice)?;
 
         // 7. Write it, whole or not at all.
         write_whole(&file, edited.as_bytes(), &mut |_| Ok(()))
@@ -172,10 +208,22 @@ impl ConfigStore {
     }
 }
 
-fn bare_theme(theme: BuiltInTheme) -> ThemePreview {
+/// The theme a choice is in force as: itself, or (for `"system"`) the system's, dark or light.
+fn resolved_theme(choice: ThemeChoice, system_theme: BuiltInTheme) -> BuiltInTheme {
+    match choice {
+        ThemeChoice::Fixed(theme) => theme,
+        ThemeChoice::System => match system_theme {
+            BuiltInTheme::Light => BuiltInTheme::Light,
+            BuiltInTheme::Dark | BuiltInTheme::HighContrast => BuiltInTheme::Dark,
+        },
+    }
+}
+
+fn bare_theme(choice: ThemeChoice, resolved: BuiltInTheme) -> ThemePreview {
     ThemePreview {
         settings: ThemeSettings {
-            base: theme,
+            base: resolved,
+            choice,
             overrides: Default::default(),
         },
         not_used: Vec::new(),
@@ -190,9 +238,8 @@ fn bare_theme(theme: BuiltInTheme) -> ThemePreview {
 fn edit_theme_base(
     document: &mut DocumentMut,
     source: &str,
-    theme: BuiltInTheme,
+    name: &str,
 ) -> Result<String, ThemeBaseRefusal> {
-    let name = theme.config_name();
     let Some(item) = document.get_mut("theme") else {
         return Ok(append_section(source, name));
     };
@@ -267,7 +314,7 @@ fn append_section(source: &str, name: &str) -> String {
 /// but `[theme] base`, and `base` must be `theme`:
 /// - the TOML data, with `theme.base` set aside from both, is equal (so no key, value, section or array
 ///   moved, was lost or appeared);
-/// - `new` validates, with `[theme] base` the chosen theme;
+/// - `new` validates, with `[theme] base` the chosen one (a theme by name, or `"system"`);
 /// - every other field of the validated document is equal.
 ///
 /// The validated `[theme]` colors are *not* compared as such: the guard keeps or takes back a color by the
@@ -277,13 +324,18 @@ fn append_section(source: &str, name: &str) -> String {
 pub(super) fn check_edit(
     old: &str,
     new: &str,
-    theme: BuiltInTheme,
+    choice: impl Into<ThemeChoice>,
 ) -> Result<(), ThemeBaseRefusal> {
+    let choice = choice.into();
     // Step 6: the net.
     let unsafe_edit = || ThemeBaseRefusal::EditNotSafe;
     let old_document = parse_and_validate(old).map_err(|_| unsafe_edit())?.document;
     let new_document = parse_and_validate(new).map_err(|_| unsafe_edit())?.document;
-    if new_document.theme.base != theme {
+    // The choice is what the file now says; a theme by name is also what is in force, and `"system"` is
+    // resolved by the caller (here, dark, the same for both documents).
+    if new_document.theme.choice != choice
+        || matches!(choice, ThemeChoice::Fixed(theme) if new_document.theme.base != theme)
+    {
         return Err(unsafe_edit());
     }
     let (mut old_raw, mut new_raw): (toml::Table, toml::Table) = (

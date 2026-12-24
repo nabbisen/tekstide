@@ -3,6 +3,7 @@ mod editor_baseline;
 mod editor_column_width;
 mod editor_rows;
 mod help_modal_glyph_coverage;
+mod system_theme;
 
 use std::path::{Path, PathBuf};
 
@@ -24205,7 +24206,7 @@ fn every_way_an_appearance_setting_falls_back_has_its_own_sentence() {
                 },
             )),
             "Configuration: theme.base was not used, so its default stands. It must be \"dark\", \
-             \"light\" or \"high-contrast\", in quotes; the default is \"dark\".",
+             \"light\", \"high-contrast\" or \"system\", in quotes; the default is \"dark\".",
         ),
         (
             contrast(
@@ -24329,7 +24330,7 @@ fn the_board_names_the_theme_whose_color_stands_and_never_echoes_a_refused_base(
         lines,
         [
             "Configuration: theme.base was not used, so its default stands. It must be \"dark\", \
-             \"light\" or \"high-contrast\", in quotes; the default is \"dark\"."
+             \"light\", \"high-contrast\" or \"system\", in quotes; the default is \"dark\"."
         ]
     );
     assert_eq!(
@@ -24391,8 +24392,8 @@ fn reloading_a_changed_base_changes_the_window_the_iced_theme_and_the_terminals_
         BuiltInTheme::Dark.terminal_palette()
     );
 
-    // A base that is refused on reload leaves dark in force, and says so.
-    rewrite_config(&home, "[theme]\nbase = \"system\"\n");
+    // A base that is refused on reload leaves dark in force, and says so (`"system"` is a word now).
+    rewrite_config(&home, "[theme]\nbase = \"auto\"\n");
     press_reload_configuration(&mut state);
     assert_eq!(state.theme, crate::theme::Theme::default());
     assert_eq!(config_state_lines(&state).len(), 1);
@@ -28402,15 +28403,16 @@ fn escape(state: &mut State) {
 /// for each of the three, and the rows say which is shown (`>`) and which is in use.
 #[test]
 fn moving_the_selection_shows_each_theme_in_the_window_the_iced_theme_and_the_terminal() {
-    use tekstide_core::config::BuiltInTheme;
+    use tekstide_core::config::{BuiltInTheme, ThemeChoice};
     let (mut state, _home) = state_from_config("picker-move", "");
     press_open_theme_picker(&mut state);
     assert_eq!(
-        super::theme_picker::row_lines(&state.catalog, picker(&state)),
+        super::theme_picker::row_lines(&state, picker(&state)),
         [
             "> Dark, the default (in use)",
             "  Light",
-            "  High contrast: text at 7:1"
+            "  High contrast: text at 7:1",
+            "  Follow the system: dark, now"
         ]
     );
 
@@ -28428,28 +28430,39 @@ fn moving_the_selection_shows_each_theme_in_the_window_the_iced_theme_and_the_te
             state.theme.background(),
             "{shown:?}: the iced theme follows"
         );
-        assert_eq!(picker(&state).shown, shown);
+        assert_eq!(picker(&state).shown, ThemeChoice::Fixed(shown));
     }
     assert_eq!(
-        super::theme_picker::row_lines(&state.catalog, picker(&state)),
+        super::theme_picker::row_lines(&state, picker(&state)),
         [
             "  Dark, the default (in use)",
             "  Light",
-            "> High contrast: text at 7:1"
+            "> High contrast: text at 7:1",
+            "  Follow the system: dark, now"
         ]
     );
-    // Clamped, not wrapping.
+    // The fourth row is last, and `Down` stops there: clamped, not wrapping.
     down(&mut state);
-    assert_eq!(picker(&state).shown, BuiltInTheme::HighContrast);
+    assert_eq!(picker(&state).shown, ThemeChoice::System);
+    down(&mut state);
+    assert_eq!(picker(&state).shown, ThemeChoice::System);
+    up(&mut state);
+    assert_eq!(
+        picker(&state).shown,
+        ThemeChoice::Fixed(BuiltInTheme::HighContrast)
+    );
     up(&mut state);
     up(&mut state);
     assert_eq!(state.theme, crate::theme::Theme::default());
     up(&mut state);
-    assert_eq!(picker(&state).shown, BuiltInTheme::Dark);
+    assert_eq!(picker(&state).shown, ThemeChoice::Fixed(BuiltInTheme::Dark));
     assert_eq!(state.theme, crate::theme::Theme::default());
     // A click on a row shows it, and keeps nothing.
     let _ = super::update(&mut state, Message::ThemePickerRowPressed(1));
-    assert_eq!(picker(&state).shown, BuiltInTheme::Light);
+    assert_eq!(
+        picker(&state).shown,
+        ThemeChoice::Fixed(BuiltInTheme::Light)
+    );
     assert_eq!(
         *state.theme.terminal_palette(),
         BuiltInTheme::Light.terminal_palette()
@@ -28741,7 +28754,7 @@ fn all_seven_refusals_have_their_sentence() {
             unreachable!()
         };
         modal.outcome = Some(ThemePickerOutcome::Refused {
-            attempted: BuiltInTheme::HighContrast,
+            attempted: tekstide_core::config::ThemeChoice::Fixed(BuiltInTheme::HighContrast),
             reason,
         });
         assert_eq!(

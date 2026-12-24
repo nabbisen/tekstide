@@ -373,6 +373,10 @@ project-board-configuration-ignored = Configuration: ignored, defaults in force.
 # settings that were in force before it untouched, so the startup line's "defaults in force" would be
 # untrue here: they are the previous settings, which are the defaults only if nothing better was loaded.
 project-board-configuration-reload-ignored = Configuration: the file was not reloaded. The settings from before stay in force. The problem is at { $key }.
+# RFC-083 T4 (review 765): `theme.base` is "system" and the theme is dark because the system did not give
+# one. A status, not a refused setting: it does not read as a fallback and has no reason selector.
+project-board-configuration-system-not-said = Configuration: theme.base is "system", and the system has not said whether it prefers light or dark, so the dark theme is in force.
+project-board-configuration-system-unavailable = Configuration: theme.base is "system", but Tekstide cannot follow the system's setting on macOS yet, so the dark theme is in force.
 # RFC-058 D8/D9, corrected RFC-028 review 603: a second attempt to open a
 # project another live Tekstide process already holds. Deliberately
 # never says "switched to", "raised", "focused" or any synonym -- on
@@ -450,7 +454,7 @@ project-board-configuration-fallback = Configuration: { $setting } was not used,
     [low-contrast-focus-high-contrast] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 4.5:1 the high-contrast theme holds the focus border to.
     [low-contrast-scrollbar-high-contrast] Its contrast with { $other } is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 4.5:1 the high-contrast theme holds a scrollbar's handle to.
     [low-contrast-dialog-border-high-contrast] The dialog's border (theme.accent) against the window as the scrim dims it (theme.background with theme.scrim over it) is { $ratio_whole }.{ $ratio_tenths }{ $ratio_hundredths }:1, below the 4.5:1 the high-contrast theme holds the dialog's edge to.
-    [theme-base-unknown] It must be "dark", "light" or "high-contrast", in quotes; the default is "dark".
+    [theme-base-unknown] It must be "dark", "light", "high-contrast" or "system", in quotes; the default is "dark".
     [not-a-whole-number] It must be a whole number of lines, 0 or more, such as 5000.
     [not-a-boolean] It must be true or false, without quotes.
     [not-a-number] It must be a number, such as 14.
@@ -1893,6 +1897,13 @@ theme-picker-row = { $theme ->
    *[high-contrast] High contrast: text at 7:1
 }
 theme-picker-in-use = (in use)
+# RFC-083 T4 (review 765): the fourth row, which follows the system. The work order's words.
+theme-picker-system-row = { $state ->
+    [light] Follow the system: light, now
+    [dark] Follow the system: dark, now
+    [not-said] Follow the system: it has not said, so dark
+   *[unavailable] Follow the system: not available on macOS yet, so dark
+}
 theme-picker-hint = Up and Down show each theme. Enter keeps the one shown. Escape returns to the theme in use.
 theme-picker-will-write = { $exists ->
     [yes] Enter writes base = "{ $name }" into { $path }.

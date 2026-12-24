@@ -15,6 +15,7 @@ use std::fmt;
 
 use super::builtin_theme::BuiltInTheme;
 use super::model::{FallbackReason, SettingFallback};
+use super::system_theme::ThemeChoice;
 
 /// WCAG AA for body text. RFC-054 D5.
 pub const MIN_TEXT_CONTRAST: f32 = 4.5;
@@ -465,7 +466,12 @@ impl Default for FontSizes {
 pub struct ThemeSettings {
     /// **RFC-083 T2.** The built-in theme the colors below sit over: `[theme] base`, dark when absent
     /// or refused. The window's palette, the guard's minimums and the terminal's palette all follow it.
+    /// **Under `"system"` (T4) this is what the system's answer resolved to** (dark or light, never high
+    /// contrast): [`Self::choice`] says it was the system's doing.
     pub base: BuiltInTheme,
+    /// **RFC-083 T4.** What `[theme] base` says: a theme by name, or `"system"`. [`Self::base`] is the
+    /// theme in force either way.
+    pub choice: ThemeChoice,
     pub overrides: BTreeMap<ThemeRole, Colour>,
 }
 
@@ -589,9 +595,11 @@ pub fn contrast_ratio(first: Colour, second: Colour) -> f32 {
 /// `[theme]`. A bad or unreadable colour falls back **on its own**, and the rest
 /// of the file still applies (D4).
 ///
-/// **`base` (RFC-083 T2)** chooses the built-in theme the colours sit over: `"dark"`, `"light"` or
-/// `"high-contrast"`, dark when absent. Anything else (another word, another case, `"system"`, a number)
-/// is refused, dark is in force, and the board does not echo what was written.
+/// **`base` (RFC-083 T2, T4)** chooses the built-in theme the colours sit over: `"dark"`, `"light"`,
+/// `"high-contrast"` or `"system"`, dark when absent. **`"system"` is dark or light as `system_theme`
+/// says** (the caller resolved it from what the system said; high contrast is never the system's choice).
+/// Anything else (another word, another case, a number) is refused, dark is in force, and the board does
+/// not echo what was written.
 ///
 /// The contrast rule is evaluated over the palette the user's colours *make*,
 /// against the chosen theme's colours they left alone -- so setting only `background`
@@ -608,23 +616,33 @@ pub(super) fn extract_theme(
     root: &mut toml::Table,
     warnings: &mut Vec<super::load::ConfigWarning>,
     fallbacks: &mut Vec<SettingFallback>,
+    system_theme: BuiltInTheme,
 ) -> Result<ThemeSettings, super::load::ConfigDiagnostic> {
     let Some(mut table) = super::load::section_table(root, "theme")? else {
         return Ok(ThemeSettings::default());
     };
 
-    let base = match table.remove("base") {
-        None => BuiltInTheme::default(),
-        Some(value) => match value.as_str().and_then(BuiltInTheme::from_config_name) {
-            Some(base) => base,
+    let choice = match table.remove("base") {
+        None => ThemeChoice::default(),
+        Some(value) => match value.as_str().and_then(ThemeChoice::from_config_name) {
+            Some(choice) => choice,
             None => {
                 fallbacks.push(SettingFallback {
                     theme: None,
                     setting: "theme.base".to_owned(),
                     reason: FallbackReason::ThemeBaseUnknown,
                 });
-                BuiltInTheme::default()
+                ThemeChoice::default()
             }
+        },
+    };
+    // `"system"` is dark or light, as resolved by the caller; whatever the caller passes, high contrast
+    // is never the system's choice.
+    let base = match choice {
+        ThemeChoice::Fixed(theme) => theme,
+        ThemeChoice::System => match system_theme {
+            BuiltInTheme::Light => BuiltInTheme::Light,
+            BuiltInTheme::Dark | BuiltInTheme::HighContrast => BuiltInTheme::Dark,
         },
     };
 
@@ -668,7 +686,11 @@ pub(super) fn extract_theme(
     }
 
     let overrides = enforce_contrast(base, wanted, fallbacks);
-    Ok(ThemeSettings { base, overrides })
+    Ok(ThemeSettings {
+        base,
+        choice,
+        overrides,
+    })
 }
 
 /// The contrast half of `extract_theme`, on its own so it can be held to its

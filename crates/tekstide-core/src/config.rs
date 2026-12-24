@@ -7,6 +7,7 @@ mod path;
 mod profile;
 mod recovery;
 mod sensitive;
+mod system_theme;
 mod terminal;
 mod theme_write;
 
@@ -36,6 +37,9 @@ pub use recovery::RecoverySettings;
 pub use sensitive::{
     SecuritySensitiveDirection, SecuritySensitiveField, apply_safe_fields, direction,
     security_sensitive_diff,
+};
+pub use system_theme::{
+    SystemAnswer, SystemNote, SystemPlatform, SystemResolution, ThemeChoice, resolve_system_theme,
 };
 pub use terminal::{
     DEFAULT_SCROLLBACK_LINES, MAX_SCROLLBACK_LINES, SCROLLBACK_BLOCK_SLACK,

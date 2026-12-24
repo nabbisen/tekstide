@@ -1672,6 +1672,8 @@ pub struct ConfigurationState {
     /// file is loaded or reloaded, like `keybinding_policy`; `State::theme` is
     /// what the view reads, set from this.
     theme: Theme,
+    /// **RFC-083 T4:** what the system has said about light or dark, for `[theme] base = "system"`.
+    system_theme: system_theme::SystemThemeState,
     /// D8: the profile the launch button runs, when the file names one.
     /// **PR-045-C consumed this and removed the `#[allow(dead_code)]`
     /// PR-045-B carried** — an allow that names its closing slice is
@@ -1738,6 +1740,7 @@ impl ConfigurationState {
             fallbacks: Vec::new(),
             keybinding_policy: tekstide_core::navigation::KeybindingPolicy::linux_mvp(),
             theme: Theme::default(),
+            system_theme: system_theme::SystemThemeState::default(),
             default_profile: None,
             confirmed_config_profiles: std::collections::BTreeSet::new(),
             pending_reload: None,
@@ -2164,6 +2167,11 @@ pub enum Message {
     ThemePickerRowPressed(usize),
     /// The picker's `Keep` button: the same as `Enter` on the row shown.
     ThemePickerKeepPressed,
+    /// **RFC-083 T4:** the reply to the startup question `iced::system::theme()`: the system's answer.
+    SystemThemeReply(iced::theme::Mode),
+    /// **RFC-083 T4:** `iced::system::theme_changes()`: the system's setting changed (ignored until the
+    /// reply has come).
+    SystemThemeChanged(iced::theme::Mode),
     /// RFC-027 PR-027-C: a real, clickable row on the recovery offer -- same shape as
     /// [`Message::FolderBrowserRowPressed`]: sets `highlight` to this index and calls
     /// [`activate_current_modal`], the function `Enter` already calls for this modal, so
@@ -2764,6 +2772,9 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         | Message::WindowCloseRequested(_)
         | Message::QuitRequested
         | Message::QuitSweepFinished(_)
+        // RFC-083 T4: the system's answers are not clicks.
+        | Message::SystemThemeReply(_)
+        | Message::SystemThemeChanged(_)
         | Message::FirstFramePresented => None,
     }
 }
@@ -2934,6 +2945,9 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
     // folder -- is followed after it, whichever path in `update_message` made it.
     let list_before = modal_list_position(state);
     let task = update_message(state, message);
+    // RFC-083 T4: what the system said is put in force here, after any message, once no theme picker
+    // holds it back (it applies when the picker has closed, whichever way it closed).
+    system_theme::apply_latest(state);
     // **Every** path out of the message handler comes through here, including
     // its early `return`s. The key-press arm returns before the end of
     // `update_message`, which is where the board's scroll request used to be
@@ -3585,6 +3599,8 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             }
             activate_current_modal(state);
         }
+        Message::SystemThemeReply(mode) => system_theme::reply(state, mode),
+        Message::SystemThemeChanged(mode) => system_theme::changed(state, mode),
         Message::ThemePickerRowPressed(index) => theme_picker::row_pressed(state, index),
         Message::ThemePickerKeepPressed => {
             if matches!(state.modal, Some(ModalContent::ThemePicker(_))) {
@@ -8356,6 +8372,7 @@ pub(crate) fn load_configuration_at_boot(
                 fallbacks: Vec::new(),
                 keybinding_policy: tekstide_core::navigation::KeybindingPolicy::linux_mvp(),
                 theme: Theme::default(),
+                system_theme: system_theme::SystemThemeState::default(),
                 default_profile: None,
                 confirmed_config_profiles: std::collections::BTreeSet::new(),
                 pending_reload: None,
@@ -8391,6 +8408,7 @@ pub(crate) fn load_configuration_at_boot(
         fallbacks,
         keybinding_policy,
         theme,
+        system_theme: system_theme::SystemThemeState::default(),
         default_profile,
         confirmed_config_profiles: std::collections::BTreeSet::new(),
         pending_reload: None,
@@ -9663,6 +9681,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
     }
 }
 
+/// RFC-083 T4: the question the window asks at startup, whose reply is the system's answer.
+pub(crate) fn ask_system_theme() -> Task<Message> {
+    system_theme::ask()
+}
+
 /// Structural proof this module cannot bypass modal exclusivity for the
 /// *call*: `route_non_modal_input` needs an `input::ModalAbsent`,
 /// obtainable only by checking `state.modal` itself -- there is no other
@@ -9730,6 +9753,8 @@ pub fn subscription(state: &State) -> Subscription<Message> {
     };
 
     let mut subscriptions: Vec<Subscription<Message>> = vec![close_requests, quit_requests];
+    // RFC-083 T4: the system's light or dark setting, listened for in every ordinary run.
+    subscriptions.push(system_theme::changes());
 
     // RFC-058 D9: learned once; stops being offered the moment
     // `Message::WindowOpened` sets it, the same "checked but usually
@@ -11235,6 +11260,12 @@ fn project_board_configuration_notifications(state: &State) -> Vec<Notification>
             "project-board-configuration-unknown-key",
             &CatalogArgs::new().untrusted("key", &key),
         )));
+    }
+
+    // RFC-083 T4: `"system"` in force without the system having given the theme: a status, not a
+    // refused setting, so it is not a fallback and has no reason.
+    if let Some(text) = system_theme::board_line(state) {
+        notifications.push(notify(text));
     }
 
     // RFC-054 D4: each setting that fell back, by name, with the reason. The
@@ -13344,6 +13375,9 @@ fn reload_configuration_now(state: &mut State, ask_about_increases: bool) -> boo
     state.configuration.diagnostic = None;
     state.configuration.warnings = outcome.warnings;
     state.configuration.fallbacks = outcome.fallbacks;
+    // RFC-083 T4: the file was read with the latest answer (the store has it, held back or not), so
+    // that is the answer in force now.
+    state.configuration.system_theme.applied = state.configuration.system_theme.latest;
     // RFC-054 D8: the chords apply live. `reload` already replaced the store's
     // keybindings (a safe field); the policy in force is rebuilt from them,
     // through the same resolution that keeps `Reserved` reserved.
@@ -16725,6 +16759,7 @@ mod audit_view {
 use audit_view::AuditViewState;
 
 mod run_report;
+mod system_theme;
 mod theme_picker;
 use run_report::{RunReportField, RunReportFieldKind, RunReportNotice};
 
