@@ -478,3 +478,25 @@ ordering it:**
 
 **It does so on a private session bus with a fake portal.** The owner's desktop is read, never
 changed.
+
+## Decided 2026-12-24: T4's spike accepted (review 764)
+
+The findings are in `rfcs/handoffs/083-t4-spike.md`. **Three decisions on them,** each checked
+against the owner's philosophy.
+
+- **The sentence for a system that has not said** replaces T4's *"not available here"*, which is
+  untrue for a portal that has not answered yet or answers *"no preference"*: *"theme.base is
+  "system", and the system has not said whether it prefers light or dark, so the dark theme is in
+  force."*
+  - *Not misunderstood:* true in all four cases `iced` cannot tell apart.
+- **Startup is in the fallback until the system answers,** about 55 ms after the first view, then
+  switches once.
+  - A neutral first frame was declined: it still has a color, so it changes the flash and does not
+    remove it.
+  - T4 records the frames actually presented. If a dark frame is seen, the remedy is to remember
+    the last mode the system gave.
+- **macOS says it cannot follow the system's setting until a job has measured it.**
+  - By reading, `iced` forces the window's appearance from the program's theme, and `winit` then
+    ignores the system's change.
+  - The probe and its advisory job are kept as scaffolding, because a release of `iced` or `winit`
+    can change the answer.
