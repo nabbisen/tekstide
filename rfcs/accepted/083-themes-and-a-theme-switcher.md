@@ -516,3 +516,16 @@ each checked against the owner's philosophy.
   - *Safe:* `Escape` still returns exactly.
 - **The picker gets a fourth row,** which says what the system resolves to now.
 - **The two board lines for `"system"` are status, not a refused setting.**
+
+## Decided 2026-12-24: the remembered mode (review 765)
+
+**Review 765's trace found the dark frame.** With a light system, the first frame committed is
+dark, and Wayland paces the light one behind that commit's frame callback. So a light-system user
+sees one dark frame at every start.
+
+**The remedy decided on 2026-12-24 is ordered as T4's slice C (767).**
+- A `system-theme.json` beside `interface-scale.json`, with its rules: bounded, versioned, and dark
+  on any problem, silently.
+- Read and written only under `base = "system"`, and written only when the resolved theme changes.
+- *Clean:* one word of state, by the same rules as the one file of its kind.
+- *Not misunderstood:* the first frame is the theme the window will show.
