@@ -500,3 +500,19 @@ against the owner's philosophy.
     ignores the system's change.
   - The probe and its advisory job are kept as scaffolding, because a release of `iced` or `winit`
     can change the answer.
+
+## Decided 2026-12-24: T4's order
+
+The reviewer's work order is `rfcs/handoffs/rfc-083-t4-work-order.md`. It has two slices:
+`base = "system"` (review 765), and the macOS measurement (766). **Four choices in it refine T4,**
+each checked against the owner's philosophy.
+
+- **`"system"` is not a fourth theme. It resolves to dark or light,** and that theme is what your
+  colors sit over, what the guard measures at, and what the fallback lines name.
+  - High contrast is chosen by name only.
+  - *Not misunderstood:* every line names a theme that exists.
+- **A system change while the picker is open is held until it closes.** Otherwise `Escape` would
+  restore a theme no longer in force.
+  - *Safe:* `Escape` still returns exactly.
+- **The picker gets a fourth row,** which says what the system resolves to now.
+- **The two board lines for `"system"` are status, not a refused setting.**
