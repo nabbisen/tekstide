@@ -51,6 +51,7 @@ fn every_problem_gives_nothing() {
     assert_eq!(load_remembered_system_theme(&dir), None);
     fs::create_dir_all(&dir).unwrap();
     assert_eq!(load_remembered_system_theme(&dir), None);
+    let _ = fs::remove_dir_all(&dir);
 
     let cases: [(&str, Vec<u8>); 9] = [
         ("not parsed", b"not json at all".to_vec()),
