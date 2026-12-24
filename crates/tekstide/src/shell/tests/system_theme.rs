@@ -13,6 +13,15 @@ const SYSTEM: &str = "[theme]\nbase = \"system\"\n";
 const NOT_SAID_LINE: &str = "Configuration: theme.base is \"system\", and the system has not said whether it prefers light or dark, so the dark theme is in force.";
 const UNAVAILABLE_LINE: &str = "Configuration: theme.base is \"system\", but Tekstide cannot follow the system's setting on macOS yet, so the dark theme is in force.";
 
+/// A state from a configuration file whose system platform is **Linux**, whatever the tests run on:
+/// the platform is a value (RFC-083 T4), and the macOS job runs these tests too. The macOS tests set
+/// `MacOs` themselves.
+fn linux_state(label: &str, contents: &str) -> (State, PathBuf) {
+    let (mut state, home) = state_from_config(label, contents);
+    state.configuration.system_theme.platform = SystemPlatform::Linux;
+    (state, home)
+}
+
 fn reply(state: &mut State, mode: Mode) {
     let _ = super::super::update(state, Message::SystemThemeReply(mode));
 }
@@ -71,7 +80,7 @@ fn assert_in_force(state: &State, theme: BuiltInTheme, context: &str) {
 /// transient `None` ahead of the real mode). The reply is the answer.
 #[test]
 fn startup_is_dark_with_no_line_until_the_reply_and_a_change_before_it_is_ignored() {
-    let (mut state, _home) = state_from_config("sys-start", SYSTEM);
+    let (mut state, _home) = linux_state("sys-start", SYSTEM);
     assert_in_force(&state, BuiltInTheme::Dark, "before the reply");
     assert_eq!(
         board(&state),
@@ -99,7 +108,7 @@ fn startup_is_dark_with_no_line_until_the_reply_and_a_change_before_it_is_ignore
 /// A file that does not say `"system"` is not touched by any of it.
 #[test]
 fn a_theme_by_name_ignores_the_system_and_says_nothing() {
-    let (mut state, _home) = state_from_config("sys-fixed", "[theme]\nbase = \"high-contrast\"\n");
+    let (mut state, _home) = linux_state("sys-fixed", "[theme]\nbase = \"high-contrast\"\n");
     reply(&mut state, Mode::Light);
     changed(&mut state, Mode::None);
     assert_in_force(&state, BuiltInTheme::HighContrast, "named by name");
@@ -112,7 +121,7 @@ fn a_theme_by_name_ignores_the_system_and_says_nothing() {
 /// bytes and modification time are exactly as they were.**
 #[test]
 fn a_change_while_running_is_applied_and_writes_nothing() {
-    let (mut state, home) = state_from_config("sys-change", SYSTEM);
+    let (mut state, home) = linux_state("sys-change", SYSTEM);
     reply(&mut state, Mode::Light);
     assert_in_force(&state, BuiltInTheme::Light, "light");
     let file = config_file_of(&home);
@@ -141,7 +150,7 @@ fn a_change_while_running_is_applied_and_writes_nothing() {
 /// A change to `None` goes to dark with the *not said* line; a later `Light` takes the line away.
 #[test]
 fn a_change_to_none_gives_dark_and_the_not_said_line_and_a_later_answer_removes_it() {
-    let (mut state, _home) = state_from_config("sys-none", SYSTEM);
+    let (mut state, _home) = linux_state("sys-none", SYSTEM);
     reply(&mut state, Mode::Light);
     assert_in_force(&state, BuiltInTheme::Light, "light");
 
@@ -158,7 +167,7 @@ fn a_change_to_none_gives_dark_and_the_not_said_line_and_a_later_answer_removes_
     );
 
     // Not said from the start, too: the reply itself.
-    let (mut state, _home) = state_from_config("sys-none-reply", SYSTEM);
+    let (mut state, _home) = linux_state("sys-none-reply", SYSTEM);
     reply(&mut state, Mode::None);
     assert_in_force(&state, BuiltInTheme::Dark, "reply None");
     assert_eq!(board(&state), [NOT_SAID_LINE]);
@@ -168,7 +177,7 @@ fn a_change_to_none_gives_dark_and_the_not_said_line_and_a_later_answer_removes_
 #[test]
 fn on_macos_the_answer_is_not_followed_and_the_board_says_so() {
     for mode in [Mode::Light, Mode::Dark, Mode::None] {
-        let (mut state, _home) = state_from_config("sys-macos", SYSTEM);
+        let (mut state, _home) = linux_state("sys-macos", SYSTEM);
         state.configuration.system_theme.platform = SystemPlatform::MacOs;
         reply(&mut state, mode);
         assert_in_force(&state, BuiltInTheme::Dark, &format!("macOS, {mode:?}"));
@@ -182,7 +191,7 @@ fn on_macos_the_answer_is_not_followed_and_the_board_says_so() {
 /// back, the line names `light`, and it goes when the system turns dark (where white is fine).
 #[test]
 fn the_guard_and_the_board_follow_the_resolved_theme() {
-    let (mut state, _home) = state_from_config(
+    let (mut state, _home) = linux_state(
         "sys-guard",
         "[theme]\nbase = \"system\"\nforeground = \"#FFFFFF\"\n",
     );
@@ -219,7 +228,7 @@ fn the_guard_and_the_board_follow_the_resolved_theme() {
 /// `Ctrl+Alt+C` under `"system"` resolves with the last mode the system gave.
 #[test]
 fn reload_under_system_keeps_the_last_mode_the_system_gave() {
-    let (mut state, home) = state_from_config("sys-reload", SYSTEM);
+    let (mut state, home) = linux_state("sys-reload", SYSTEM);
     reply(&mut state, Mode::Light);
     changed(&mut state, Mode::Dark);
     changed(&mut state, Mode::Light);
@@ -269,7 +278,7 @@ fn the_fourth_row_says_what_it_resolves_to_in_each_state() {
         (SystemPlatform::Linux, None, "Follow the system: dark, now"),
     ];
     for (platform, mode, label) in cases {
-        let (mut state, _home) = state_from_config("sys-row", "");
+        let (mut state, _home) = linux_state("sys-row", "");
         state.configuration.system_theme.platform = platform;
         if let Some(mode) = mode {
             reply(&mut state, mode);
@@ -284,7 +293,7 @@ fn the_fourth_row_says_what_it_resolves_to_in_each_state() {
 /// `Enter` on the fourth row writes `base = "system"`, and the window is what the file says.
 #[test]
 fn enter_on_the_fourth_row_writes_system_and_the_window_follows_it() {
-    let (mut state, home) = state_from_config("sys-enter", "");
+    let (mut state, home) = linux_state("sys-enter", "");
     reply(&mut state, Mode::Light);
     assert_in_force(
         &state,
@@ -333,7 +342,7 @@ fn enter_on_the_fourth_row_writes_system_and_the_window_follows_it() {
 /// theme.
 #[test]
 fn a_change_while_the_picker_is_open_is_held_and_applied_when_it_closes() {
-    let (mut state, home) = state_from_config("sys-held", SYSTEM);
+    let (mut state, home) = linux_state("sys-held", SYSTEM);
     reply(&mut state, Mode::Dark);
     assert_in_force(&state, BuiltInTheme::Dark, "dark");
     let bytes = std::fs::read(config_file_of(&home)).unwrap();
@@ -382,7 +391,7 @@ fn a_change_while_the_picker_is_open_is_held_and_applied_when_it_closes() {
 #[test]
 fn enter_closes_the_picker_and_the_held_change_applies_either_way() {
     // `Enter` on the row in use: closes, then the held change is applied.
-    let (mut state, _home) = state_from_config("sys-held-enter", SYSTEM);
+    let (mut state, _home) = linux_state("sys-held-enter", SYSTEM);
     reply(&mut state, Mode::Dark);
     press_open_theme_picker(&mut state);
     // The row in use is the fourth (`system`): go to it and back to rest on it.
@@ -395,7 +404,7 @@ fn enter_closes_the_picker_and_the_held_change_applies_either_way() {
     assert_in_force(&state, BuiltInTheme::Light, "Enter on the row in use");
 
     // `Enter` writing `system` over a named theme while a change is held: the reload uses the latest.
-    let (mut state, home) = state_from_config("sys-held-write", "[theme]\nbase = \"dark\"\n");
+    let (mut state, home) = linux_state("sys-held-write", "[theme]\nbase = \"dark\"\n");
     reply(&mut state, Mode::Dark);
     press_open_theme_picker(&mut state);
     for _ in 0..3 {
@@ -422,7 +431,7 @@ fn enter_closes_the_picker_and_the_held_change_applies_either_way() {
 /// The refusal sentence for a `base` that is not one of the four words names all four.
 #[test]
 fn the_refusal_sentence_names_the_four_words() {
-    let (state, _home) = state_from_config("sys-refusal", "[theme]\nbase = \"auto\"\n");
+    let (state, _home) = linux_state("sys-refusal", "[theme]\nbase = \"auto\"\n");
     let lines = board(&state);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
