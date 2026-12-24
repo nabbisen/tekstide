@@ -5706,3 +5706,11 @@ The test the row above closed in `0.29.0` (a paired ratio against a reference wo
 **Cleared with no code change:** the same test, run alone with the slice's other new tests (`cargo test -p tekstide --bin tekstide -- system_theme change_review_content_view_build_cost`), **13 passed, 0 failed** (`CROSSED 85 C: no`, load 10.4 at the start). It passed in the first full run of the slice, failed in the second (the heated one), and passed alone.
 
 **Not fixed here:** out of this slice's scope. Recorded as a datum, as the row asks, because the test was closed and this is the first failure since. Not disposed.
+
+## 2026-12-24 (review 765) -- `the_exit_sweep_gives_every_session_one_pass_even_when_the_deadline_has_passed`, one failure on the macOS runner
+
+**Where:** `macos-measurement`, run [51569932289](https://github.com/nabbisen/tekstide/actions/runs/51569932289), attempt 1 (job `159385858332`), commit `4681588083ac2d9d8f5a8862f2a56bed3a164b45`. `tekstide-core`: *"each session must get its one pass"*, `exit_routes.rs:129`, `left: (true, false)`, `right: (true, true)`: the first session's job was dead within the test's 2 s, the second's was not. 1380 passed, 1 failed, 11 ignored; the test binary ran 110.2 s.
+
+**Not this commit's cause:** the commit changes one file, the new shell tests of RFC-083 T4 slice A (`crates/tekstide/src/shell/tests/system_theme.rs`), and nothing in `tekstide-core` or the terminal runtime. The same test passed in the run of the commit before it (`d588c408`, whose macOS job's *second* attempt ran the full `tekstide-core` suite and failed only in my own new tests, which that commit's fix addressed) and in attempt 2 of this run (job re-run on the same commit, `success`).
+
+**Class:** the one the rows above call the exit sweep and the containment guard: a hang-up-immune background job that must be dead within a fixed wait (`is_dead_within(.., 2 s)`) on a runner that is under load. Recorded as a datum, as the register asks; the test's wait is not weakened here, and nothing is chased. Not disposed.
