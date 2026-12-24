@@ -8380,8 +8380,24 @@ pub(crate) fn load_configuration_at_boot(
         }
     };
 
-    let (store, report) =
+    let (mut store, mut report) =
         tekstide_core::config::ConfigStore::load(storage_path.config_file().to_path_buf());
+    // RFC-083 T4, slice C: under `base = "system"` (and only then) the first view is the theme the
+    // system last gave, as remembered; any problem with the file is dark, as without it. Under a named
+    // theme the file is not even read.
+    let mut system_theme_state = system_theme::SystemThemeState::default();
+    if store.current().theme.choice == tekstide_core::config::ThemeChoice::System
+        && let Some(directory) = resolve_agent_run_state_dir()
+    {
+        system_theme_state.remembered =
+            tekstide_core::system_theme_state::load_remembered_system_theme(&directory);
+        if system_theme_state.remembered == Some(tekstide_core::config::BuiltInTheme::Light) {
+            (store, report) = tekstide_core::config::ConfigStore::load_resolving(
+                storage_path.config_file().to_path_buf(),
+                tekstide_core::config::BuiltInTheme::Light,
+            );
+        }
+    }
     let default_profile = store
         .current()
         .agent
@@ -8408,7 +8424,7 @@ pub(crate) fn load_configuration_at_boot(
         fallbacks,
         keybinding_policy,
         theme,
-        system_theme: system_theme::SystemThemeState::default(),
+        system_theme: system_theme_state,
         default_profile,
         confirmed_config_profiles: std::collections::BTreeSet::new(),
         pending_reload: None,
@@ -13352,6 +13368,15 @@ fn reload_configuration(state: &mut State) {
 /// weakening a security setting. So the increases stay held back, unasked, exactly as they were, and
 /// `Ctrl+Alt+C` still asks.
 fn reload_configuration_now(state: &mut State, ask_about_increases: bool) -> bool {
+    let reloaded = reload_configuration_applying(state, ask_about_increases);
+    if reloaded {
+        // RFC-083 T4, slice C: what the file now says may be `"system"`, resolved with the latest answer.
+        system_theme::remember(state);
+    }
+    reloaded
+}
+
+fn reload_configuration_applying(state: &mut State, ask_about_increases: bool) -> bool {
     let Some(store) = state.configuration.store.as_mut() else {
         return false;
     };

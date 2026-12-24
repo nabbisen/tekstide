@@ -24695,8 +24695,12 @@ fn the_ui_font_is_set_at_boot_and_at_every_reload() {
         .expect("shell.rs");
     assert_eq!(shell.matches("crate::theme::set_ui_font(").count(), 2);
     // One of the two is inside the reload itself, not merely somewhere. (RFC-083 T3: `reload_configuration`
-    // is the modal guard and `reload_configuration_now` is the reload, which the theme picker calls too.)
-    let reload = shell.find("fn reload_configuration_now(").expect("reload");
+    // is the modal guard and `reload_configuration_now` is the reload, which the theme picker calls too.
+    // RFC-083 T4, slice C: `reload_configuration_now` calls `reload_configuration_applying`, which is the
+    // body, and remembers the system's theme once it has succeeded.)
+    let reload = shell
+        .find("fn reload_configuration_applying(")
+        .expect("reload");
     let reload_body = &shell[reload..];
     let reload_end = reload_body.find("\n}\n").expect("end of reload");
     assert!(reload_body[..reload_end].contains("crate::theme::set_ui_font("));
@@ -28918,7 +28922,7 @@ fn the_theme_picker_is_in_the_keyboard_reference() {
         .expect("Ctrl+Alt+E must be one of the advertised live bindings");
     assert_eq!(
         line.description,
-        "Choose the theme: dark, light or high contrast"
+        "Choose the theme: dark, light, high contrast, or follow the system's setting"
     );
     assert!(crate::keyboard_help::usage_text(&catalog, "tekstide").contains(&spelled));
 }

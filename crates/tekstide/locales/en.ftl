@@ -1889,7 +1889,7 @@ quit-dialog-not-confirmed-hint = Enter or Escape closes Tekstide.
 
 # RFC-083 T3 (review 763): the theme picker. The strings are the work order's, word for word, but for the
 # two button labels (`-keep`, `-cancel`), which the order names (`Keep`, `Cancel`) and does not give keys.
-keyboard-help-open-theme-picker = Choose the theme: dark, light or high contrast
+keyboard-help-open-theme-picker = Choose the theme: dark, light, high contrast, or follow the system's setting
 theme-picker-title = Theme
 theme-picker-row = { $theme ->
     [dark] Dark, the default

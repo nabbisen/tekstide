@@ -938,13 +938,28 @@ impl ConfigStore {
     /// start would turn a typo into a denial of service. The two cases
     /// are distinguished only by whether `report.diagnostic` is `Some`.
     pub fn load(config_file: PathBuf) -> (Self, ConfigLoadReport) {
-        let (current, report, baseline) = load_or_default(&config_file);
+        Self::load_resolving(config_file, BuiltInTheme::Dark)
+    }
+
+    /// **RFC-083 T4, slice C.** [`Self::load`] with `[theme] base = "system"` resolved to `system_theme`
+    /// (dark or light; anything else is dark): the theme the system last gave, as remembered. The
+    /// settings in force and the report's `theme.*` fallbacks are measured at it from the first, so the
+    /// first view is the theme the window will show. A file that does not say `"system"` is not affected.
+    pub fn load_resolving(
+        config_file: PathBuf,
+        system_theme: BuiltInTheme,
+    ) -> (Self, ConfigLoadReport) {
+        let system_theme = match system_theme {
+            BuiltInTheme::Light => BuiltInTheme::Light,
+            BuiltInTheme::Dark | BuiltInTheme::HighContrast => BuiltInTheme::Dark,
+        };
+        let (current, report, baseline) = load_or_default(&config_file, system_theme);
         (
             Self {
                 config_file,
                 current,
                 baseline,
-                system_theme: BuiltInTheme::Dark,
+                system_theme,
             },
             report,
         )
@@ -1087,6 +1102,7 @@ impl ConfigStore {
 
 fn load_or_default(
     config_file: &Path,
+    system_theme: BuiltInTheme,
 ) -> (ConfigurationDocument, ConfigLoadReport, SourceBaseline) {
     let source = match fs::read_to_string(config_file) {
         Ok(source) => source,
@@ -1122,7 +1138,7 @@ fn load_or_default(
         }
     };
 
-    match parse_and_validate(&source) {
+    match parse_and_validate_resolving(&source, system_theme) {
         Ok(outcome) => (
             outcome.document,
             ConfigLoadReport {

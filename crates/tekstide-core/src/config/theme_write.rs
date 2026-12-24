@@ -124,6 +124,22 @@ impl ConfigStore {
         }
     }
 
+    /// **RFC-083 T4, slice C.** Every setting the settings in force did not use, **in the order a fresh
+    /// load reports them**, with `"system"` resolved as it is now (see [`Self::theme_fallbacks`], which is
+    /// this, filtered to `theme.*`). A change of the system's answer changes some of them (the guard
+    /// measures at the theme in force), and they must come back where a fresh load puts them, not first.
+    /// What only the window can know (a font family that is not installed) is not in it. Empty when the
+    /// settings in force did not come from a file.
+    pub fn fallbacks_as_loaded(&self) -> Vec<SettingFallback> {
+        let source = match self.baseline() {
+            SourceBaseline::Bytes(text) => text.as_str(),
+            SourceBaseline::NoFile | SourceBaseline::NotFromFile => return Vec::new(),
+        };
+        parse_and_validate_resolving(source, self.system_theme())
+            .map(|outcome| outcome.fallbacks)
+            .unwrap_or_default()
+    }
+
     /// **RFC-083 T4.** Every `theme.*` setting the settings in force did not use, as the guard measured
     /// them under the theme `"system"` resolves to now: the board's lines for them, which a change of
     /// the system's answer changes (a color's contrast is measured at the theme in force, and the line

@@ -442,3 +442,265 @@ fn the_refusal_sentence_names_the_four_words() {
         lines[0]
     );
 }
+
+// --- slice C (review 767): the remembered mode --------------------------------------------------
+
+fn state_dir() -> PathBuf {
+    super::super::resolve_agent_run_state_dir().expect("a test has a state directory of its own")
+}
+
+fn remembered_file() -> PathBuf {
+    tekstide_core::system_theme_state::system_theme_file(&state_dir())
+}
+
+/// Puts a good `system-theme.json` there with `word`, and gives it a modification time well in the past,
+/// so that a write is told from no write by comparing it.
+fn seed_remembered(word: &str) -> std::time::SystemTime {
+    std::fs::create_dir_all(state_dir()).unwrap();
+    std::fs::write(
+        remembered_file(),
+        format!("{{\"state_version\": 1, \"theme\": \"{word}\"}}"),
+    )
+    .unwrap();
+    let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(remembered_file())
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    long_ago
+}
+
+fn remembered_word() -> Option<String> {
+    tekstide_core::system_theme_state::load_remembered_system_theme(&state_dir())
+        .map(|theme| theme.config_name().to_owned())
+}
+
+fn remembered_mtime() -> std::time::SystemTime {
+    std::fs::metadata(remembered_file())
+        .unwrap()
+        .modified()
+        .unwrap()
+}
+
+/// A remembered light: **the first view is light, with no line**, before any reply. The reply `Light`
+/// then changes nothing visible, and **the file is not written**: its modification time and bytes are as
+/// they were.
+#[test]
+fn startup_with_a_remembered_light_is_light_from_the_first_view_and_a_light_reply_writes_nothing() {
+    let long_ago = seed_remembered("light");
+    let bytes = std::fs::read(remembered_file()).unwrap();
+    let (mut state, _home) = linux_state("sys-remembered-light", SYSTEM);
+    assert!(
+        state.configuration.system_theme.latest.is_none(),
+        "no reply yet: this is the first view"
+    );
+    assert_in_force(&state, BuiltInTheme::Light, "the first view");
+    assert_eq!(board(&state), Vec::<String>::new(), "with no line");
+    // The window's own picker row and preview say the same before the reply.
+    press_open_theme_picker(&mut state);
+    assert_eq!(
+        super::super::theme_picker::row_lines(&state, picker(&state))[3],
+        "> Follow the system: light, now (in use)"
+    );
+    escape(&mut state);
+
+    reply(&mut state, Mode::Light);
+    assert_in_force(&state, BuiltInTheme::Light, "after the reply");
+    assert_eq!(board(&state), Vec::<String>::new());
+    assert_eq!(remembered_mtime(), long_ago, "the file is not written");
+    assert_eq!(std::fs::read(remembered_file()).unwrap(), bytes);
+}
+
+/// A remembered light and a reply of `Dark`: dark is put in force, and the file says dark.
+#[test]
+fn a_remembered_light_and_a_dark_reply_puts_dark_in_force_and_the_file_says_dark() {
+    seed_remembered("light");
+    let (mut state, _home) = linux_state("sys-remembered-dark", SYSTEM);
+    assert_in_force(&state, BuiltInTheme::Light, "the first view");
+    reply(&mut state, Mode::Dark);
+    assert_in_force(&state, BuiltInTheme::Dark, "after the reply");
+    assert_eq!(remembered_word().as_deref(), Some("dark"));
+}
+
+/// A reply of `None`: dark with the *not said* line, and the file says dark.
+#[test]
+fn a_none_reply_gives_dark_the_not_said_line_and_the_file_says_dark() {
+    seed_remembered("light");
+    let (mut state, _home) = linux_state("sys-remembered-none", SYSTEM);
+    assert_in_force(&state, BuiltInTheme::Light, "the first view");
+    reply(&mut state, Mode::None);
+    assert_in_force(&state, BuiltInTheme::Dark, "after the reply");
+    assert_eq!(board(&state), [NOT_SAID_LINE]);
+    assert_eq!(remembered_word().as_deref(), Some("dark"));
+}
+
+/// No file: the first answer creates it, whichever it is; a later answer that resolves to what the file
+/// says writes nothing.
+#[test]
+fn with_no_file_the_first_answer_creates_it_and_an_answer_that_changes_nothing_does_not_write() {
+    for (mode, word) in [(Mode::Light, "light"), (Mode::Dark, "dark")] {
+        let (mut state, _home) = linux_state("sys-remembered-none-file", SYSTEM);
+        assert!(
+            !remembered_file().exists(),
+            "nothing was written at startup"
+        );
+        reply(&mut state, mode);
+        assert_eq!(remembered_word().as_deref(), Some(word));
+        // Back-date it, then answer the same again and through a change to the same.
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(remembered_file())
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        changed(&mut state, mode);
+        changed(&mut state, mode);
+        assert_eq!(remembered_mtime(), long_ago, "{word}: not written again");
+        let _ = std::fs::remove_file(remembered_file());
+    }
+}
+
+/// A change while running is remembered too, once, and a start where `None` and back again leaves the
+/// file as the last resolved theme.
+#[test]
+fn a_change_while_running_is_remembered() {
+    let (mut state, _home) = linux_state("sys-remembered-change", SYSTEM);
+    reply(&mut state, Mode::Light);
+    assert_eq!(remembered_word().as_deref(), Some("light"));
+    changed(&mut state, Mode::Dark);
+    assert_eq!(remembered_word().as_deref(), Some("dark"));
+    changed(&mut state, Mode::None);
+    assert_eq!(remembered_word().as_deref(), Some("dark"));
+    changed(&mut state, Mode::Light);
+    assert_eq!(remembered_word().as_deref(), Some("light"));
+}
+
+/// **Under a named theme the file is neither read nor created.**
+#[test]
+fn under_a_named_theme_the_file_is_neither_read_nor_created() {
+    // Not read: a remembered light changes nothing under `dark`, whose first view is dark.
+    let long_ago = seed_remembered("light");
+    let (mut state, _home) = linux_state("sys-remembered-named", "[theme]\nbase = \"dark\"\n");
+    assert_in_force(&state, BuiltInTheme::Dark, "named: the first view");
+    assert_eq!(
+        state.configuration.system_theme.remembered, None,
+        "not read"
+    );
+    reply(&mut state, Mode::Light);
+    changed(&mut state, Mode::Dark);
+    assert_in_force(&state, BuiltInTheme::Dark, "named");
+    assert_eq!(remembered_mtime(), long_ago, "not written");
+    assert_eq!(remembered_word().as_deref(), Some("light"));
+
+    // Not created: no file stays no file, under every named theme and with no config file at all.
+    let _ = std::fs::remove_file(remembered_file());
+    for text in [
+        "[theme]\nbase = \"dark\"\n",
+        "[theme]\nbase = \"light\"\n",
+        "[theme]\nbase = \"high-contrast\"\n",
+        "",
+    ] {
+        let (mut state, _home) = linux_state("sys-remembered-named-2", text);
+        reply(&mut state, Mode::Light);
+        changed(&mut state, Mode::Dark);
+        assert!(!remembered_file().exists(), "{text:?}");
+    }
+}
+
+/// **Every problem with the file is dark, silently**, and the next answer repairs it.
+#[test]
+fn a_bad_file_is_dark_with_no_line_and_the_next_answer_repairs_it() {
+    for (label, bytes) in [
+        ("not json", b"nope".to_vec()),
+        (
+            "another version",
+            br#"{"state_version": 9, "theme": "light"}"#.to_vec(),
+        ),
+        (
+            "another word",
+            br#"{"state_version": 1, "theme": "high-contrast"}"#.to_vec(),
+        ),
+        ("too large", vec![b' '; 5000]),
+    ] {
+        std::fs::create_dir_all(state_dir()).unwrap();
+        std::fs::write(remembered_file(), &bytes).unwrap();
+        let (mut state, _home) = linux_state("sys-remembered-bad", SYSTEM);
+        assert_in_force(&state, BuiltInTheme::Dark, label);
+        assert_eq!(board(&state), Vec::<String>::new(), "{label}: silently");
+        reply(&mut state, Mode::Light);
+        assert_in_force(&state, BuiltInTheme::Light, label);
+        assert_eq!(
+            remembered_word().as_deref(),
+            Some("light"),
+            "{label}: repaired"
+        );
+    }
+}
+
+/// `Enter` on the fourth row, over a named theme, remembers what `"system"` resolves to now.
+#[test]
+fn choosing_the_system_in_the_picker_remembers_what_it_resolves_to() {
+    let (mut state, _home) = linux_state("sys-remembered-picker", "[theme]\nbase = \"dark\"\n");
+    reply(&mut state, Mode::Light);
+    assert!(!remembered_file().exists(), "named: nothing yet");
+    press_open_theme_picker(&mut state);
+    for _ in 0..3 {
+        down(&mut state);
+    }
+    enter(&mut state);
+    assert_in_force(&state, BuiltInTheme::Light, "written");
+    assert_eq!(remembered_word().as_deref(), Some("light"));
+}
+
+/// The keyboard reference's line names the system, word for word.
+#[test]
+fn the_keyboard_references_theme_line_names_the_system() {
+    let (state, _home) = linux_state("sys-keyboard-line", "");
+    assert_eq!(
+        state.catalog.get("keyboard-help-open-theme-picker"),
+        "Choose the theme: dark, light, high contrast, or follow the system's setting"
+    );
+}
+
+/// After a system change the recomputed `theme.*` lines take **the place a fresh load gives them**, not
+/// first: the file's keybinding line, then the theme's, then the window's own (a font family that is not
+/// installed). The proof is a state loaded fresh with the same answer remembered, whose list is the same.
+#[test]
+fn after_a_change_the_board_lines_are_where_a_fresh_load_puts_them() {
+    let config = "[keybindings]\nopen_help = \"nonsense\"\n\n[theme]\nbase = \"system\"\nforeground = \"#FFFFFF\"\n\n[font]\nfamily = \"NoSuchFamilyZZ\"\n";
+    let (mut changed_state, _home) = linux_state("sys-order-a", config);
+    reply(&mut changed_state, Mode::Dark);
+    changed(&mut changed_state, Mode::Light);
+    let after_change: Vec<String> = board(&changed_state);
+    assert_eq!(after_change.len(), 3, "{after_change:?}");
+    assert!(
+        after_change[0].contains("keybindings"),
+        "{}",
+        after_change[0]
+    );
+    assert!(
+        after_change[1].contains("theme.foreground"),
+        "{}",
+        after_change[1]
+    );
+    assert!(
+        after_change[2].contains("font.family"),
+        "{}",
+        after_change[2]
+    );
+
+    seed_remembered("light");
+    let (fresh, _home) = linux_state("sys-order-b", config);
+    assert_eq!(
+        board(&fresh),
+        after_change,
+        "a fresh load, light remembered"
+    );
+    assert_eq!(
+        fresh.configuration.fallbacks, changed_state.configuration.fallbacks,
+        "the same list, in the same order"
+    );
+}

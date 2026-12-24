@@ -11,13 +11,17 @@
 //!   `None` ahead of the real mode at startup, in the same instant; the reply is the one that is right.
 //! - **A change is applied without writing the file.** The theme and the board's line are recomputed
 //!   from the bytes the settings in force came from, as `Enter` in the picker would compute them.
+//! - **The first frame is the remembered theme** (slice C, review 767): under `base = "system"` the
+//!   theme the system last gave is kept in `system-theme.json` in the state directory
+//!   ([`tekstide_core::system_theme_state`]), read at startup and written when the resolved theme
+//!   differs from the file's. Under a named theme the file is neither read nor written.
 //! - **While the theme picker is open a change is held** and applied when it closes (the picker shows a
 //!   preview and holds the theme to put back); `Enter`'s own reload already uses the latest answer.
 
 use super::*;
 
 use tekstide_core::config::{
-    SystemAnswer, SystemPlatform, SystemResolution, ThemeChoice, resolve_system_theme,
+    BuiltInTheme, SystemAnswer, SystemPlatform, SystemResolution, ThemeChoice, resolve_system_theme,
 };
 
 /// What the shell knows of the system's answer.
@@ -29,6 +33,9 @@ pub(crate) struct SystemThemeState {
     pub(crate) latest: Option<SystemAnswer>,
     /// The answer the theme in force was resolved with; `None` before the reply.
     pub(crate) applied: Option<SystemAnswer>,
+    /// **Slice C.** What `system-theme.json` says (dark or light), when it was read and was good, or
+    /// was last written; `None` when `base` is not `"system"` at startup, or the file gave nothing.
+    pub(crate) remembered: Option<BuiltInTheme>,
 }
 
 impl SystemThemeState {
@@ -37,15 +44,20 @@ impl SystemThemeState {
             platform,
             latest: None,
             applied: None,
+            remembered: None,
         }
     }
 
-    /// What `"system"` is now: dark with no line before the reply, otherwise the resolution of the latest
-    /// answer.
+    /// What `"system"` is now: before the reply, the remembered theme (dark when there is none) with no
+    /// line; otherwise the resolution of the latest answer.
     pub(crate) fn resolution(&self) -> SystemResolution {
-        self.latest.map_or(SystemResolution::STARTUP, |answer| {
-            resolve_system_theme(self.platform, answer)
-        })
+        self.latest.map_or(
+            SystemResolution {
+                theme: self.remembered.unwrap_or(SystemResolution::STARTUP.theme),
+                note: None,
+            },
+            |answer| resolve_system_theme(self.platform, answer),
+        )
     }
 }
 
@@ -119,14 +131,21 @@ pub(super) fn apply_latest(state: &mut State) {
     if store.current().theme.choice != ThemeChoice::System {
         return;
     }
-    // The `theme.*` lines name the theme in force, so they are measured again; the others stand.
-    state
-        .configuration
-        .fallbacks
-        .retain(|fallback| !fallback.setting.starts_with("theme."));
-    let mut fresh = store.theme_fallbacks();
-    fresh.append(&mut state.configuration.fallbacks);
-    state.configuration.fallbacks = fresh;
+    // The `theme.*` lines name the theme in force, so the guard measures again, and **the lines come
+    // back where a fresh load puts them** (slice C): the file's own, in the parser's order, then what
+    // only the window knows (a font family that is not installed), as `appearance_in_force` adds it.
+    let mut rebuilt = store.fallbacks_as_loaded();
+    rebuilt.extend(
+        state
+            .configuration
+            .fallbacks
+            .iter()
+            .filter(|fallback| {
+                fallback.reason == tekstide_core::config::FallbackReason::FamilyUnavailable
+            })
+            .cloned(),
+    );
+    state.configuration.fallbacks = rebuilt;
     let document = store.current();
     let family = document
         .font
@@ -136,6 +155,37 @@ pub(super) fn apply_latest(state: &mut State) {
     let theme = Theme::from_settings(&document.theme, &document.font, family);
     state.configuration.theme = theme;
     state.theme = theme;
+    remember(state);
+}
+
+/// **Slice C: writes the remembered theme** when `base` is `"system"`, the system has answered and the
+/// answer is what is in force, and the theme it resolves to is not what the file says (or there is no
+/// good file). **Never on a start that changes nothing, and never under a named theme.** A failed write
+/// is silent: it costs one frame at the next start.
+pub(super) fn remember(state: &mut State) {
+    let Some(store) = state.configuration.store.as_ref() else {
+        return;
+    };
+    if store.current().theme.choice != ThemeChoice::System {
+        return;
+    }
+    let system = state.configuration.system_theme;
+    let Some(latest) = system.latest else {
+        return;
+    };
+    if system.applied != Some(latest) {
+        return;
+    }
+    let resolved = system.resolution().theme;
+    if system.remembered == Some(resolved) {
+        return;
+    }
+    let Some(directory) = super::resolve_agent_run_state_dir() else {
+        return;
+    };
+    if tekstide_core::system_theme_state::save_system_theme(&directory, resolved).is_ok() {
+        state.configuration.system_theme.remembered = Some(resolved);
+    }
 }
 
 /// The board's line when `"system"` is in force without the system having given the theme; `None` when

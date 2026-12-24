@@ -5714,3 +5714,9 @@ The test the row above closed in `0.29.0` (a paired ratio against a reference wo
 **Not this commit's cause:** the commit changes one file, the new shell tests of RFC-083 T4 slice A (`crates/tekstide/src/shell/tests/system_theme.rs`), and nothing in `tekstide-core` or the terminal runtime. The same test passed in the run of the commit before it (`d588c408`, whose macOS job's *second* attempt ran the full `tekstide-core` suite and failed only in my own new tests, which that commit's fix addressed) and in attempt 2 of this run (job re-run on the same commit, `success`).
 
 **Class:** the one the rows above call the exit sweep and the containment guard: a hang-up-immune background job that must be dead within a fixed wait (`is_dead_within(.., 2 s)`) on a runner that is under load. Recorded as a datum, as the register asks; the test's wait is not weakened here, and nothing is chased. Not disposed.
+
+## 2026-12-24 (review 767) -- `a_hundred_thousand_entry_directory_is_a_bounded_scan_not_a_walk_of_all_of_it`, one failure in a heated run
+
+`tekstide-core`, `root::explorer::hostile_tests`, `hostile_tests.rs:453`: *"100000 entries took 2.53x as long as 20000"* (its own bound is a ratio), in the full `tekstide-core` run of RFC-083 T4 slice C. **The run was heated:** `heat-guard.sh` reported 3 pauses, 30.5 s paused, peak **95.1 C**, `CROSSED 85 C: yes`, on a machine with other projects' cargo running. The slice touches no directory scanning (`system_theme_state.rs`, the shell's startup and the board's order of lines).
+
+**Cleared with no code change:** the same test alone, `cargo test -p tekstide-core --lib -- a_hundred_thousand_entry`: 2 passed (the test and its sibling), `CROSSED 85 C: no`. The class is the row's own (a load-sensitive timing ratio). Recorded as a datum; not fixed here, not disposed.

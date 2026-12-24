@@ -25,6 +25,7 @@ pub mod route;
 pub mod runtime;
 pub mod security;
 pub mod shell;
+pub mod system_theme_state;
 pub mod text_safety;
 pub mod transcript;
 pub mod watch;
