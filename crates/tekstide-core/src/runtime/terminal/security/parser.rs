@@ -312,7 +312,7 @@ fn parse_csi(input: &[u8]) -> (TerminalSurfaceEffect, usize) {
             TerminalSurfaceEffect::Style(TerminalStyleEffect::SelectGraphicRendition),
             consumed,
         ),
-        b'A' | b'B' | b'C' | b'D' if params_are_numeric(body) => {
+        b'A'..=b'D' if params_are_numeric(body) => {
             (cursor_movement_effect(final_byte, body), consumed)
         }
         b'K' if params_are_numeric(body) => (
