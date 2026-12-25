@@ -32,6 +32,10 @@ Earlier releases stay as they shipped.
     runs, without writing the file. It chooses dark or light, never high contrast. When the system
     has not said, dark is in force and the board says so. **Not yet on macOS,** where dark is in
     force and the board says that.
+  - **The first frame is already the right theme.** Tekstide remembers the system's last answer in
+    a new state file, `system-theme.json`, one word, so a light system no longer opens with a flash
+    of dark. It is used only under `"system"`, and a problem with it costs that one frame and
+    nothing else.
   - Anything else in `base` is not used, and dark is in force. The board names the four choices.
 - **A theme picker, `Ctrl+Alt+E`** (the action `open_theme_picker`, rebindable).
   - `Up` and `Down` show each theme in the window at once, and `Escape` puts back the one you had.
@@ -58,6 +62,9 @@ Earlier releases stay as they shipped.
     `SystemAnswer`, `SystemNote`, `SystemResolution`), and `ConfigStore`'s `note_system_theme`,
     `set_system_theme`, `system_theme`, `preview_choice`, `theme_fallbacks` and
     `write_theme_choice`. `ThemeSettings` has a new field, `choice`, so its literals need it.
+  - `system_theme_state`, a new module: `SystemThemeState`, `SYSTEM_THEME_STATE_VERSION`,
+    `system_theme_file`, `load_remembered_system_theme` and `save_system_theme`. And
+    `ConfigStore::load_resolving` and `ConfigStore::fallbacks_as_loaded`.
   - `NavigationAction::OpenThemePicker`, a new variant, so an exhaustive `match` on
     `NavigationAction` no longer compiles.
   - **A new direct dependency, `toml_edit` 0.25.13,** which edits the file without disturbing its

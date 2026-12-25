@@ -78,6 +78,28 @@ the theme picker,** and then it changes only `[theme] base`: see
 
 There is no in-app command to clear it. Delete the file to reset it.
 
+## The system's last light or dark answer
+
+`$XDG_STATE_HOME/tekstide/system-theme.json`
+(`~/.local/state/tekstide/system-theme.json` if `XDG_STATE_HOME` is unset; `~/Library/Application
+Support/tekstide/system-theme.json` on macOS).
+
+**It exists only for [`base = "system"`](./configuration.md#colors-and-text).** It holds one word,
+`"dark"` or `"light"`, and the version of the file. That word is the theme the system's last answer
+gave.
+- **Why:** Tekstide learns the system's setting a moment after it first draws its window. The file
+  lets that first frame be the right theme, not a flash of dark.
+- **When it is read and written:**
+  - read at startup, and written only when the answer changes what it says;
+  - under a theme chosen by name, never read or created.
+- **It is never your choice of theme.** That stays in `config.toml`, and this file changes nothing
+  in it.
+- **Any problem with it is silent, and costs one dark frame at the next start.** It is not used if
+  it is missing, unreadable, larger than 4 KiB, or holds anything else; a write that fails is not
+  reported either. The system's next answer writes it again.
+
+Delete it at any time: the only effect is that one frame.
+
 ## The audit store
 
 `$XDG_STATE_HOME/tekstide/audit/audit.sqlite3`
