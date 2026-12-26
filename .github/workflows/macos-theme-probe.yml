@@ -51,7 +51,7 @@ jobs:
       - name: cargo build -p tekstide --example t4_probe
         run: cargo build -p tekstide --example t4_probe
 
-      - name: Probe the appearance change (some, none)
+      - name: Probe the appearance change (some, none, own, own-pinned, own-unpinned)
         timeout-minutes: 10
         run: |
           set -euo pipefail

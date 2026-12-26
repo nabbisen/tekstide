@@ -25,6 +25,15 @@
 # `Dark` at startup; that measures the *at start* claim in the direction the first two did not. It switches
 # nothing and says whether the startup read was `Dark`.
 #
+# Two further cases, `own-pinned` and `own-unpinned` (review 769, round 2): the program's own theme type with a
+# mode that can change while it runs. By reading `winit`, a window **pinned** to a mode ignores the system's
+# change, and after the unpin it sends no event when the system's mode equals the one that was pinned, so
+# `iced`'s cached answer stays stale. For each: start light; the probe's theme is pinned dark (`own-pinned`)
+# or `Mode::None` throughout (`own-unpinned`, the control); switch the system to dark with `osascript`; wait
+# 3 s; create the unpin file (the probe then makes its mode `Mode::None`, and 10 s later asks
+# `system::theme()` again); wait 13 s. It says every `theme_changes()` line before the unpin and after it,
+# and the late answer. The reading predicts, for `own-pinned`: no line, ever, and `Light` as the late answer.
+#
 # It is meant for a disposable runner (it changes the machine's appearance and puts it back to light at the
 # end). Every external command that could wait for a permission prompt (`osascript`) is bounded. It writes,
 # into the output directory: `probe-<variant>.log` (the probe's own output), `<variant>-<step>.txt` notes,
@@ -242,11 +251,64 @@ snap "some-dark-1-startup"
 kill "$PID" 2>/dev/null
 wait "$PID" 2>/dev/null
 
+# The pinned/unpinned cases (review 769, round 2).
+unpin_case() {
+  local V=$1 WHAT=$2
+  note "== variant: $V ($WHAT)"
+  make_light
+  note "start: appearance=$(appearance)"
+  local LOG="$OUT/probe-$V.log" FILE="$OUT/unpin-$V.flag"
+  rm -f "$FILE"
+  T4_PROBE_THEME=$V T4_PROBE_UNPIN_FILE=$FILE T4_PROBE_SECS=80 "$PROBE" >"$LOG" 2>&1 &
+  local PID=$!
+  local STARTUP=""
+  for _ in $(seq 1 200); do
+    STARTUP=$(grep 'system::theme()' "$LOG" 2>/dev/null | head -1)
+    [ -n "$STARTUP" ] && break
+    kill -0 "$PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ -z "$STARTUP" ]; then
+    note "variant=$V startup=none before_unpin=none after_unpin=none later=none (no system::theme() line within 20 s)"
+    kill "$PID" 2>/dev/null
+    wait "$PID" 2>/dev/null
+    return
+  fi
+  note "startup: ${STARTUP#*system::theme() } (read from: $STARTUP)"
+  sleep 4
+  local MARK
+  MARK=$(line_count "$LOG")
+  bounded 20 osascript -e "$DARK_OSA"
+  note "osascript set dark mode to true: exit=$?, appearance now=$(appearance)"
+  sleep 3
+  local BEFORE
+  BEFORE=$(tail -n +$((MARK + 1)) "$LOG" | grep 'theme_changes()' | sed 's/.*theme_changes() //' | tr '\n' ',' | sed 's/,$//')
+  note "theme_changes() lines in the 3 s with the window as the program had it: ${BEFORE:-none}"
+  snap "$V-1-before-unpin"
+  MARK=$(line_count "$LOG")
+  : >"$FILE"
+  note "unpin file created: the program's mode goes to None (own-unpinned: it was None already)"
+  sleep 13
+  snap "$V-2-after-unpin"
+  local AFTER LATER
+  AFTER=$(tail -n +$((MARK + 1)) "$LOG" | grep 'theme_changes()' | sed 's/.*theme_changes() //' | tr '\n' ',' | sed 's/,$//')
+  LATER=$(grep '10s-after-unpin' "$LOG" | head -1 | sed 's/.*10s-after-unpin //')
+  note "theme_changes() lines in the 13 s after the unpin: ${AFTER:-none}"
+  note "system::theme() asked 10 s after the unpin: ${LATER:-none}"
+  note "appearance at the end: $(appearance)"
+  kill "$PID" 2>/dev/null
+  wait "$PID" 2>/dev/null
+  note "variant=$V startup=${STARTUP#*system::theme() } before_unpin=${BEFORE:-none} after_unpin=${AFTER:-none} later=${LATER:-none} live_dark=$(live_dark)"
+}
+
+unpin_case own-pinned 'the program pins its window dark, then its mode goes to None'
+unpin_case own-unpinned 'the control: the program'"'"'s mode is None throughout'
+
 make_light
 note "== end: appearance put back to $(appearance)"
 
 # The probes' own output goes into the job's log too, so it can be read without fetching the artifact.
-for VARIANT in some none own some-dark; do
+for VARIANT in some none own some-dark own-pinned own-unpinned; do
   echo "----- probe-$VARIANT.log -----"
   cat "$OUT/probe-$VARIANT.log" 2>/dev/null
 done
@@ -258,6 +320,6 @@ done
   grep -E '^(variant=|== variant)' "$SUMMARY"
   echo '```'
   echo
-  echo 'The reading is confirmed if `some` shows no change and `none` shows one; `own` shows whether a program theme of mode None hears it as `none` does.'
+  echo 'The reading is confirmed if `some` shows no change and `none` shows one; `own` shows whether a program theme of mode None hears it as `none` does. `own-pinned`: a window pinned dark, the system goes dark, then the window is unpinned; the reading predicts no `theme_changes()` line and a late `system::theme()` of `Light`; `own-unpinned` is its control.'
 } >"$OUT/summary.md"
 exit 0
