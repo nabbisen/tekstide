@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# RFC-083 T4, slice B (review 766): the macOS measurement. VERIFICATION SCAFFOLDING, not the product.
+#
+# usage: rfcs/handoffs/t4-macos-probe.sh <path-to-t4_probe> <output-directory>
+#
+# What it measures (the doc of `crates/tekstide/examples/t4_probe.rs` says why): whether `iced`'s
+# `system::theme_changes()` fires when the macOS appearance goes from light to dark while the program's
+# theme function returns a `Theme` (`some`, what Tekstide does) and while it returns none (`none`).
+#
+# For each of `some` and `none`:
+#   1. start light (`defaults delete -g AppleInterfaceStyle`; if that is not enough, `osascript`);
+#   2. start the probe and read the startup mode from its first `system::theme()` line;
+#   3. switch to dark with `defaults write -g AppleInterfaceStyle Dark`, and wait up to 10 s for a
+#      `theme_changes()` line;
+#   4. if that showed nothing: put the appearance back to light, wait, and switch with `osascript`
+#      (`tell application "System Events" to tell appearance preferences to set dark mode to true`), and
+#      wait up to 10 s again;
+#   5. say which method worked (`defaults`, `osascript` or `neither`) and after how many milliseconds.
+#
+# It is meant for a disposable runner (it changes the machine's appearance and puts it back to light at the
+# end). Every external command that could wait for a permission prompt (`osascript`) is bounded. It writes,
+# into the output directory: `probe-<variant>.log` (the probe's own output), `<variant>-<step>.txt` notes,
+# `summary.txt` (one line per variant: the result, and what to read) and `summary.md` (the same, for the
+# job summary). It exits 0 whatever it measured: it reports, it does not judge.
+set -u
+
+PROBE=${1:?usage: t4-macos-probe.sh <path-to-t4_probe> <output-directory>}
+OUT=${2:?usage: t4-macos-probe.sh <path-to-t4_probe> <output-directory>}
+mkdir -p "$OUT"
+SUMMARY="$OUT/summary.txt"
+: >"$SUMMARY"
+
+DARK_OSA='tell application "System Events" to tell appearance preferences to set dark mode to true'
+LIGHT_OSA='tell application "System Events" to tell appearance preferences to set dark mode to false'
+
+note() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
+
+now_us() { python3 -I -c 'import time; print(int(time.time() * 1e6))'; }
+
+# bounded SECONDS command...: runs the command, kills it if it is still running after SECONDS, returns its
+# status, or 124 when it was killed.
+bounded() {
+  local secs=$1
+  shift
+  "$@" >/dev/null 2>&1 &
+  local pid=$!
+  local waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge $((secs * 5)) ]; then
+      kill "$pid" 2>/dev/null
+      sleep 0.2
+      kill -9 "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 124
+    fi
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+}
+
+appearance() { defaults read -g AppleInterfaceStyle 2>/dev/null || echo "Light(unset)"; }
+
+make_light() {
+  defaults delete -g AppleInterfaceStyle 2>/dev/null
+  if [ "$(appearance)" != "Light(unset)" ]; then
+    bounded 15 osascript -e "$LIGHT_OSA"
+  fi
+  sleep 1
+}
+
+# changes_after FILE LINES SECONDS: waits up to SECONDS for a `theme_changes()` line beyond line LINES of the
+# probe's log; prints the first such line, or nothing.
+changes_after() {
+  local file=$1 mark=$2 secs=$3 waited=0 line
+  while [ "$waited" -lt $((secs * 10)) ]; do
+    line=$(tail -n +$((mark + 1)) "$file" 2>/dev/null | grep 'theme_changes()' | head -1)
+    if [ -n "$line" ]; then
+      printf '%s\n' "$line"
+      return 0
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  return 1
+}
+
+line_count() { wc -l <"$1" | tr -d ' '; }
+
+# wall_of LINE: the `wall=` microseconds of a probe line.
+wall_of() {
+  local wall
+  wall=$(printf '%s\n' "$1" | sed -n 's/.*wall=\([0-9]*\).*/\1/p')
+  echo "${wall:-0}"
+}
+
+snap() { bounded 15 screencapture -x "$OUT/$1.png"; }
+
+{
+  echo "sw_vers:"
+  sw_vers 2>&1
+  echo "probe: $PROBE"
+  shasum -a 256 "$PROBE" 2>&1
+  echo "appearance now: $(appearance)"
+} >"$OUT/environment.txt" 2>&1
+cat "$OUT/environment.txt"
+
+for VARIANT in some none; do
+  LOG="$OUT/probe-$VARIANT.log"
+  note "== variant: $VARIANT (the theme function returns $([ "$VARIANT" = some ] && echo 'Some(Theme)' || echo None))"
+  make_light
+  note "start: appearance=$(appearance)"
+
+  T4_PROBE_THEME=$VARIANT T4_PROBE_SECS=60 "$PROBE" >"$LOG" 2>&1 &
+  PID=$!
+
+  # The startup mode: the first `system::theme()` line, within 20 s.
+  STARTUP=""
+  for _ in $(seq 1 200); do
+    STARTUP=$(grep 'system::theme()' "$LOG" 2>/dev/null | head -1)
+    [ -n "$STARTUP" ] && break
+    kill -0 "$PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ -z "$STARTUP" ]; then
+    note "result: the probe printed no system::theme() line within 20 s (is it running? exit: see $LOG)"
+    kill "$PID" 2>/dev/null
+    wait "$PID" 2>/dev/null
+    note "variant=$VARIANT startup=none method=none event=none"
+    continue
+  fi
+  note "startup: ${STARTUP#*system::theme() } (read from: $STARTUP)"
+  sleep 2
+  snap "$VARIANT-1-startup"
+
+  WORKED="neither"
+  EVENT="none"
+  DELTA="none"
+
+  # Method 1: defaults.
+  MARK=$(line_count "$LOG")
+  T0=$(now_us)
+  defaults write -g AppleInterfaceStyle Dark
+  note "method 1 (defaults write -g AppleInterfaceStyle Dark): appearance now=$(appearance)"
+  if LINE=$(changes_after "$LOG" "$MARK" 10); then
+    WORKED="defaults"
+    EVENT=$LINE
+    DELTA=$((($(wall_of "$LINE") - T0) / 1000))
+    note "method 1: a theme_changes() line arrived: $LINE (about ${DELTA} ms after the write)"
+  else
+    note "method 1: no theme_changes() line within 10 s"
+  fi
+  sleep 1
+  snap "$VARIANT-2-after-defaults"
+
+  # Method 2, only if method 1 showed nothing: back to light first, so that the switch is a real change.
+  if [ "$WORKED" = "neither" ]; then
+    make_light
+    note "between: back to light, appearance=$(appearance)"
+    sleep 2
+    MARK=$(line_count "$LOG")
+    T0=$(now_us)
+    bounded 20 osascript -e "$DARK_OSA"
+    OSA=$?
+    note "method 2 (osascript set dark mode to true): exit=$OSA (124 = killed after 20 s), appearance now=$(appearance)"
+    if LINE=$(changes_after "$LOG" "$MARK" 10); then
+      WORKED="osascript"
+      EVENT=$LINE
+      DELTA=$((($(wall_of "$LINE") - T0) / 1000))
+      note "method 2: a theme_changes() line arrived: $LINE (about ${DELTA} ms after the call)"
+    else
+      note "method 2: no theme_changes() line within 10 s"
+    fi
+    sleep 1
+    snap "$VARIANT-3-after-osascript"
+  fi
+
+  kill "$PID" 2>/dev/null
+  wait "$PID" 2>/dev/null
+  note "variant=$VARIANT startup=${STARTUP#*system::theme() } method=$WORKED delay_ms=$DELTA event=[$EVENT]"
+  note "all theme_changes() lines in $LOG: $(grep -c 'theme_changes()' "$LOG")"
+done
+
+make_light
+note "== end: appearance put back to $(appearance)"
+
+{
+  echo '### RFC-083 T4 macOS probe (advisory)'
+  echo
+  echo '```'
+  grep -E '^(variant=|== variant)' "$SUMMARY"
+  echo '```'
+  echo
+  echo 'The reading is confirmed if `some` shows no change and `none` shows one.'
+} >"$OUT/summary.md"
+exit 0
