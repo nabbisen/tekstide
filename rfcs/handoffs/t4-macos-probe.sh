@@ -8,7 +8,8 @@
 # theme function returns a `Theme` (`some`, what Tekstide does) and while it returns none (`none`).
 #
 # For each of `some` and `none`:
-#   1. start light (`defaults delete -g AppleInterfaceStyle`; if that is not enough, `osascript`);
+#   1. start light: `defaults delete -g AppleInterfaceStyle` and `osascript` `set dark mode to false`, then
+#      read both the stored value and the live one (`get dark mode`) and say them;
 #   2. start the probe and read the startup mode from its first `system::theme()` line;
 #   3. switch to dark with `defaults write -g AppleInterfaceStyle Dark`, and wait up to 10 s for a
 #      `theme_changes()` line;
@@ -32,6 +33,7 @@ SUMMARY="$OUT/summary.txt"
 
 DARK_OSA='tell application "System Events" to tell appearance preferences to set dark mode to true'
 LIGHT_OSA='tell application "System Events" to tell appearance preferences to set dark mode to false'
+GET_OSA='tell application "System Events" to tell appearance preferences to get dark mode'
 
 note() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
 
@@ -59,14 +61,30 @@ bounded() {
   wait "$pid"
 }
 
-appearance() { defaults read -g AppleInterfaceStyle 2>/dev/null || echo "Light(unset)"; }
+# What is stored (`defaults`), which is NOT what is live: review 766's first run showed that `osascript`'s
+# switch to dark left the live appearance dark while the stored value, once deleted, read as unset.
+stored() { defaults read -g AppleInterfaceStyle 2>/dev/null || echo "unset(light)"; }
 
+# What the system says is live: `true`, `false`, or `unknown(...)` (a refused permission, a timeout).
+live_dark() {
+  local file="$OUT/.live" value
+  : >"$file"
+  bounded 15 sh -c "osascript -e '$GET_OSA' >'$file' 2>&1"
+  value=$(tr -d '\n' <"$file")
+  case "$value" in
+    true | false) echo "$value" ;;
+    *) echo "unknown($value)" ;;
+  esac
+}
+
+appearance() { echo "stored=$(stored) live_dark=$(live_dark)"; }
+
+# Light again, stored AND live: the stored value is deleted, and the live appearance is set with
+# `osascript` (always, not only when the stored value looks dark).
 make_light() {
   defaults delete -g AppleInterfaceStyle 2>/dev/null
-  if [ "$(appearance)" != "Light(unset)" ]; then
-    bounded 15 osascript -e "$LIGHT_OSA"
-  fi
-  sleep 1
+  bounded 20 osascript -e "$LIGHT_OSA"
+  sleep 2
 }
 
 # changes_after FILE LINES SECONDS: waits up to SECONDS for a `theme_changes()` line beyond line LINES of the
