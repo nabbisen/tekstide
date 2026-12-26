@@ -88,12 +88,44 @@ fn the_resolution_gives_every_row_of_the_table_on_both_platforms() {
         resolve_system_theme(Linux, NotSaid),
         resolution(BuiltInTheme::Dark, Some(SystemNote::NotSaid))
     );
-    for answer in [Light, Dark, NotSaid] {
-        assert_eq!(
-            resolve_system_theme(MacOs, answer),
-            resolution(BuiltInTheme::Dark, Some(SystemNote::Unavailable)),
-            "macOS says unavailable whatever the system answered ({answer:?})"
-        );
+    // RFC-083 T4 slice D (review 768): macOS reads the setting when Tekstide starts, so it says what the
+    // system said, with the *at start* line; and when the system said nothing it is *not said*, as on Linux.
+    assert_eq!(
+        resolve_system_theme(MacOs, Light),
+        resolution(BuiltInTheme::Light, Some(SystemNote::AtStart))
+    );
+    assert_eq!(
+        resolve_system_theme(MacOs, Dark),
+        resolution(BuiltInTheme::Dark, Some(SystemNote::AtStart))
+    );
+    assert_eq!(
+        resolve_system_theme(MacOs, NotSaid),
+        resolution(BuiltInTheme::Dark, Some(SystemNote::NotSaid))
+    );
+}
+
+/// **No *unavailable* state remains.** The match has no wildcard, so a variant of that meaning coming back
+/// fails to compile here until it is dealt with; the words are the two the board and the row know.
+#[test]
+fn no_unavailable_state_remains() {
+    for note in [SystemNote::NotSaid, SystemNote::AtStart] {
+        let word = match note {
+            SystemNote::NotSaid => "not-said",
+            SystemNote::AtStart => "at-start",
+        };
+        assert_eq!(note.config_name(), word);
+    }
+    for platform in [SystemPlatform::Linux, SystemPlatform::MacOs] {
+        for answer in [
+            SystemAnswer::Light,
+            SystemAnswer::Dark,
+            SystemAnswer::NotSaid,
+        ] {
+            assert_ne!(
+                resolve_system_theme(platform, answer).state_name(),
+                "unavailable"
+            );
+        }
     }
 }
 
@@ -117,7 +149,7 @@ fn the_resolution_never_chooses_high_contrast() {
 }
 
 #[test]
-fn the_startup_resolution_is_dark_with_no_line_and_the_state_names_are_the_four() {
+fn the_startup_resolution_is_dark_with_no_line_and_the_row_states_are_light_dark_and_not_said() {
     assert_eq!(SystemResolution::STARTUP.theme, BuiltInTheme::Dark);
     assert_eq!(SystemResolution::STARTUP.note, None);
     let state = |platform, answer| resolve_system_theme(platform, answer).state_name();
@@ -127,9 +159,12 @@ fn the_startup_resolution_is_dark_with_no_line_and_the_state_names_are_the_four(
         state(SystemPlatform::Linux, SystemAnswer::NotSaid),
         "not-said"
     );
+    // macOS says what was said, with a line on the board; the row says what is in force.
+    assert_eq!(state(SystemPlatform::MacOs, SystemAnswer::Light), "light");
+    assert_eq!(state(SystemPlatform::MacOs, SystemAnswer::Dark), "dark");
     assert_eq!(
-        state(SystemPlatform::MacOs, SystemAnswer::Light),
-        "unavailable"
+        state(SystemPlatform::MacOs, SystemAnswer::NotSaid),
+        "not-said"
     );
 }
 

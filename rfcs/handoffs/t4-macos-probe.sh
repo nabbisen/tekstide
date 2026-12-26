@@ -18,6 +18,10 @@
 #      wait up to 10 s again;
 #   5. say which method worked (`defaults`, `osascript` or `neither`) and after how many milliseconds.
 #
+# A third case, `some-dark` (review 768): the `some` probe **started with the live mode dark**. It must read
+# `Dark` at startup; that measures the *at start* claim in the direction the first two did not. It switches
+# nothing and says whether the startup read was `Dark`.
+#
 # It is meant for a disposable runner (it changes the machine's appearance and puts it back to light at the
 # end). Every external command that could wait for a permission prompt (`osascript`) is bounded. It writes,
 # into the output directory: `probe-<variant>.log` (the probe's own output), `<variant>-<step>.txt` notes,
@@ -199,11 +203,42 @@ for VARIANT in some none; do
   note "all theme_changes() lines in $LOG: $(grep -c 'theme_changes()' "$LOG")"
 done
 
+# The third case: `some`, started dark.
+note "== variant: some-dark (the theme function returns Some(Theme); the live mode is dark at start)"
+make_light
+defaults write -g AppleInterfaceStyle Dark
+bounded 20 osascript -e "$DARK_OSA"
+sleep 3
+note "start: appearance=$(appearance)"
+LOG="$OUT/probe-some-dark.log"
+T4_PROBE_THEME=some T4_PROBE_SECS=30 "$PROBE" >"$LOG" 2>&1 &
+PID=$!
+STARTUP=""
+for _ in $(seq 1 200); do
+  STARTUP=$(grep 'system::theme()' "$LOG" 2>/dev/null | head -1)
+  [ -n "$STARTUP" ] && break
+  kill -0 "$PID" 2>/dev/null || break
+  sleep 0.1
+done
+if [ -z "$STARTUP" ]; then
+  note "variant=some-dark startup=none expected=Dark match=no (no system::theme() line within 20 s)"
+else
+  READ=${STARTUP#*system::theme() }
+  MATCH=no
+  [ "$READ" = Dark ] && MATCH=yes
+  note "startup: $READ (read from: $STARTUP)"
+  note "variant=some-dark startup=$READ expected=Dark match=$MATCH"
+fi
+sleep 2
+snap "some-dark-1-startup"
+kill "$PID" 2>/dev/null
+wait "$PID" 2>/dev/null
+
 make_light
 note "== end: appearance put back to $(appearance)"
 
 # The probes' own output goes into the job's log too, so it can be read without fetching the artifact.
-for VARIANT in some none; do
+for VARIANT in some none some-dark; do
   echo "----- probe-$VARIANT.log -----"
   cat "$OUT/probe-$VARIANT.log" 2>/dev/null
 done

@@ -14,8 +14,15 @@
 //! | Linux, `Light` | light | none |
 //! | Linux, `Dark` | dark | none |
 //! | Linux, `NotSaid` (no portal, no namespace, no preference) | dark | *not said* |
-//! | macOS, anything | dark | *unavailable* |
-
+//! | macOS, `Light` | light | *at start* |
+//! | macOS, `Dark` | dark | *at start* |
+//! | macOS, `NotSaid` | dark | *not said* |
+//!
+//! **macOS reads the system's setting when Tekstide starts and hears no change while it runs** (review 766:
+//! `iced` pins the window's appearance to the program's theme, and a pinned window stops hearing the
+//! system), so its line says a change takes effect the next time Tekstide starts. **The same code applies
+//! whatever arrives, on both platforms:** if a later `iced` delivers changes on macOS they are followed, and
+//! the *at start* line is the only thing to remove.
 use super::builtin_theme::BuiltInTheme;
 
 /// What `[theme] base` says: one built-in theme by name, or `"system"`.
@@ -70,7 +77,7 @@ impl ThemeChoice {
 pub enum SystemPlatform {
     /// Every platform but macOS: the desktop portal's answer is the system's.
     Linux,
-    /// macOS: not followed yet (RFC-083 T4, the spike's finding about the window's own appearance).
+    /// macOS: the setting is read at startup only (RFC-083 T4, review 766's measurement).
     MacOs,
 }
 
@@ -95,13 +102,14 @@ pub enum SystemAnswer {
     NotSaid,
 }
 
-/// The status the board states when the system did not give the theme: not a refused setting.
+/// The status the board states about what `"system"` resolved to: not a refused setting.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum SystemNote {
     /// The system did not say light or dark; dark is in force.
     NotSaid,
-    /// This platform cannot be followed yet; dark is in force.
-    Unavailable,
+    /// macOS: the theme in force is what the system said **when Tekstide started**; a change takes effect
+    /// the next time Tekstide starts.
+    AtStart,
 }
 
 impl SystemNote {
@@ -109,7 +117,7 @@ impl SystemNote {
     pub const fn config_name(self) -> &'static str {
         match self {
             SystemNote::NotSaid => "not-said",
-            SystemNote::Unavailable => "unavailable",
+            SystemNote::AtStart => "at-start",
         }
     }
 }
@@ -130,13 +138,13 @@ impl SystemResolution {
         note: None,
     };
 
-    /// The word the picker's fourth row selects its label by: `light`, `dark`, `not-said`,
-    /// `unavailable`.
+    /// The word the picker's fourth row selects its label by: `light`, `dark` or `not-said`. The *at start*
+    /// note is a line on the board, not a state of the row: the row says what is in force.
     pub const fn state_name(self) -> &'static str {
         match (self.note, self.theme) {
-            (Some(note), _) => note.config_name(),
-            (None, BuiltInTheme::Light) => "light",
-            (None, _) => "dark",
+            (Some(SystemNote::NotSaid), _) => "not-said",
+            (_, BuiltInTheme::Light) => "light",
+            (_, _) => "dark",
         }
     }
 }
@@ -147,9 +155,9 @@ pub const fn resolve_system_theme(
     answer: SystemAnswer,
 ) -> SystemResolution {
     match (platform, answer) {
-        (SystemPlatform::MacOs, _) => SystemResolution {
+        (_, SystemAnswer::NotSaid) => SystemResolution {
             theme: BuiltInTheme::Dark,
-            note: Some(SystemNote::Unavailable),
+            note: Some(SystemNote::NotSaid),
         },
         (SystemPlatform::Linux, SystemAnswer::Light) => SystemResolution {
             theme: BuiltInTheme::Light,
@@ -159,9 +167,13 @@ pub const fn resolve_system_theme(
             theme: BuiltInTheme::Dark,
             note: None,
         },
-        (SystemPlatform::Linux, SystemAnswer::NotSaid) => SystemResolution {
+        (SystemPlatform::MacOs, SystemAnswer::Light) => SystemResolution {
+            theme: BuiltInTheme::Light,
+            note: Some(SystemNote::AtStart),
+        },
+        (SystemPlatform::MacOs, SystemAnswer::Dark) => SystemResolution {
             theme: BuiltInTheme::Dark,
-            note: Some(SystemNote::NotSaid),
+            note: Some(SystemNote::AtStart),
         },
     }
 }

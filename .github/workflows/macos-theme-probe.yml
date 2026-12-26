@@ -1,0 +1,68 @@
+# RFC-083 T4 (reviews 766 and 768): the macOS appearance probe, **its own workflow.** It measures what `iced`
+# does on macOS when the system's light or dark setting is read at startup and when it changes, for a program
+# whose theme function returns a `Theme` and one whose returns none (`crates/tekstide/examples/t4_probe.rs`,
+# `rfcs/handoffs/t4-macos-probe.sh`). Verification scaffolding for `iced`'s and `winit`'s releases, so a
+# dependency update is what must re-run it: **it runs on a push to `main` that changes `Cargo.lock`, the probe,
+# the driver or this file, and by hand (`workflow_dispatch`)**, and not on every push, so it does not take a
+# scarce macOS runner each time. It is **advisory**: it gates nothing until the reviewer says so.
+
+name: macos-theme-probe
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - crates/tekstide/examples/t4_probe.rs
+      - rfcs/handoffs/t4-macos-probe.sh
+      - .github/workflows/macos-theme-probe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-theme-probe:
+    # RFC-083 T4, slice B (review 766): **advisory.** It measures whether `iced`'s `theme_changes()` fires
+    # on macOS when the system's appearance goes from light to dark, for a program whose theme function
+    # returns a `Theme` (`some`, as Tekstide's does) and for one that returns none (`none`). The reading in
+    # `rfcs/handoffs/083-t4-spike.md` (Question 7) says `some` shows no change and `none` shows one; this job
+    # is the experiment. It is verification scaffolding, not product (`crates/tekstide/examples/t4_probe.rs`
+    # says what it checks and why it is kept), and **it must not gate anything until the reviewer says so**:
+    # `continue-on-error: true` makes a red or a refused permission here a result, not a failed run. It
+    # changes the runner's appearance and puts it back to light, which is why it is its own job on a
+    # disposable runner and not a step of `macos-measurement`.
+    runs-on: macos-latest
+    continue-on-error: true
+    # The ordinary run is a build (~2 minutes) and two probe runs of about 30 seconds each; the script bounds
+    # every command that could wait for a permission prompt.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install Rust (rustup's own update path)
+        run: |
+          set -euo pipefail
+          rustup update stable
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: cargo build -p tekstide --example t4_probe
+        run: cargo build -p tekstide --example t4_probe
+
+      - name: Probe the appearance change (some, none)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rfcs/handoffs/t4-macos-probe.sh target/debug/examples/t4_probe t4-probe-evidence
+          cat t4-probe-evidence/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the probe's logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-t4-probe
+          path: t4-probe-evidence/
+          if-no-files-found: ignore
+          retention-days: 14

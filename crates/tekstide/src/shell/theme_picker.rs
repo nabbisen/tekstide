@@ -249,9 +249,9 @@ pub(super) fn row_text(catalog: &Catalog, theme: BuiltInTheme, in_use: bool) -> 
     }
 }
 
-/// **RFC-083 T4: the fourth row**, which follows the system. Its label says what it is now: `light`,
-/// `dark`, `not-said` (the system has not said, so dark) or `unavailable` (macOS cannot follow yet, so
-/// dark). `(in use)` follows it when `[theme] base` is `"system"`.
+/// **RFC-083 T4: the fourth row**, which follows the system. Its label says what it is now: `light`, `dark`
+/// or `not-said` (the system has not said, so dark). `(in use)` follows it when `[theme] base` is
+/// `"system"`.
 pub(super) fn system_row_text(
     catalog: &Catalog,
     system: &system_theme::SystemThemeState,
