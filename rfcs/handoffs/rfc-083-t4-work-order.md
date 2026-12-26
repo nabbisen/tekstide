@@ -340,6 +340,51 @@ red on the `mode()` test. The macOS probe's `own` variant shows the effect on a 
 - **The headless screenshots, before and after, compared pixel for pixel** for the three themes:
   the window, one dialog, and the terminal. No pixel may change.
 
+## Slice E, round 2 (769): a stale answer after unpinning on macOS, added 2026-12-27
+
+**Why, by reading.** `winit` 0.30.13, `platform_impl/macos/window_delegate.rs`, from line 446:
+- the `effectiveAppearance` observer returns early while the window's appearance is set, which is
+  what pinning means;
+- after an unpin, it sends `ThemeChanged` only if the old appearance and the new one differ.
+
+`iced`'s cached `system_theme` is changed only by that event.
+
+**The case this predicts:**
+1. Tekstide runs under `"dark"`, so it is pinned dark, and the system is light. The cache says
+   light.
+2. The system goes dark while pinned. No event arrives, so the cache still says light.
+3. **The picker's fourth row says "light, now", which is false.**
+4. Choosing it unpins the window: dark, then the system's dark. They are equal, so no event comes.
+   **Tekstide shows light while the system is dark, with no line,** until the next change or start.
+
+### Step 1: measure
+
+The probe's `own` variant gains a mode that can change while it runs: `T4_PROBE_THEME=own-pinned`.
+1. Start pinned **dark**, with the system light.
+2. Switch the system to dark with `osascript`.
+3. After 3 s, switch the program's mode to `None`.
+4. Log every `theme_changes()` line for 10 s, then ask `system::theme()`.
+
+**The reading predicts no line, and `Light` from `system::theme()`.** Report it under a dated
+heading.
+
+### Step 2, only if step 1 confirms it: never pin on macOS
+
+- **On macOS, `AppTheme`'s `mode()` is `Mode::None` under every theme.** The window is never
+  pinned there, so `iced` always hears the system. The fourth row and a later choice of `"system"`
+  are then always current.
+- **Linux is unchanged.** `mundy` reports every change whatever the window's mode.
+- **The cost:** under a theme chosen by name, on macOS, the window's title bar follows the system,
+  not the theme. That carries no fact a user needs. A false "now" does, so the cost is taken.
+
+**Tests:**
+- `mode()` on macOS is `None` under each of the four choices. Linux is as today.
+- Run the probe again: a variant `own-pinned` that never pins (`None` throughout) shows the change.
+
+**Ablation:** macOS pins under a theme by name again. It must go red on the macOS `mode()` test.
+
+**The book, for me:** the title bar's behavior on macOS. Give me the facts.
+
 ## Evidence, for each slice
 
 - the changed files;

@@ -151,14 +151,13 @@ the Project Board says so. The theme also sets the terminal's colors: see *The t
 
 **`base = "system"` follows your system's light or dark setting.** It is not a fourth theme: it
 chooses dark or light, and everything on this page then works as if you had written that one.
-- **A change while Tekstide runs is followed at once,** and nothing is written to this file.
+- **A change while Tekstide runs is followed at once,** on Linux and on macOS, and nothing is
+  written to this file.
 - **High contrast is never chosen by the system.** Write `"high-contrast"` to have it.
 - **When the system has not said,** dark is in force, and the Project Board says: *"theme.base is
   "system", and the system has not said whether it prefers light or dark, so the dark theme is in
   force."* On Linux the setting comes from the desktop portal, so a desktop without one, or one set
   to no preference, has not said.
-- **On macOS, the setting is read when Tekstide starts.** A change while it runs takes effect the
-  next time it starts, and the Project Board says so.
 
 A color is `#` and six hex digits (`#RRGGBB`; eight for the scrim, `#RRGGBBAA`). Nothing else —
 no color names, no `rgb()`.

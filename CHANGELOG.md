@@ -30,9 +30,7 @@ Earlier releases stay as they shipped.
     pairs are hard to read.
   - **`base = "system"` follows your system's light or dark setting,** at once while Tekstide
     runs, without writing the file. It chooses dark or light, never high contrast. When the system
-    has not said, dark is in force and the board says so. **On macOS, the setting is read when
-    Tekstide starts,** and a change while it runs takes effect at the next start; the board says
-    so.
+    has not said, dark is in force and the board says so. Linux and macOS alike.
   - **The first frame is already the right theme.** Tekstide remembers the system's last answer in
     a new state file, `system-theme.json`, one word, so a light system no longer opens with a flash
     of dark. It is used only under `"system"`, and a problem with it costs that one frame and
