@@ -10,7 +10,11 @@
 //! pair of runs that tests that reading:
 //!
 //! - `T4_PROBE_THEME=some`: the theme function returns `Some(Theme)` (what Tekstide does);
-//! - `T4_PROBE_THEME=none`: it returns `None`.
+//! - `T4_PROBE_THEME=none`: it returns `None`;
+//! - `T4_PROBE_THEME=own`: the program's theme is **its own type** (`OwnTheme`, in place of `iced::Theme`),
+//!   whose `theme::Base::mode()` returns `Mode::None`, and the function returns `Some(OwnTheme)`. It has the
+//!   `Catalog` traits of the two widgets the probe draws (`container`, `text`). Review 769 (RFC-083 T4,
+//!   slice E, step 1): does an unpinned window of this kind hear the system, as `none` did?
 //!
 //! **Its answer depends on `iced`'s and `winit`'s releases**, so it is kept to be run again when either
 //! moves, not only once.
@@ -26,7 +30,7 @@
 //! shows it.
 //!
 //! Environment:
-//! - `T4_PROBE_THEME` = `some` (the default) or `none`; any other value is refused, exit code 2;
+//! - `T4_PROBE_THEME` = `some` (the default), `none` or `own`; any other value is refused, exit code 2;
 //! - `T4_PROBE_SECS` (default 12): how long to run before exiting.
 
 use iced::widget::{container, text};
@@ -38,8 +42,32 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static START: OnceLock<Instant> = OnceLock::new();
 
-/// `true` when the theme function returns `Some(Theme)` (`T4_PROBE_THEME=some`), `false` for `None`.
-static RETURNS_A_THEME: OnceLock<bool> = OnceLock::new();
+/// Which of the three variants this run is (`T4_PROBE_THEME`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Variant {
+    /// The theme function returns `Some(iced::Theme)`.
+    Some,
+    /// It returns `None`.
+    None,
+    /// The program's theme is `OwnTheme`, whose mode is `Mode::None`; the function returns `Some(OwnTheme)`.
+    Own,
+}
+
+impl Variant {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Some => "some",
+            Self::None => "none",
+            Self::Own => "own",
+        }
+    }
+}
+
+static VARIANT: OnceLock<Variant> = OnceLock::new();
+
+fn variant() -> Variant {
+    VARIANT.get().copied().unwrap_or(Variant::Some)
+}
 
 fn wall_us() -> u128 {
     SystemTime::now()
@@ -79,8 +107,7 @@ struct State {
 }
 
 fn boot() -> (State, Task<Message>) {
-    let variant = if returns_a_theme() { "some" } else { "none" };
-    stamp("boot", &format!("T4_PROBE_THEME={variant}"));
+    stamp("boot", &format!("T4_PROBE_THEME={}", variant().name()));
     let secs = std::env::var("T4_PROBE_SECS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
@@ -118,7 +145,8 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
     }
 }
 
-fn view(state: &State) -> Element<'_, Message> {
+/// What both views share: the probe's two stamps, and the colors for the last mode told.
+fn paint(state: &State) -> (Color, Color) {
     if !state.seen_first_view.get() {
         state.seen_first_view.set(true);
         stamp("first-view", &format!("{:?}", state.shown));
@@ -127,11 +155,16 @@ fn view(state: &State) -> Element<'_, Message> {
         state.last_viewed.set(Some(state.shown));
         stamp("view-for-mode", &format!("{:?}", state.shown));
     }
-    let (background, foreground) = match state.shown {
+    match state.shown {
         theme::Mode::None => (Color::from_rgb8(0x80, 0x80, 0x80), Color::BLACK),
         theme::Mode::Light => (Color::WHITE, Color::BLACK),
         theme::Mode::Dark => (Color::BLACK, Color::WHITE),
-    };
+    }
+}
+
+/// The view of `some` and `none`, over `iced::Theme`.
+fn view(state: &State) -> Element<'_, Message> {
+    let (background, foreground) = paint(state);
     container(
         text(format!("t4 probe: {:?}", state.shown))
             .size(48)
@@ -145,6 +178,22 @@ fn view(state: &State) -> Element<'_, Message> {
     .into()
 }
 
+/// The view of `own`, over `OwnTheme`: the same widgets, with their `Catalog`s from `OwnTheme`.
+fn view_own(state: &State) -> Element<'_, Message, OwnTheme> {
+    let (background, foreground) = paint(state);
+    container(
+        text(format!("t4 probe: {:?}", state.shown))
+            .size(48)
+            .color(foreground),
+    )
+    .center(Length::Fill)
+    .style(move |_theme: &OwnTheme| container::Style {
+        background: Some(background.into()),
+        ..container::Style::default()
+    })
+    .into()
+}
+
 fn subscription(_state: &State) -> Subscription<Message> {
     Subscription::batch([
         iced::system::theme_changes().map(Message::Changed),
@@ -152,31 +201,94 @@ fn subscription(_state: &State) -> Subscription<Message> {
     ])
 }
 
-fn returns_a_theme() -> bool {
-    RETURNS_A_THEME.get().copied().unwrap_or(true)
-}
-
 /// As Tekstide does with `some`: a `Theme` is always returned (here the dark one), so the window's own mode
 /// is the program's, and the system's reading is only what `system::theme()` says. With `none` no theme is
 /// returned, so `iced` gives the window no appearance of its own.
 fn app_theme(_state: &State) -> Option<Theme> {
-    returns_a_theme().then_some(Theme::Dark)
+    (variant() == Variant::Some).then_some(Theme::Dark)
+}
+
+/// **The `own` variant's theme type** (review 769). It has no palette, no mode: `mode()` is `Mode::None`, so
+/// `iced_winit` (`window/state.rs`, `conversion::window_theme`) gives the window no appearance of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OwnTheme;
+
+impl theme::Base for OwnTheme {
+    fn default(_preference: theme::Mode) -> Self {
+        Self
+    }
+
+    fn mode(&self) -> theme::Mode {
+        theme::Mode::None
+    }
+
+    fn base(&self) -> theme::Style {
+        theme::Style {
+            background_color: Color::from_rgb8(0x80, 0x80, 0x80),
+            text_color: Color::BLACK,
+        }
+    }
+
+    fn palette(&self) -> Option<theme::Palette> {
+        None
+    }
+
+    fn name(&self) -> &str {
+        "t4-probe-own"
+    }
+}
+
+impl container::Catalog for OwnTheme {
+    type Class<'a> = container::StyleFn<'a, Self>;
+
+    fn default<'a>() -> Self::Class<'a> {
+        Box::new(|_theme| container::Style::default())
+    }
+
+    fn style(&self, class: &Self::Class<'_>) -> container::Style {
+        class(self)
+    }
+}
+
+impl text::Catalog for OwnTheme {
+    type Class<'a> = text::StyleFn<'a, Self>;
+
+    fn default<'a>() -> Self::Class<'a> {
+        Box::new(|_theme| text::Style::default())
+    }
+
+    fn style(&self, class: &Self::Class<'_>) -> text::Style {
+        class(self)
+    }
+}
+
+/// The `own` variant returns its own theme, whose mode is `Mode::None`.
+fn own_theme(_state: &State) -> Option<OwnTheme> {
+    Some(OwnTheme)
 }
 
 fn main() -> iced::Result {
     START.get_or_init(Instant::now);
-    let returns_a_theme = match std::env::var("T4_PROBE_THEME").as_deref() {
-        Err(_) | Ok("some") => true,
-        Ok("none") => false,
+    let chosen = match std::env::var("T4_PROBE_THEME").as_deref() {
+        Err(_) | Ok("some") => Variant::Some,
+        Ok("none") => Variant::None,
+        Ok("own") => Variant::Own,
         Ok(other) => {
-            eprintln!("T4_PROBE_THEME must be `some` or `none`, not `{other}`");
+            eprintln!("T4_PROBE_THEME must be `some`, `none` or `own`, not `{other}`");
             std::process::exit(2);
         }
     };
-    let _ = RETURNS_A_THEME.set(returns_a_theme);
+    let _ = VARIANT.set(chosen);
     stamp("main", "");
-    iced::application(boot, update, view)
-        .subscription(subscription)
-        .theme(app_theme)
-        .run()
+    if chosen == Variant::Own {
+        iced::application(boot, update, view_own)
+            .subscription(subscription)
+            .theme(own_theme)
+            .run()
+    } else {
+        iced::application(boot, update, view)
+            .subscription(subscription)
+            .theme(app_theme)
+            .run()
+    }
 }

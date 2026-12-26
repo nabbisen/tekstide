@@ -7,7 +7,10 @@
 # `system::theme_changes()` fires when the macOS appearance goes from light to dark while the program's
 # theme function returns a `Theme` (`some`, what Tekstide does) and while it returns none (`none`).
 #
-# For each of `some` and `none`:
+# A third variant, `own` (review 769, slice E step 1): the program's theme is its own type whose `mode()` is
+# `Mode::None`, and the function returns `Some` of it. It is run exactly as `none` is.
+#
+# For each of `some`, `none` and `own`:
 #   1. start light: `defaults delete -g AppleInterfaceStyle` and `osascript` `set dark mode to false`, then
 #      read both the stored value and the live one (`get dark mode`) and say them;
 #   2. start the probe and read the startup mode from its first `system::theme()` line;
@@ -18,7 +21,7 @@
 #      wait up to 10 s again;
 #   5. say which method worked (`defaults`, `osascript` or `neither`) and after how many milliseconds.
 #
-# A third case, `some-dark` (review 768): the `some` probe **started with the live mode dark**. It must read
+# A further case, `some-dark` (review 768): the `some` probe **started with the live mode dark**. It must read
 # `Dark` at startup; that measures the *at start* claim in the direction the first two did not. It switches
 # nothing and says whether the startup read was `Dark`.
 #
@@ -127,9 +130,14 @@ snap() { bounded 15 screencapture -x "$OUT/$1.png"; }
 } >"$OUT/environment.txt" 2>&1
 cat "$OUT/environment.txt"
 
-for VARIANT in some none; do
+for VARIANT in some none own; do
   LOG="$OUT/probe-$VARIANT.log"
-  note "== variant: $VARIANT (the theme function returns $([ "$VARIANT" = some ] && echo 'Some(Theme)' || echo None))"
+  case "$VARIANT" in
+    some) WHAT='the theme function returns Some(Theme)' ;;
+    none) WHAT='the theme function returns None' ;;
+    own) WHAT='the program has its own theme type, whose mode() is Mode::None' ;;
+  esac
+  note "== variant: $VARIANT ($WHAT)"
   make_light
   note "start: appearance=$(appearance)"
 
@@ -238,7 +246,7 @@ make_light
 note "== end: appearance put back to $(appearance)"
 
 # The probes' own output goes into the job's log too, so it can be read without fetching the artifact.
-for VARIANT in some none some-dark; do
+for VARIANT in some none own some-dark; do
   echo "----- probe-$VARIANT.log -----"
   cat "$OUT/probe-$VARIANT.log" 2>/dev/null
 done
@@ -250,6 +258,6 @@ done
   grep -E '^(variant=|== variant)' "$SUMMARY"
   echo '```'
   echo
-  echo 'The reading is confirmed if `some` shows no change and `none` shows one.'
+  echo 'The reading is confirmed if `some` shows no change and `none` shows one; `own` shows whether a program theme of mode None hears it as `none` does.'
 } >"$OUT/summary.md"
 exit 0
