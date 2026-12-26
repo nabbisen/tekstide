@@ -290,3 +290,22 @@ its features have not changed.
 **Not measured:** a run on another macOS version (the runner image is whatever `macos-latest` is on the day), the **presented frame** after a change (only the `theme_changes()` line and the probe's own `view`), the switch from dark to light, a **manual** switch through System Settings (the job switches by `osascript`, which goes through System Events), a window that exists while the appearance is changed by "Auto" at sunset, and **timing** beyond the two figures above (230 ms and 386 ms from the call to the line, on a loaded runner).
 
 **On Linux** the same probe, run in a nested niri with the fake portal (light, then dark after 3 s), shows `theme_changes() Dark` after the change in **both** variants, as expected (nothing there forces the window's appearance): `.git-exclude/release-evidence/t4-767/logs/smoke-some.probe.log`, `smoke-none.probe.log`. A value other than `some` or `none` exits with code 2 (`smoke-bogus.log`).
+
+## 2026-12-26: macOS, the program's own theme type (review 769)
+
+**Report only.** The probe's third variant, `own` (`crates/tekstide/examples/t4_probe.rs`, `T4_PROBE_THEME=own`): the program's theme is its own type, `OwnTheme`, in place of `iced::Theme`. Its `theme::Base::mode()` returns `Mode::None`; the theme function returns `Some(OwnTheme)`; it has the `Catalog` traits of the two widgets the probe draws, `container` and `text`. The driver (`rfcs/handoffs/t4-macos-probe.sh`) runs it exactly as it runs `none`.
+
+**Result: `own` hears the change, as `none` does.** On `macos-latest` (macOS 26.7.3), workflow `macos-theme-probe`, run 51919855147, job 160524302219, sha `6afe7464`:
+
+| variant (the program's theme) | startup `system::theme()` | `defaults write` | `osascript` |
+|---|---|---|---|
+| `some` (`Some(iced::Theme)`) | `Light` | no line in 10 s | no line in 10 s |
+| `none` (`None`) | `Light` | no line in 10 s | `theme_changes() Dark`, 313 ms after the call |
+| **`own`** (`Some(OwnTheme)`, `mode()` is `Mode::None`) | `Light` | no line in 10 s | **`theme_changes() Dark`, 414 ms after the call** |
+| `some-dark` (`some`, started with the live mode dark) | `Dark` | not switched | not switched |
+
+`probe-own.log`, from the job's log: `first-view None`, then `theme_changes() Light` (537 ms, before the reply, as in the other variants), `system::theme() Light` (868 ms), and after the switch **`theme_changes() Dark`** at 27124 ms, with `view-for-mode Dark` 0.15 ms after it: the program redrew for the new mode.
+
+**What this does not show:** a program whose theme *changes from a pinned one to `Mode::None` while running* (the probe's `own` is `Mode::None` from the start); the colors Tekstide would draw; another macOS version. Step 2 of slice E has to measure the first on the real application.
+
+**On Linux** the same variant, in a nested niri with the fake portal (light, then dark after 3 s), shows `theme_changes() Dark` after the change (`.git-exclude/release-evidence/t4-767/logs/smoke769-own.probe.log`).
