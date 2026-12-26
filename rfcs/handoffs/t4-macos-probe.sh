@@ -202,6 +202,12 @@ done
 make_light
 note "== end: appearance put back to $(appearance)"
 
+# The probes' own output goes into the job's log too, so it can be read without fetching the artifact.
+for VARIANT in some none; do
+  echo "----- probe-$VARIANT.log -----"
+  cat "$OUT/probe-$VARIANT.log" 2>/dev/null
+done
+
 {
   echo '### RFC-083 T4 macOS probe (advisory)'
   echo
