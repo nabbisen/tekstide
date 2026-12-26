@@ -258,3 +258,35 @@ its features have not changed.
 `logs/` (every case's `*.probe.log`, `*.fake.log`, `*.monitor.log`, `*.case.txt`; `series-*.log`;
 `q5-real-busctl.txt`, `q6.*`, `probe-sha256.txt`), `shots/`. The scripts that drove them are
 `.git-exclude/tmp/review-756/t764-*.sh`.
+
+## 2026-12-26: macOS measured (review 766)
+
+**Report only; the macOS design is the reviewer's.** The probe is `crates/tekstide/examples/t4_probe.rs` (`T4_PROBE_THEME=some|none`), driven by `rfcs/handoffs/t4-macos-probe.sh` in the advisory CI job `macos-theme-probe` (`continue-on-error: true`, on `macos-latest`: macOS 26.7.3, build 25G342, `iced` 0.14 over `winit` 0.30). For each variant the job starts light, reads the startup mode, switches to dark by `defaults write -g AppleInterfaceStyle Dark`, waits up to 10 s for a `theme_changes()` line, and if there is none puts the appearance back to light and tries `osascript` (`set dark mode to true`), waiting up to 10 s again. Each run's logs are the job log and the artifact `macos-t4-probe` (kept 14 days).
+
+**Result: the reading of Question 7 is confirmed.**
+
+| variant (the theme function returns) | startup `system::theme()` | `defaults write` | `osascript` |
+|---|---|---|---|
+| `some` (`Some(Theme)`, as Tekstide does) | `Light` | no `theme_changes()` line in 10 s | **no line in 10 s** |
+| `none` (`None`) | `Light` | no line in 10 s | **`theme_changes() Dark`, 230 ms after the call** |
+
+**Three runs, the same result in the last two** (the first has a defect of the driver, below):
+
+| run | sha | `ci` run / job | `some` | `none` |
+|---|---|---|---|---|
+| 1 | `dc410cf4` | 51875142010 / 160381226474 | Light; neither method showed a line | **started Dark** (see below), so its "no line" says nothing |
+| 2 | `88a0d651` | 51877437220 / 160388613344 | Light; neither | Light; `defaults`: no; **`osascript`: Dark after 386 ms** |
+| 3 | `8be89924` | 51879493696 / 160395279472 | Light; neither | Light; `defaults`: no; **`osascript`: Dark after 230 ms** |
+
+**Which method worked: `osascript`, and only for `none`.** `defaults write -g AppleInterfaceStyle Dark` changed what `defaults read` says (`Dark`) but **not the live mode** (`osascript`'s `get dark mode` still said `false` right after it), and neither variant saw a change from it. `osascript` was not refused or blocked on the runner (exit 0, no permission prompt, no timeout), and it changed the live mode (`get dark mode` said `true`).
+
+**What the raw logs of run 3 show** (`probe-some.log`, `probe-none.log`, printed in the job's log):
+- **At startup, on macOS, `theme_changes()` fires once before the `system::theme()` reply, with `Light`, in both variants** (`some`: 3408 ms, reply 3549 ms; `none`: 352 ms, reply 629 ms). The first view is built with `None` before either. (On Linux the same two lines are `None`, then `Light`, and they come together, then the reply.)
+- **`system::theme()` says `Light` in `some` too**, though the program returned `Theme::Dark` and `iced` forces the window's appearance to the program's: the startup read is not the forced one.
+- **`some` after the switch:** nothing, for the 10 s of each method, while the live mode was `true` (the second method) and for the rest of the variant. **`none` after the switch:** `theme_changes() Dark` and a view for `Dark`.
+
+**The defect in run 1, fixed in `88a0d651`:** after the `some` variant, the driver put the appearance back to light by deleting the stored value, which does not change the live one, so `none` **started Dark** (`system::theme() Dark`) and the switch to dark was no change. The driver now sets the live mode with `osascript` as well and reports both the stored and the live mode at every step. Runs 2 and 3 start both variants with `stored=unset(light) live_dark=false`.
+
+**Not measured:** a run on another macOS version (the runner image is whatever `macos-latest` is on the day), the **presented frame** after a change (only the `theme_changes()` line and the probe's own `view`), the switch from dark to light, a **manual** switch through System Settings (the job switches by `osascript`, which goes through System Events), a window that exists while the appearance is changed by "Auto" at sunset, and **timing** beyond the two figures above (230 ms and 386 ms from the call to the line, on a loaded runner).
+
+**On Linux** the same probe, run in a nested niri with the fake portal (light, then dark after 3 s), shows `theme_changes() Dark` after the change in **both** variants, as expected (nothing there forces the window's appearance): `.git-exclude/release-evidence/t4-767/logs/smoke-some.probe.log`, `smoke-none.probe.log`. A value other than `some` or `none` exits with code 2 (`smoke-bogus.log`).
