@@ -309,3 +309,20 @@ its features have not changed.
 **What this does not show:** a program whose theme *changes from a pinned one to `Mode::None` while running* (the probe's `own` is `Mode::None` from the start); the colors Tekstide would draw; another macOS version. Step 2 of slice E has to measure the first on the real application.
 
 **On Linux** the same variant, in a nested niri with the fake portal (light, then dark after 3 s), shows `theme_changes() Dark` after the change (`.git-exclude/release-evidence/t4-767/logs/smoke769-own.probe.log`).
+
+## 2026-12-27: macOS, a window unpinned after the system changed to its mode (review 769, round 2)
+
+**Report only.** The probe's variants `own-pinned` and `own-unpinned` (`crates/tekstide/examples/t4_probe.rs`, `T4_PROBE_THEME=own-pinned|own-unpinned`; the driver is `rfcs/handoffs/t4-macos-probe.sh`). Both use `OwnTheme`, whose mode is now a field. In `own-pinned` the mode is **dark** from the start (the window is pinned) and becomes `Mode::None` when a file appears; `own-unpinned` is `Mode::None` throughout, the control. The driver starts both with the live mode light, switches the system to dark with `osascript`, waits 3 s, creates the file, and for 13 s after it records every `theme_changes()` line. Ten seconds after the file the probe asks `system::theme()` once more. On `macos-latest` (macOS 26.7.3), workflow `macos-theme-probe`, run 52013061354, job 160819701489, sha `3232be2e`.
+
+**Result: the reading is confirmed.** After the unpin `iced`'s answer is stale, and no event corrects it.
+
+| variant | startup `system::theme()` | `theme_changes()` in the 3 s after the switch to dark | in the 13 s after the unpin | `system::theme()` 10 s after the unpin | live mode at the end (`osascript`) |
+|---|---|---|---|---|---|
+| **`own-pinned`** (dark, then `None`) | `Light` | **none** | **none** | **`Light`** | dark (`true`) |
+| `own-unpinned` (`None` throughout) | `Light` | `Dark` | none | `Dark` | dark (`true`) |
+
+`probe-own-pinned.log`, from the job's log: `first-view None`, `theme_changes() Light` (280 ms, before the reply, as in every variant), `system::theme() Light` (295 ms), `unpin program mode now None` (8236 ms), `system::theme() 10s-after-unpin Light` (18254 ms). **There is no other `theme_changes()` line in the run.** `probe-own-unpinned.log`: the same start, `theme_changes() Dark` at 4661 ms (the change, heard), `unpin` at 8570 ms, `system::theme() 10s-after-unpin Dark`.
+
+**What this does not show:** the real application (the probe's window is not Tekstide's); a window pinned to **light** with the system going light from dark (the other direction, by the same reading); another macOS version.
+
+**On Linux** the same two variants, in a nested niri with the fake portal (light, then dark after 3 s; the file after 7 s), show `theme_changes() Dark` at 3009 ms in **both** and `system::theme() 10s-after-unpin Dark` in both (`mundy` reports every change whatever the window's mode): `.git-exclude/release-evidence/t4-767/logs/smoke769r2-own-pinned.probe.log`, `smoke769r2-own-unpinned.probe.log`.

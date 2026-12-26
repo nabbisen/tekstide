@@ -2052,17 +2052,31 @@ impl State {
     /// RFC-083 T0 slice B: `main.rs`'s `.theme(shell::State::iced_theme)`. The theme is built from the
     /// roles in force, so a reload that changes them changes it too.
     ///
-    /// **RFC-083 T4, slice E (review 769): its mode.** Under a theme by name the mode is the roles' own
-    /// (`Light` or `Dark`), so `iced` pins the window to it, as it always has. **Under `base = "system"`
-    /// it is `Mode::None`**: the window is left unpinned, so the system's change of setting reaches the
-    /// program on macOS too. The colors drawn are the resolved theme's either way.
+    /// **RFC-083 T4, slice E (review 769): its mode.** Under a theme by name **on Linux** the mode is the
+    /// roles' own (`Light` or `Dark`), so `iced` pins the window to it, as it always has. **Under
+    /// `base = "system"` it is `Mode::None`**: the window is left unpinned, so the system's change of
+    /// setting reaches the program on macOS too. **Round 2: on macOS it is `Mode::None` under every theme**
+    /// (see `pins_the_window`). The colors drawn are the resolved theme's either way.
     pub fn iced_theme(&self) -> crate::theme::AppTheme {
-        let mode = if self.configuration.follows_the_system() {
-            iced::theme::Mode::None
-        } else {
+        let mode = if self.pins_the_window() {
             self.theme.named_mode()
+        } else {
+            iced::theme::Mode::None
         };
         self.theme.iced_theme(mode)
+    }
+
+    /// **RFC-083 T4, slice E, round 2 (review 769): whether the window is pinned to the theme's mode.**
+    /// Only on Linux, and only under a theme by name. **Never on macOS.** There `winit` ignores the
+    /// system's change while the window is pinned and, once it is unpinned, sends no event when the system
+    /// is by then in the pinned mode, so `iced`'s cached answer stays stale: the picker's *now* line would
+    /// be false, and choosing `"system"` would show the wrong theme with no line (measured in the job
+    /// `macos-theme-probe`, `rfcs/handoffs/083-t4-spike.md`). A window never pinned on macOS always hears
+    /// the system. The cost: under a theme by name there, the title bar follows the system, not the theme.
+    /// Linux needs none of it: `mundy` reports every change whatever the window's mode.
+    fn pins_the_window(&self) -> bool {
+        self.configuration.system_theme.platform == tekstide_core::config::SystemPlatform::Linux
+            && !self.configuration.follows_the_system()
     }
 
     /// Whether `content_area` should substitute the synthetic

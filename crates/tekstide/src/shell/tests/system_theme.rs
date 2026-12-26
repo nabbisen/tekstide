@@ -804,8 +804,9 @@ fn the_remembered_mode_works_on_macos_for_both_words() {
 /// **What `iced` pins the window to** is `theme::Base::mode()` of the theme the application returns:
 /// **`Mode::None` under `base = "system"`** (the window is left unpinned, so a change of the system's
 /// setting is heard on macOS as on Linux) in every state of the answer; under a theme by name,
-/// `Light` or `Dark` from the theme in force, as before. The colors drawn are the resolved theme's
-/// either way. Ablated by returning the resolved mode under `"system"`.
+/// `Light` or `Dark` from the theme in force, as before (on Linux: on macOS the mode is `None` under every
+/// choice, the test below). The colors drawn are the resolved theme's either way. Ablated by returning
+/// the resolved mode under `"system"`.
 #[test]
 fn the_windows_mode_is_none_under_system_and_the_themes_own_under_a_name() {
     let mode = |state: &State| iced::theme::Base::mode(&state.iced_theme());
@@ -819,10 +820,6 @@ fn the_windows_mode_is_none_under_system_and_the_themes_own_under_a_name() {
     assert_eq!(mode(&system), Mode::None, "system, a change to Dark");
     assert_in_force(&system, BuiltInTheme::Dark, "system, a change to Dark");
 
-    let (mut macos, _home) = macos_state("mode-system-macos", SYSTEM);
-    reply(&mut macos, Mode::Light);
-    assert_eq!(mode(&macos), Mode::None, "system on macOS");
-
     for (word, expected) in [
         ("dark", Mode::Dark),
         ("light", Mode::Light),
@@ -834,4 +831,54 @@ fn the_windows_mode_is_none_under_system_and_the_themes_own_under_a_name() {
         );
         assert_eq!(mode(&named), expected, "{word}");
     }
+}
+
+/// RFC-083 T4, slice E, round 2 (review 769). **On macOS the window's mode is `Mode::None` under every
+/// choice**: `dark`, `light`, `high-contrast` and `system` (before the reply, after a `Light` reply, and
+/// after a change to `Dark`). The window is never pinned there, so `iced` always hears the system: a pinned
+/// window ignores the system's change to the pinned mode, and `winit` sends no event after the unpin
+/// (measured: `rfcs/handoffs/083-t4-spike.md`), which would make the picker's *now* line false. The colors
+/// drawn are still the resolved theme's. **On Linux** the mode is as before (the test above). Ablated by
+/// pinning on macOS again.
+#[test]
+fn on_macos_the_windows_mode_is_none_under_every_choice() {
+    let mode = |state: &State| iced::theme::Base::mode(&state.iced_theme());
+
+    for (word, theme) in [
+        ("dark", BuiltInTheme::Dark),
+        ("light", BuiltInTheme::Light),
+        ("high-contrast", BuiltInTheme::HighContrast),
+    ] {
+        let (named, _home) = macos_state(
+            &format!("mode-macos-{word}"),
+            &format!("[theme]\nbase = \"{word}\"\n"),
+        );
+        assert_eq!(mode(&named), Mode::None, "{word} on macOS");
+        assert_in_force(&named, theme, word);
+    }
+
+    let (mut system, _home) = macos_state("mode-macos-system", SYSTEM);
+    assert_eq!(
+        mode(&system),
+        Mode::None,
+        "system on macOS, before the reply"
+    );
+    reply(&mut system, Mode::Light);
+    assert_eq!(mode(&system), Mode::None, "system on macOS, a Light reply");
+    assert_in_force(
+        &system,
+        BuiltInTheme::Light,
+        "system on macOS, a Light reply",
+    );
+    changed(&mut system, Mode::Dark);
+    assert_eq!(
+        mode(&system),
+        Mode::None,
+        "system on macOS, a change to Dark"
+    );
+    assert_in_force(
+        &system,
+        BuiltInTheme::Dark,
+        "system on macOS, a change to Dark",
+    );
 }

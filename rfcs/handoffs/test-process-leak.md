@@ -5720,3 +5720,15 @@ The test the row above closed in `0.29.0` (a paired ratio against a reference wo
 `tekstide-core`, `root::explorer::hostile_tests`, `hostile_tests.rs:453`: *"100000 entries took 2.53x as long as 20000"* (its own bound is a ratio), in the full `tekstide-core` run of RFC-083 T4 slice C. **The run was heated:** `heat-guard.sh` reported 3 pauses, 30.5 s paused, peak **95.1 C**, `CROSSED 85 C: yes`, on a machine with other projects' cargo running. The slice touches no directory scanning (`system_theme_state.rs`, the shell's startup and the board's order of lines).
 
 **Cleared with no code change:** the same test alone, `cargo test -p tekstide-core --lib -- a_hundred_thousand_entry`: 2 passed (the test and its sibling), `CROSSED 85 C: no`. The class is the row's own (a load-sensitive timing ratio). Recorded as a datum; not fixed here, not disposed.
+
+## 2026-12-27 (review 769, round 2) -- the containment guard fired in `terminal_session_limit_headless_n_pane_wake_throughput_benchmark`, in a heated run
+
+`tekstide`, `shell::tests::terminal_session_limit_headless_n_pane_wake_throughput_benchmark`, `launch.rs:851`, in the full `tekstide` run of RFC-083 T4 slice E round 2 (a change to `State::iced_theme` and the probe). Verbatim: *"RunningTerminal::drop's own containment sequence for session 830513 finished, but a real re-enumeration afterward still found: Some([830513])."* The survivor equals the session id (the leader-not-yet-reaped shape of the Linux captures above), and the test's own diagnostic said: *"pid 830513: getsid=830513, matches session 830513 -- not a session escape; state='D', ppid=825472; gone within 250.479061ms"*. **The run was heated** (`heat-guard.sh`: 1 pause, 9.1 s, peak **89.6 C**, `CROSSED 85 C: yes`, other projects' cargo running); the three-pane line of the benchmark shows one 9.1 s `max_us` stall (`max_us=9135912`).
+
+**Cleared with no code change:** the next full `tekstide` run on the same tree: 978 passed, 0 failed. The change touches no terminal code. Class: the row's own (a load-sensitive re-enumeration). Recorded as a datum; not fixed here, not disposed.
+
+## 2026-12-27 (review 769, round 2) -- `backpressure_stalls_the_producer_and_resumes_with_no_byte_loss_across_the_stall`, one failure in a heated run
+
+`tekstide-core`, `runtime::terminal::reader::tests`, `tests.rs:725`: *"captured output should contain START/END markers"*, in the full `tekstide-core` run that followed (the `tekstide` run above was green). The captured text holds `START` and a long run of `a`, and the test's own drain loop ends at 10 s (`drain_started.elapsed() < Duration::from_secs(10)`) before the `END` marker came. **The run was heated:** 2 pauses, 45.7 s paused, peak **85.8 C**, other projects' cargo running. `tekstide-core` was not changed in this round.
+
+**Cleared with no code change:** the same test alone, `cargo test -p tekstide-core --lib -- backpressure_stalls_the_producer`: passed; the full `tekstide-core` run again: 1383 passed, 0 failed (11.01 s, peak 79.8 C, no pause). The class is a wall-clock bound on a pipe drain under load. Recorded as a datum; not fixed here, not disposed.

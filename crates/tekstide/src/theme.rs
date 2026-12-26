@@ -24,8 +24,9 @@
 //! **Why a type of our own, and what its mode is.** `iced` pins the window's appearance to the mode of
 //! the program's theme, and `iced::Theme` always has one, so the system's change was never heard
 //! (`rfcs/handoffs/083-t4-spike.md`, macOS). [`AppTheme::mode`] is `Light` or `Dark` under a theme by
-//! name (as today: from the luminance of its background) and `Mode::None` under `base = "system"`,
-//! which leaves the window unpinned.
+//! name **on Linux** (as today: from the luminance of its background) and `Mode::None` under
+//! `base = "system"` and **on macOS under every theme** (round 2: a window pinned there is deaf to a
+//! change to its own mode, and `iced`'s answer is stale after the unpin), which leaves the window unpinned.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
@@ -227,7 +228,8 @@ impl Theme {
 
     /// **The mode a theme by name has:** `Light` or `Dark` from the luminance of the background in
     /// force, which is the rule `iced::Theme::custom` applied (`is_dark`), so the window is pinned as
-    /// before. Under `base = "system"` the caller passes `Mode::None` instead (`State::iced_theme`).
+    /// before. Under `base = "system"`, and on macOS under every theme, the caller passes `Mode::None`
+    /// instead (`State::iced_theme`).
     pub fn named_mode(&self) -> iced::theme::Mode {
         if iced::theme::palette::is_dark(self.background) {
             iced::theme::Mode::Dark
@@ -252,9 +254,9 @@ impl Theme {
 /// **The application's theme: the roles, and a mode** (RFC-083 T4, slice E, review 769). This is the
 /// `Theme` parameter of every `iced` element, in place of `iced::Theme`.
 ///
-/// - [`Self::mode`] is what `iced` pins the window to: `Light` or `Dark` under a theme by name, and
-///   `Mode::None` under `base = "system"`, which leaves the window unpinned so a change of the
-///   system's setting reaches the program on macOS as it does on Linux.
+/// - [`Self::mode`] is what `iced` pins the window to: `Light` or `Dark` under a theme by name on Linux,
+///   and `Mode::None` under `base = "system"` and on macOS under every theme, which leaves the window
+///   unpinned so the system's setting always reaches the program, on macOS as on Linux.
 /// - Every widget's default style comes from the roles ([`Catalog`](iced::widget::button::Catalog) for
 ///   `text`, `button`, `container`, `scrollable` and `text_input`); an `iced` palette is not reachable.
 #[derive(Clone, Copy, Debug, PartialEq)]
