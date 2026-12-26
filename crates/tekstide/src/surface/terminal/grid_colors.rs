@@ -22,9 +22,10 @@ use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color as CellColor, NamedColor};
 
+use crate::theme::Element;
 use iced::widget::text::Span;
 use iced::widget::{column, container, rich_text};
-use iced::{Background, Border, Color, Element, Length};
+use iced::{Background, Border, Color, Length};
 use tekstide_core::config::{Colour, TerminalPalette};
 
 use super::TerminalPane;

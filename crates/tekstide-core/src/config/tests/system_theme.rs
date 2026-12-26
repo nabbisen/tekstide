@@ -88,15 +88,15 @@ fn the_resolution_gives_every_row_of_the_table_on_both_platforms() {
         resolve_system_theme(Linux, NotSaid),
         resolution(BuiltInTheme::Dark, Some(SystemNote::NotSaid))
     );
-    // RFC-083 T4 slice D (review 768): macOS reads the setting when Tekstide starts, so it says what the
-    // system said, with the *at start* line; and when the system said nothing it is *not said*, as on Linux.
+    // RFC-083 T4 slice E (review 769): macOS resolves as Linux does -- what the system said, with no line;
+    // and when it said nothing, *not said*. (Slice D had the *at start* line here.)
     assert_eq!(
         resolve_system_theme(MacOs, Light),
-        resolution(BuiltInTheme::Light, Some(SystemNote::AtStart))
+        resolution(BuiltInTheme::Light, None)
     );
     assert_eq!(
         resolve_system_theme(MacOs, Dark),
-        resolution(BuiltInTheme::Dark, Some(SystemNote::AtStart))
+        resolution(BuiltInTheme::Dark, None)
     );
     assert_eq!(
         resolve_system_theme(MacOs, NotSaid),
@@ -104,17 +104,16 @@ fn the_resolution_gives_every_row_of_the_table_on_both_platforms() {
     );
 }
 
-/// **No *unavailable* state remains.** The match has no wildcard, so a variant of that meaning coming back
-/// fails to compile here until it is dealt with; the words are the two the board and the row know.
+/// **No *unavailable* state remains, and no *at start* one.** The match has no wildcard, so a variant of
+/// either meaning coming back fails to compile here until it is dealt with; the one word is the one the
+/// board and the row know.
 #[test]
 fn no_unavailable_state_remains() {
-    for note in [SystemNote::NotSaid, SystemNote::AtStart] {
-        let word = match note {
-            SystemNote::NotSaid => "not-said",
-            SystemNote::AtStart => "at-start",
-        };
-        assert_eq!(note.config_name(), word);
-    }
+    let note = SystemNote::NotSaid;
+    let word = match note {
+        SystemNote::NotSaid => "not-said",
+    };
+    assert_eq!(note.config_name(), word);
     for platform in [SystemPlatform::Linux, SystemPlatform::MacOs] {
         for answer in [
             SystemAnswer::Light,

@@ -45,10 +45,11 @@
 //! own, exactly as a plain per-node lookup would produce with no special
 //! casing at all.
 
+use crate::theme::Element;
 use crate::theme::text;
+use iced::Length;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container};
-use iced::{Element, Length};
 
 use tekstide_core::project::root::{
     BrowseNode, BrowseNodeState, DirectoryBrowseScan, ExplorerFloorReason, ExplorerIgnoreRule,

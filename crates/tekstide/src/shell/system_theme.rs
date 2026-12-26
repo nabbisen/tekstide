@@ -188,9 +188,8 @@ pub(super) fn remember(state: &mut State) {
     }
 }
 
-/// The board's line about what `"system"` resolved to: *not said* (the system gave nothing, so dark) or, on
-/// macOS, *at start* (a change takes effect the next time Tekstide starts); `None` when the choice is a theme
-/// by name, before the reply, or on Linux when the system said.
+/// The board's line about what `"system"` resolved to: *not said* (the system gave nothing, so dark); `None`
+/// when the choice is a theme by name, before the reply, or when the system said (on either platform).
 pub(super) fn board_line(state: &State) -> Option<String> {
     let store = state.configuration.store.as_ref()?;
     if store.current().theme.choice != ThemeChoice::System {
@@ -201,6 +200,5 @@ pub(super) fn board_line(state: &State) -> Option<String> {
     let note = resolve_system_theme(system.platform, applied).note?;
     Some(state.catalog.get(match note {
         tekstide_core::config::SystemNote::NotSaid => "project-board-configuration-system-not-said",
-        tekstide_core::config::SystemNote::AtStart => "project-board-configuration-system-at-start",
     }))
 }

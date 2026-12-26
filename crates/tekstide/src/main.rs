@@ -77,7 +77,7 @@ fn install_exit_containment() {
 /// no timing dependency; this wrapper is the one and only place the
 /// timing happens, kept out of `shell.rs` entirely so the reviewed
 /// layer-composition/routing code is untouched by either slice.
-fn timed_view(state: &shell::State) -> iced::Element<'_, shell::Message> {
+fn timed_view(state: &shell::State) -> theme::Element<'_, shell::Message> {
     if state.is_measuring_view_cost() {
         let start = std::time::Instant::now();
         let element = shell::view(state);

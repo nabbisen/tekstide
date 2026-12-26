@@ -35,10 +35,11 @@
 //! (`catalog`, `theme`, `focus`, `modal`), none of which duplicate a
 //! value already inside it.
 
+use crate::theme::Element;
 use crate::theme::text;
 use iced::futures::SinkExt;
 use iced::widget::{center, column, container, opaque, row, scrollable, stack};
-use iced::{Background, Border, Element, Length, Subscription, Task, keyboard};
+use iced::{Background, Border, Length, Subscription, Task, keyboard};
 
 use tekstide_core::audit::AuditedAgentRunIdentity;
 use tekstide_core::audit::TerminalSessionConfirmation;
@@ -1753,6 +1754,14 @@ impl ConfigurationState {
         self.store.as_ref()?.current().resources.agent_run_limit
     }
 
+    /// **RFC-083 T4, slice E.** Whether `[theme] base` says `"system"` (the choice, not the theme it
+    /// resolved to). No store, no choice: a theme by name (dark).
+    fn follows_the_system(&self) -> bool {
+        self.store.as_ref().is_some_and(|store| {
+            store.current().theme.choice == tekstide_core::config::ThemeChoice::System
+        })
+    }
+
     /// **RFC-054 PR-054-C.** How many lines of history a terminal pane keeps: the
     /// user's `[terminal] scrollback_lines` (already capped), or the shipped
     /// default. Total like every reader here -- no store, no setting, the default.
@@ -2040,10 +2049,20 @@ impl State {
         self.interface_scale
     }
 
-    /// RFC-083 T0 slice B: `main.rs`'s `.theme(shell::State::iced_theme)`. The `iced` theme is built
-    /// from the roles in force, so a reload that changes them changes it too.
-    pub fn iced_theme(&self) -> iced::Theme {
-        self.theme.iced_theme()
+    /// RFC-083 T0 slice B: `main.rs`'s `.theme(shell::State::iced_theme)`. The theme is built from the
+    /// roles in force, so a reload that changes them changes it too.
+    ///
+    /// **RFC-083 T4, slice E (review 769): its mode.** Under a theme by name the mode is the roles' own
+    /// (`Light` or `Dark`), so `iced` pins the window to it, as it always has. **Under `base = "system"`
+    /// it is `Mode::None`**: the window is left unpinned, so the system's change of setting reaches the
+    /// program on macOS too. The colors drawn are the resolved theme's either way.
+    pub fn iced_theme(&self) -> crate::theme::AppTheme {
+        let mode = if self.configuration.follows_the_system() {
+            iced::theme::Mode::None
+        } else {
+            self.theme.named_mode()
+        };
+        self.theme.iced_theme(mode)
     }
 
     /// Whether `content_area` should substitute the synthetic
@@ -9631,8 +9650,10 @@ pub(crate) fn terminal_stream_targets_a_live_terminal(
 /// so this must cover area a terminal pane structurally cannot draw
 /// into (the session bar, the window margin) for the content-independence
 /// argument to hold at all.
-fn modal_scrim_style(theme: crate::theme::Theme) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_base_theme: &iced::Theme| container::Style {
+fn modal_scrim_style(
+    theme: crate::theme::Theme,
+) -> impl Fn(&crate::theme::AppTheme) -> container::Style {
+    move |_base_theme: &crate::theme::AppTheme| container::Style {
         background: Some(Background::Color(theme.scrim())),
         ..container::Style::default()
     }
@@ -9647,10 +9668,10 @@ fn modal_scrim_style(theme: crate::theme::Theme) -> impl Fn(&iced::Theme) -> con
 /// (`shell/tests.rs`) can drive this exact function with `iced`'s null
 /// renderer, the technique [`assemble_change_review_layout`] established.
 fn assemble_window_layout<'a, Renderer>(
-    top_bar: Element<'a, Message, iced::Theme, Renderer>,
-    content: Element<'a, Message, iced::Theme, Renderer>,
-    status_bar: Element<'a, Message, iced::Theme, Renderer>,
-) -> Element<'a, Message, iced::Theme, Renderer>
+    top_bar: Element<'a, Message, crate::theme::AppTheme, Renderer>,
+    content: Element<'a, Message, crate::theme::AppTheme, Renderer>,
+    status_bar: Element<'a, Message, crate::theme::AppTheme, Renderer>,
+) -> Element<'a, Message, crate::theme::AppTheme, Renderer>
 where
     Renderer: iced::advanced::text::Renderer + 'a,
 {
@@ -10151,8 +10172,8 @@ fn chrome_style(
     background: iced::Color,
     foreground: iced::Color,
     border: iced::Color,
-) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_base_theme: &iced::Theme| container::Style {
+) -> impl Fn(&crate::theme::AppTheme) -> container::Style {
+    move |_base_theme: &crate::theme::AppTheme| container::Style {
         background: Some(Background::Color(background)),
         text_color: Some(foreground),
         border: Border {
@@ -10383,8 +10404,8 @@ fn tab_container_style(
     theme: Theme,
     focused: bool,
     active: bool,
-) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_base_theme: &iced::Theme| container::Style {
+) -> impl Fn(&crate::theme::AppTheme) -> container::Style {
+    move |_base_theme: &crate::theme::AppTheme| container::Style {
         background: Some(Background::Color(if active {
             theme.surface_elevated()
         } else {
@@ -10412,8 +10433,8 @@ fn tab_container_style(
 /// wanted).
 fn tab_inner_button_style(
     theme: Theme,
-) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
-    move |_base_theme: &iced::Theme, _status: iced::widget::button::Status| {
+) -> impl Fn(&crate::theme::AppTheme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_base_theme: &crate::theme::AppTheme, _status: iced::widget::button::Status| {
         iced::widget::button::Style {
             background: None,
             text_color: theme.foreground(),
@@ -11554,11 +11575,13 @@ fn content_area(state: &State) -> Element<'_, Message> {
     container(content)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(move |_base_theme: &iced::Theme| container::Style {
-            background: Some(Background::Color(state.theme.background())),
-            text_color: Some(state.theme.foreground()),
-            ..container::Style::default()
-        })
+        .style(
+            move |_base_theme: &crate::theme::AppTheme| container::Style {
+                background: Some(Background::Color(state.theme.background())),
+                text_color: Some(state.theme.foreground()),
+                ..container::Style::default()
+            },
+        )
         .into()
 }
 
@@ -11588,8 +11611,8 @@ fn active_project_workspace_view(state: &State) -> Element<'_, Message> {
 /// border width -- never colour alone. Callers additionally prefix their
 /// own text with the same `"> "`/`"  "` marker `shell.rs`'s modal
 /// buttons already use, a third, purely textual channel.
-fn zone_style(theme: Theme, focused: bool) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_base_theme: &iced::Theme| container::Style {
+fn zone_style(theme: Theme, focused: bool) -> impl Fn(&crate::theme::AppTheme) -> container::Style {
+    move |_base_theme: &crate::theme::AppTheme| container::Style {
         background: Some(Background::Color(theme.background())),
         text_color: Some(theme.foreground()),
         border: Border {
@@ -12346,16 +12369,18 @@ fn modal_dialog_box_with_header<'a>(
         MODAL_SECTION_SPACING_PX,
     ))
     .padding(20)
-    .style(move |_base_theme: &iced::Theme| container::Style {
-        background: Some(Background::Color(state.theme.surface_elevated())),
-        text_color: Some(state.theme.foreground()),
-        border: Border {
-            color: state.theme.accent(),
-            width: 2.0,
-            radius: 4.0.into(),
+    .style(
+        move |_base_theme: &crate::theme::AppTheme| container::Style {
+            background: Some(Background::Color(state.theme.surface_elevated())),
+            text_color: Some(state.theme.foreground()),
+            border: Border {
+                color: state.theme.accent(),
+                width: 2.0,
+                radius: 4.0.into(),
+            },
+            ..container::Style::default()
         },
-        ..container::Style::default()
-    });
+    );
     container(boxed).padding(16).into()
 }
 
@@ -15016,16 +15041,18 @@ fn approval_history_entry_view<'a>(
     container(content)
         .width(Length::Fill)
         .padding(8)
-        .style(move |_base_theme: &iced::Theme| container::Style {
-            background: Some(Background::Color(state.theme.surface_elevated())),
-            text_color: Some(state.theme.foreground()),
-            border: Border {
-                color: state.theme.border_default(),
-                width: 1.0,
-                radius: 4.0.into(),
+        .style(
+            move |_base_theme: &crate::theme::AppTheme| container::Style {
+                background: Some(Background::Color(state.theme.surface_elevated())),
+                text_color: Some(state.theme.foreground()),
+                border: Border {
+                    color: state.theme.border_default(),
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..container::Style::default()
             },
-            ..container::Style::default()
-        })
+        )
         .into()
 }
 
@@ -15363,11 +15390,11 @@ fn change_review_view(state: &State) -> Element<'_, Message> {
 /// shared `Vec` a future edit could reorder.
 fn assemble_change_review_layout<'a, Renderer>(
     theme: Theme,
-    pinned_top: Vec<Element<'a, Message, iced::Theme, Renderer>>,
-    file_rows: Vec<Element<'a, Message, iced::Theme, Renderer>>,
-    pinned_middle: Vec<Element<'a, Message, iced::Theme, Renderer>>,
-    content: Element<'a, Message, iced::Theme, Renderer>,
-) -> Element<'a, Message, iced::Theme, Renderer>
+    pinned_top: Vec<Element<'a, Message, crate::theme::AppTheme, Renderer>>,
+    file_rows: Vec<Element<'a, Message, crate::theme::AppTheme, Renderer>>,
+    pinned_middle: Vec<Element<'a, Message, crate::theme::AppTheme, Renderer>>,
+    content: Element<'a, Message, crate::theme::AppTheme, Renderer>,
+) -> Element<'a, Message, crate::theme::AppTheme, Renderer>
 where
     Renderer: iced::advanced::text::Renderer + 'a,
 {
@@ -15827,16 +15854,18 @@ mod change_review_content {
         container(column(content_elements).spacing(4))
             .width(Length::Fill)
             .padding(8)
-            .style(move |_base_theme: &iced::Theme| container::Style {
-                background: Some(Background::Color(theme.surface_elevated())),
-                text_color: Some(theme.foreground()),
-                border: Border {
-                    color: theme.border_default(),
-                    width: 1.0,
-                    radius: 4.0.into(),
+            .style(
+                move |_base_theme: &crate::theme::AppTheme| container::Style {
+                    background: Some(Background::Color(theme.surface_elevated())),
+                    text_color: Some(theme.foreground()),
+                    border: Border {
+                        color: theme.border_default(),
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    ..container::Style::default()
                 },
-                ..container::Style::default()
-            })
+            )
             .into()
     }
 }

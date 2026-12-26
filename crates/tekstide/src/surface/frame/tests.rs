@@ -13,7 +13,7 @@ use iced::{Element, Event, Length, Rectangle, Size, mouse, window};
 
 use super::{MeasureSize, PinnedFooter};
 
-type El<'a> = Element<'a, (), iced::Theme, ()>;
+type El<'a> = Element<'a, (), crate::theme::AppTheme, ()>;
 
 /// `count` stand-in text lines, each a fixed 20px tall. The null renderer
 /// measures text as zero-sized, so a line's height is stated rather than
@@ -23,7 +23,7 @@ fn lines<'a>(_prefix: &str, count: usize) -> El<'a> {
     column(
         (0..count)
             .map(|_| {
-                container(text::<iced::Theme, ()>(""))
+                container(text::<crate::theme::AppTheme, ()>(""))
                     .width(Length::Fixed(100.0))
                     .height(Length::Fixed(20.0))
                     .into()
@@ -133,7 +133,7 @@ fn the_body_is_above_the_footer() {
 
 /// One redraw of `element` against `node`, returning whatever it published.
 fn redraw(
-    element: &mut Element<'_, Size, iced::Theme, ()>,
+    element: &mut Element<'_, Size, crate::theme::AppTheme, ()>,
     tree: &mut Tree,
     node: &Node,
 ) -> Vec<Size> {
@@ -157,8 +157,8 @@ fn redraw(
 /// resize costs exactly one.
 #[test]
 fn measure_size_publishes_the_laid_out_size_once_and_again_only_on_change() {
-    let mut element: Element<'_, Size, iced::Theme, ()> = MeasureSize::new(
-        container(text::<iced::Theme, ()>("region"))
+    let mut element: Element<'_, Size, crate::theme::AppTheme, ()> = MeasureSize::new(
+        container(text::<crate::theme::AppTheme, ()>("region"))
             .width(Length::Fill)
             .height(Length::Fill),
         |size| size,
@@ -194,8 +194,8 @@ fn measure_size_publishes_the_laid_out_size_once_and_again_only_on_change() {
 /// cannot become a source of message storms.
 #[test]
 fn measure_size_ignores_events_other_than_a_redraw() {
-    let mut element: Element<'_, Size, iced::Theme, ()> =
-        MeasureSize::new(text::<iced::Theme, ()>("region"), |size| size).into();
+    let mut element: Element<'_, Size, crate::theme::AppTheme, ()> =
+        MeasureSize::new(text::<crate::theme::AppTheme, ()>("region"), |size| size).into();
     let mut tree = Tree::new(element.as_widget());
     let node = element.as_widget_mut().layout(
         &mut tree,

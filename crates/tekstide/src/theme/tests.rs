@@ -644,7 +644,7 @@ fn a_button_is_drawn_from_the_configured_roles() {
         .insert(ThemeRole::BorderFocused, Colour::rgb(1.0, 0.7, 0.0));
     let theme = Theme::from_settings(&settings, &FontSettings::default(), None);
     let style = super::button_style(theme);
-    let base = iced::Theme::Dark;
+    let base = Theme::default().iced_theme(iced::theme::Mode::Dark);
 
     let active = style(&base, Status::Active);
     assert_eq!(
@@ -795,7 +795,10 @@ fn a_scrollable_is_drawn_from_the_configured_roles_in_every_state() {
     let theme = a_configured_theme();
     let style = super::scrollable_style(theme);
     let handle = iced::Background::Color(theme.scrollbar_handle());
-    for base in [iced::Theme::Light, iced::Theme::Dark] {
+    for base in [
+        Theme::default().iced_theme(iced::theme::Mode::Light),
+        Theme::default().iced_theme(iced::theme::Mode::Dark),
+    ] {
         for status in every_scrollable_status() {
             let drawn = style(&base, status);
             for rail in [drawn.vertical_rail, drawn.horizontal_rail] {
@@ -818,7 +821,11 @@ fn the_auto_scroll_marker_takes_its_colors_from_existing_roles() {
     let theme = a_configured_theme();
     let style = super::scrollable_style(theme);
     for status in every_scrollable_status() {
-        let marker = style(&iced::Theme::Light, status).auto_scroll;
+        let marker = style(
+            &Theme::default().iced_theme(iced::theme::Mode::Light),
+            status,
+        )
+        .auto_scroll;
         assert_eq!(
             marker.background,
             iced::Background::Color(theme.surface_elevated())
@@ -837,7 +844,7 @@ fn the_auto_scroll_marker_takes_its_colors_from_existing_roles() {
 #[test]
 fn the_applications_iced_theme_is_built_from_the_roles() {
     for theme in [Theme::default(), a_configured_theme()] {
-        let iced_theme = theme.iced_theme();
+        let iced_theme = theme.iced_theme(iced::theme::Mode::Dark);
         let palette = iced_theme.palette();
         assert_eq!(palette.background, theme.background());
         assert_eq!(palette.text, theme.foreground());
@@ -845,17 +852,20 @@ fn the_applications_iced_theme_is_built_from_the_roles() {
         assert_eq!(palette.success, theme.foreground());
         assert_eq!(palette.warning, theme.foreground());
         assert_eq!(palette.danger, theme.foreground());
-        let extended = iced_theme.extended_palette();
-        assert_eq!(extended.background.base.color, theme.background());
-        assert_eq!(extended.primary.base.color, theme.accent());
         // What `iced` draws behind everything (the window's base style) is the theme's.
         let base = iced::theme::Base::base(&iced_theme);
         assert_eq!(base.background_color, theme.background());
         assert_eq!(base.text_color, theme.foreground());
     }
     // ...and it is not either of `iced`'s own, which is what the system's setting chose.
-    assert_ne!(Theme::default().iced_theme(), iced::Theme::Dark);
-    assert_ne!(Theme::default().iced_theme(), iced::Theme::Light);
+    for iced_own in [iced::theme::Palette::DARK, iced::theme::Palette::LIGHT] {
+        assert_ne!(
+            Theme::default()
+                .iced_theme(iced::theme::Mode::Dark)
+                .palette(),
+            iced_own
+        );
+    }
 }
 
 /// `iced` takes its theme from the application, and the application asks `State::iced_theme`: the
@@ -1147,7 +1157,7 @@ fn the_iced_theme_is_built_from_the_chosen_themes_roles() {
     for base in BuiltInTheme::ALL {
         let theme = theme_over(base, &[]);
         let palette = base.palette();
-        let iced_theme = theme.iced_theme();
+        let iced_theme = theme.iced_theme(iced::theme::Mode::Dark);
         let (background, text, primary) = (
             Color::from_rgb(
                 palette.background.r,
@@ -1222,4 +1232,198 @@ fn the_production_terminal_view_is_given_the_themes_terminal_palette() {
         view.contains("palette: &TerminalPalette"),
         "the view takes the terminal's palette as a parameter"
     );
+}
+
+// --- RFC-083 T4, slice E (review 769): the application's own theme type ----------------------------------
+
+/// **`iced::Theme` is named nowhere outside the theme module.** The type `iced` is parameterised over is
+/// [`AppTheme`](super::AppTheme); a widget left on `iced`'s own would draw from its palette, which no
+/// configuration reaches. Every `.rs` under `crates/tekstide/src` and `crates/tekstide-core/src`
+/// (test files included, comment lines dropped) is read, except `theme.rs` and `theme/`. Ablated by
+/// writing `iced::Theme` in any other file.
+#[test]
+fn iced_theme_is_named_nowhere_outside_the_theme_module() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("source directory") {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for krate in ["tekstide", "tekstide-core"] {
+        walk(&crates.join(krate).join("src"), &mut files);
+    }
+    let theme_module = crates.join("tekstide/src/theme");
+    let theme_file = crates.join("tekstide/src/theme.rs");
+    let mut checked = 0;
+    for path in files {
+        if path.starts_with(&theme_module) || path == theme_file {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let code: String = source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        checked += 1;
+        assert!(
+            !code.contains("iced::Theme"),
+            "{} names `iced::Theme`",
+            path.display()
+        );
+        for import in code.match_indices("use iced::{") {
+            let list = &code[import.0..];
+            let list = &list[..list.find("};").unwrap_or(list.len())];
+            assert!(
+                !list
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| word == "Theme"),
+                "{} imports `iced`'s `Theme`: {list}",
+                path.display()
+            );
+        }
+    }
+    assert!(
+        checked > 50,
+        "the scan must read the workspace ({checked} files)"
+    );
+}
+
+/// **Every widget's default style is drawn from the roles, and from nothing else.** For each of `text`,
+/// `button`, `container`, `scrollable` and `text_input`: the catalog's default class, asked of a theme
+/// built from a configured set of roles, gives the style the roles give -- and the same under a `Light`
+/// and a `Dark` mode, so the mode selects no palette. Ablated by returning `iced`'s own default style
+/// from any one of the five.
+#[test]
+fn every_widgets_default_style_comes_from_the_roles() {
+    use iced::theme::Mode;
+    use iced::widget::{button, container, scrollable, text, text_input};
+    let roles = a_configured_theme();
+    for mode in [Mode::Light, Mode::Dark, Mode::None] {
+        let app = roles.iced_theme(mode);
+
+        // text: no color of its own, so the theme's base text color (a role) reaches it.
+        let class = <super::AppTheme as text::Catalog>::default();
+        assert_eq!(
+            text::Catalog::style(&app, &class),
+            text::Style::default(),
+            "{mode:?}"
+        );
+        assert_eq!(
+            iced::theme::Base::base(&app).text_color,
+            roles.foreground(),
+            "{mode:?}"
+        );
+
+        // container: no box.
+        let class = <super::AppTheme as container::Catalog>::default();
+        assert_eq!(
+            container::Catalog::style(&app, &class),
+            container::Style::default(),
+            "{mode:?}"
+        );
+
+        // button: the roles' button, in every status.
+        let class = <super::AppTheme as button::Catalog>::default();
+        for status in [
+            button::Status::Active,
+            button::Status::Hovered,
+            button::Status::Pressed,
+            button::Status::Disabled,
+        ] {
+            assert_eq!(
+                button::Catalog::style(&app, &class, status),
+                super::button_style(roles)(&app, status),
+                "{mode:?} {status:?}"
+            );
+        }
+
+        // scrollable: the roles' scrollable, in every status.
+        let class = <super::AppTheme as scrollable::Catalog>::default();
+        for status in every_scrollable_status() {
+            assert_eq!(
+                scrollable::Catalog::style(&app, &class, status),
+                super::scrollable_style(roles)(&app, status),
+                "{mode:?} {status:?}"
+            );
+        }
+
+        // text input: every color is one of the roles.
+        let class = <super::AppTheme as text_input::Catalog>::default();
+        for status in [
+            text_input::Status::Active,
+            text_input::Status::Hovered,
+            text_input::Status::Focused { is_hovered: false },
+            text_input::Status::Disabled,
+        ] {
+            let style = text_input::Catalog::style(&app, &class, status);
+            let focused = matches!(status, text_input::Status::Focused { .. });
+            assert_eq!(
+                style.background,
+                iced::Background::Color(roles.surface_elevated()),
+                "{mode:?} {status:?}"
+            );
+            assert_eq!(
+                style.border.color,
+                if focused {
+                    roles.border_focused()
+                } else {
+                    roles.border_default()
+                },
+                "{mode:?} {status:?}"
+            );
+            assert_eq!(style.value, roles.foreground(), "{mode:?} {status:?}");
+            assert_eq!(style.icon, roles.foreground(), "{mode:?} {status:?}");
+            assert_eq!(style.placeholder, roles.foreground(), "{mode:?} {status:?}");
+            assert_eq!(style.selection, roles.accent(), "{mode:?} {status:?}");
+        }
+    }
+}
+
+/// **A theme by name has a mode, as before:** `Light` or `Dark` from the luminance of its background (the
+/// rule `iced::Theme::custom` applied), so the window is pinned exactly as it was. The three built-in
+/// themes: dark is dark, light is light, high contrast (a black background) is dark. And the theme
+/// `iced` is given carries that mode through `theme::Base::mode`.
+#[test]
+fn a_theme_by_name_has_the_mode_of_its_background() {
+    use iced::theme::{Base, Mode};
+    use tekstide_core::config::BuiltInTheme;
+    for (base, expected) in [
+        (BuiltInTheme::Dark, Mode::Dark),
+        (BuiltInTheme::Light, Mode::Light),
+        (BuiltInTheme::HighContrast, Mode::Dark),
+    ] {
+        let theme = theme_over(base, &[]);
+        assert_eq!(theme.named_mode(), expected, "{}", base.config_name());
+        assert_eq!(
+            Base::mode(&theme.iced_theme(theme.named_mode())),
+            expected,
+            "{}",
+            base.config_name()
+        );
+    }
+}
+
+/// **`Base::default(mode)` gives Tekstide's own dark or light theme**, never one of `iced`'s: light for
+/// `Light`; dark for `Dark` and for `None`.
+#[test]
+fn the_default_for_a_mode_is_tekstides_dark_or_light_theme() {
+    use iced::theme::{Base, Mode};
+    use tekstide_core::config::BuiltInTheme;
+    let light = <super::AppTheme as Base>::default(Mode::Light);
+    let dark = <super::AppTheme as Base>::default(Mode::Dark);
+    let none = <super::AppTheme as Base>::default(Mode::None);
+    assert_eq!(light.roles, theme_over(BuiltInTheme::Light, &[]));
+    assert_eq!(dark.roles, theme_over(BuiltInTheme::Dark, &[]));
+    assert_eq!(none.roles, dark.roles);
+    assert_eq!(Base::mode(&light), Mode::Light);
+    assert_eq!(Base::mode(&dark), Mode::Dark);
+    assert_eq!(Base::mode(&none), Mode::Dark);
+    assert_eq!(Base::name(&dark), "Tekstide");
 }

@@ -11,7 +11,6 @@ use tekstide_core::config::{BuiltInTheme, SystemPlatform, ThemeChoice};
 const SYSTEM: &str = "[theme]\nbase = \"system\"\n";
 
 const NOT_SAID_LINE: &str = "Configuration: theme.base is \"system\", and the system has not said whether it prefers light or dark, so the dark theme is in force.";
-const AT_START_LINE: &str = "Configuration: theme.base is \"system\", and on macOS Tekstide reads the system's setting only when it starts, so a change takes effect the next time Tekstide starts.";
 
 /// A state from a configuration file whose system platform is **Linux**, whatever the tests run on:
 /// the platform is a value (RFC-083 T4), and the macOS job runs these tests too. The macOS tests set
@@ -180,10 +179,11 @@ fn macos_state(label: &str, contents: &str) -> (State, PathBuf) {
     (state, home)
 }
 
-/// RFC-083 T4 slice D (review 768). **macOS, a reply of `Light`:** light is in force, with the *at start*
-/// line (a change takes effect the next time Tekstide starts); `Dark` likewise.
+/// RFC-083 T4 slice D (review 768), changed by slice E (review 769). **macOS, a reply of `Light`:** light
+/// is in force, and **no line** (the *at start* line of slice D is gone: the window is no longer pinned, so
+/// a change is heard); `Dark` likewise.
 #[test]
-fn on_macos_a_reply_of_light_or_dark_is_followed_with_the_at_start_line() {
+fn on_macos_a_reply_of_light_or_dark_is_followed_with_no_line() {
     for (mode, theme) in [
         (Mode::Light, BuiltInTheme::Light),
         (Mode::Dark, BuiltInTheme::Dark),
@@ -196,11 +196,11 @@ fn on_macos_a_reply_of_light_or_dark_is_followed_with_the_at_start_line() {
         );
         reply(&mut state, mode);
         assert_in_force(&state, theme, &format!("macOS, {mode:?}"));
-        assert_eq!(board(&state), [AT_START_LINE], "{mode:?}");
+        assert_eq!(board(&state), Vec::<String>::new(), "{mode:?}");
     }
 }
 
-/// **macOS, a reply of `None`:** dark, with the *not said* line (the same as Linux), not the *at start* one.
+/// **macOS, a reply of `None`:** dark, with the *not said* line (the same as Linux).
 #[test]
 fn on_macos_a_reply_of_none_is_dark_with_the_not_said_line() {
     let (mut state, _home) = macos_state("sys-macos-none", SYSTEM);
@@ -209,8 +209,8 @@ fn on_macos_a_reply_of_none_is_dark_with_the_not_said_line() {
     assert_eq!(board(&state), [NOT_SAID_LINE]);
 }
 
-/// **macOS, a change after the reply:** applied, as on Linux, with the file unwritten. (Today `iced` does
-/// not deliver one on macOS while the window is pinned; the same code applies whatever arrives.)
+/// **macOS, a change after the reply:** applied, as on Linux, with the file unwritten. (Since slice E the
+/// window is unpinned under `"system"`, so `iced` delivers one on macOS.)
 #[test]
 fn on_macos_a_change_after_the_reply_is_applied_as_on_linux() {
     let (mut state, home) = macos_state("sys-macos-change", SYSTEM);
@@ -218,13 +218,13 @@ fn on_macos_a_change_after_the_reply_is_applied_as_on_linux() {
     let before = config_text(&home);
     changed(&mut state, Mode::Dark);
     assert_in_force(&state, BuiltInTheme::Dark, "macOS, a change to Dark");
-    assert_eq!(board(&state), [AT_START_LINE]);
+    assert_eq!(board(&state), Vec::<String>::new());
     changed(&mut state, Mode::None);
     assert_in_force(&state, BuiltInTheme::Dark, "macOS, a change to None");
     assert_eq!(board(&state), [NOT_SAID_LINE]);
     changed(&mut state, Mode::Light);
     assert_in_force(&state, BuiltInTheme::Light, "macOS, back to Light");
-    assert_eq!(board(&state), [AT_START_LINE]);
+    assert_eq!(board(&state), Vec::<String>::new());
     assert_eq!(config_text(&home), before, "the file is not written");
 }
 
@@ -310,7 +310,7 @@ fn the_fourth_row_says_what_it_resolves_to_in_each_state() {
             Some(Mode::None),
             "Follow the system: it has not said, so dark",
         ),
-        // macOS says what was said; the *at start* line is on the board, not in the row.
+        // macOS says what was said, as Linux does.
         (
             SystemPlatform::MacOs,
             Some(Mode::Light),
@@ -789,12 +789,49 @@ fn the_remembered_mode_works_on_macos_for_both_words() {
         };
         reply(&mut state, agrees);
         assert_in_force(&state, remembered, word);
-        assert_eq!(board(&state), [AT_START_LINE], "{word}");
+        assert_eq!(board(&state), Vec::<String>::new(), "{word}");
         assert_eq!(remembered_mtime(), long_ago, "{word}: not written");
 
         let (mut state, _home) = macos_state("sys-macos-remembered-2", SYSTEM);
         reply(&mut state, other_mode);
         assert_in_force(&state, other, other_word);
         assert_eq!(remembered_word().as_deref(), Some(other_word));
+    }
+}
+
+// --- slice E (review 769): the window's mode ---------------------------------------------------------
+
+/// **What `iced` pins the window to** is `theme::Base::mode()` of the theme the application returns:
+/// **`Mode::None` under `base = "system"`** (the window is left unpinned, so a change of the system's
+/// setting is heard on macOS as on Linux) in every state of the answer; under a theme by name,
+/// `Light` or `Dark` from the theme in force, as before. The colors drawn are the resolved theme's
+/// either way. Ablated by returning the resolved mode under `"system"`.
+#[test]
+fn the_windows_mode_is_none_under_system_and_the_themes_own_under_a_name() {
+    let mode = |state: &State| iced::theme::Base::mode(&state.iced_theme());
+
+    let (mut system, _home) = linux_state("mode-system", SYSTEM);
+    assert_eq!(mode(&system), Mode::None, "system, before the reply");
+    reply(&mut system, Mode::Light);
+    assert_eq!(mode(&system), Mode::None, "system, a Light reply");
+    assert_in_force(&system, BuiltInTheme::Light, "system, a Light reply");
+    changed(&mut system, Mode::Dark);
+    assert_eq!(mode(&system), Mode::None, "system, a change to Dark");
+    assert_in_force(&system, BuiltInTheme::Dark, "system, a change to Dark");
+
+    let (mut macos, _home) = macos_state("mode-system-macos", SYSTEM);
+    reply(&mut macos, Mode::Light);
+    assert_eq!(mode(&macos), Mode::None, "system on macOS");
+
+    for (word, expected) in [
+        ("dark", Mode::Dark),
+        ("light", Mode::Light),
+        ("high-contrast", Mode::Dark),
+    ] {
+        let (named, _home) = linux_state(
+            &format!("mode-named-{word}"),
+            &format!("[theme]\nbase = \"{word}\"\n"),
+        );
+        assert_eq!(mode(&named), expected, "{word}");
     }
 }

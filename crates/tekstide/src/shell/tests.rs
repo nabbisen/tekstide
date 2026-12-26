@@ -668,7 +668,7 @@ fn focus_cycles_through_all_three_zones_and_back() {
 #[test]
 fn zone_style_changes_both_border_colour_and_width_when_focused() {
     let theme = crate::theme::Theme::default();
-    let base = iced::Theme::Light;
+    let base = crate::theme::Theme::default().iced_theme(iced::theme::Mode::Light);
 
     let unfocused = zone_style(theme, false)(&base);
     let focused = zone_style(theme, true)(&base);
@@ -691,7 +691,7 @@ fn zone_style_changes_both_border_colour_and_width_when_focused() {
 #[test]
 fn modal_scrim_style_paints_the_theme_s_scrim_colour() {
     let theme = crate::theme::Theme::default();
-    let base = iced::Theme::Light;
+    let base = crate::theme::Theme::default().iced_theme(iced::theme::Mode::Light);
 
     let style = modal_scrim_style(theme)(&base);
 
@@ -894,8 +894,8 @@ fn the_board_the_status_bar_and_change_review_agree_about_two_changed_files_and_
 /// slice's whole point.
 #[test]
 fn a_taller_status_bar_shrinks_the_content_area_by_exactly_the_difference() {
-    fn band<'a>(height: f32) -> iced::Element<'a, Message, iced::Theme, ()> {
-        iced::widget::container(iced::widget::text::<iced::Theme, ()>(""))
+    fn band<'a>(height: f32) -> iced::Element<'a, Message, crate::theme::AppTheme, ()> {
+        iced::widget::container(iced::widget::text::<crate::theme::AppTheme, ()>(""))
             .width(iced::Length::Fixed(100.0))
             .height(iced::Length::Fixed(height))
             .into()
@@ -903,7 +903,7 @@ fn a_taller_status_bar_shrinks_the_content_area_by_exactly_the_difference() {
     fn content_height(bar_height: f32) -> f32 {
         let mut page = super::assemble_window_layout(
             band(40.0),
-            iced::widget::container(iced::widget::text::<iced::Theme, ()>(""))
+            iced::widget::container(iced::widget::text::<crate::theme::AppTheme, ()>(""))
                 .width(iced::Length::Fill)
                 .height(iced::Length::Fill)
                 .into(),
@@ -20727,18 +20727,24 @@ fn change_review_layout_pins_fixed_regions_regardless_of_list_length() {
         content_line_count: usize,
         viewport_height: f32,
     ) -> Measurements {
-        let pinned_top: Vec<iced::Element<'_, Message, iced::Theme, ()>> =
-            vec![iced::widget::text::<iced::Theme, ()>("PINNED_TOP").into()];
-        let file_rows: Vec<iced::Element<'_, Message, iced::Theme, ()>> = (0..file_row_count)
-            .map(|index| iced::widget::text::<iced::Theme, ()>(format!("ROW_{index}")).into())
+        let pinned_top: Vec<iced::Element<'_, Message, crate::theme::AppTheme, ()>> =
+            vec![iced::widget::text::<crate::theme::AppTheme, ()>("PINNED_TOP").into()];
+        let file_rows: Vec<iced::Element<'_, Message, crate::theme::AppTheme, ()>> = (0
+            ..file_row_count)
+            .map(|index| {
+                iced::widget::text::<crate::theme::AppTheme, ()>(format!("ROW_{index}")).into()
+            })
             .collect();
-        let pinned_middle: Vec<iced::Element<'_, Message, iced::Theme, ()>> =
-            vec![iced::widget::text::<iced::Theme, ()>("PINNED_MIDDLE_NOT_A_DIFF").into()];
-        let content_lines: Vec<iced::Element<'_, Message, iced::Theme, ()>> = (0
+        let pinned_middle: Vec<iced::Element<'_, Message, crate::theme::AppTheme, ()>> = vec![
+            iced::widget::text::<crate::theme::AppTheme, ()>("PINNED_MIDDLE_NOT_A_DIFF").into(),
+        ];
+        let content_lines: Vec<iced::Element<'_, Message, crate::theme::AppTheme, ()>> = (0
             ..content_line_count)
-            .map(|index| iced::widget::text::<iced::Theme, ()>(format!("CONTENT_{index}")).into())
+            .map(|index| {
+                iced::widget::text::<crate::theme::AppTheme, ()>(format!("CONTENT_{index}")).into()
+            })
             .collect();
-        let content: iced::Element<'_, Message, iced::Theme, ()> =
+        let content: iced::Element<'_, Message, crate::theme::AppTheme, ()> =
             iced::widget::column(content_lines).into();
 
         let mut page = super::assemble_change_review_layout(
@@ -21268,7 +21274,7 @@ fn change_review_content_view_build_cost_by_line_count_measurement() {
 
     let build_cost = |line_count: usize| -> std::time::Duration {
         let started = std::time::Instant::now();
-        let content_elements: Vec<iced::Element<'_, Message>> = (0..line_count)
+        let content_elements: Vec<crate::theme::Element<'_, Message>> = (0..line_count)
             .map(|_| {
                 let escaped = super::ChangeReviewContentLine::from_escaped(line_text);
                 iced::widget::text(escaped.as_str().to_string())

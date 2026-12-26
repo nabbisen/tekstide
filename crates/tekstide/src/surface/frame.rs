@@ -26,12 +26,13 @@
 //! algorithm with `iced_core::renderer::null` -- no GPU, no font backend --
 //! the same technique `assemble_change_review_layout`'s test already uses.
 
+use crate::theme::Element;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer;
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget};
-use iced::{Element, Event, Length, Rectangle, Size, Vector, mouse, window};
+use iced::{Event, Length, Rectangle, Size, Vector, mouse, window};
 
 /// A body above a footer, the footer laid out first. See the module doc.
 pub(crate) struct PinnedFooter<'a, Message, Theme, Renderer> {

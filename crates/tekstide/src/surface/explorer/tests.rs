@@ -876,7 +876,7 @@ fn headless_renderer() -> iced::Renderer {
 /// renderer the rest of this crate's layout tests use.
 fn build_and_layout(
     renderer: &iced::Renderer,
-    make: impl FnOnce() -> iced::Element<'static, ()>,
+    make: impl FnOnce() -> crate::theme::Element<'static, ()>,
 ) -> std::time::Duration {
     use iced::advanced::layout::Limits;
     use iced::advanced::widget::Tree;
@@ -990,7 +990,7 @@ fn drawing_the_largest_tree_builds_only_the_window_and_fits_inside_a_frame() {
                         .wrapping(iced::widget::text::Wrapping::None)
                         .into()
                 })
-                .collect::<Vec<iced::Element<'static, ()>>>(),
+                .collect::<Vec<crate::theme::Element<'static, ()>>>(),
         )
         .spacing(2)
         .into()

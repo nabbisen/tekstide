@@ -14,15 +14,15 @@
 //! | Linux, `Light` | light | none |
 //! | Linux, `Dark` | dark | none |
 //! | Linux, `NotSaid` (no portal, no namespace, no preference) | dark | *not said* |
-//! | macOS, `Light` | light | *at start* |
-//! | macOS, `Dark` | dark | *at start* |
+//! | macOS, `Light` | light | none |
+//! | macOS, `Dark` | dark | none |
 //! | macOS, `NotSaid` | dark | *not said* |
 //!
-//! **macOS reads the system's setting when Tekstide starts and hears no change while it runs** (review 766:
-//! `iced` pins the window's appearance to the program's theme, and a pinned window stops hearing the
-//! system), so its line says a change takes effect the next time Tekstide starts. **The same code applies
-//! whatever arrives, on both platforms:** if a later `iced` delivers changes on macOS they are followed, and
-//! the *at start* line is the only thing to remove.
+//! **macOS resolves as Linux does** (review 769, RFC-083 T4 slice E). It once read the setting only when
+//! Tekstide started and said so (review 766: `iced` pins a window's appearance to the mode of the program's
+//! theme, and a pinned window stops hearing the system); the application's own theme type has no mode under
+//! `"system"`, so the window is not pinned and a change is heard (`rfcs/handoffs/083-t4-spike.md`, macOS).
+//! The platform is still a value, so a test on any machine runs every row.
 use super::builtin_theme::BuiltInTheme;
 
 /// What `[theme] base` says: one built-in theme by name, or `"system"`.
@@ -77,7 +77,7 @@ impl ThemeChoice {
 pub enum SystemPlatform {
     /// Every platform but macOS: the desktop portal's answer is the system's.
     Linux,
-    /// macOS: the setting is read at startup only (RFC-083 T4, review 766's measurement).
+    /// macOS: resolved as Linux is, since review 769 (it used to be read at startup only).
     MacOs,
 }
 
@@ -107,9 +107,6 @@ pub enum SystemAnswer {
 pub enum SystemNote {
     /// The system did not say light or dark; dark is in force.
     NotSaid,
-    /// macOS: the theme in force is what the system said **when Tekstide started**; a change takes effect
-    /// the next time Tekstide starts.
-    AtStart,
 }
 
 impl SystemNote {
@@ -117,7 +114,6 @@ impl SystemNote {
     pub const fn config_name(self) -> &'static str {
         match self {
             SystemNote::NotSaid => "not-said",
-            SystemNote::AtStart => "at-start",
         }
     }
 }
@@ -159,21 +155,13 @@ pub const fn resolve_system_theme(
             theme: BuiltInTheme::Dark,
             note: Some(SystemNote::NotSaid),
         },
-        (SystemPlatform::Linux, SystemAnswer::Light) => SystemResolution {
+        (SystemPlatform::Linux | SystemPlatform::MacOs, SystemAnswer::Light) => SystemResolution {
             theme: BuiltInTheme::Light,
             note: None,
         },
-        (SystemPlatform::Linux, SystemAnswer::Dark) => SystemResolution {
+        (SystemPlatform::Linux | SystemPlatform::MacOs, SystemAnswer::Dark) => SystemResolution {
             theme: BuiltInTheme::Dark,
             note: None,
-        },
-        (SystemPlatform::MacOs, SystemAnswer::Light) => SystemResolution {
-            theme: BuiltInTheme::Light,
-            note: Some(SystemNote::AtStart),
-        },
-        (SystemPlatform::MacOs, SystemAnswer::Dark) => SystemResolution {
-            theme: BuiltInTheme::Dark,
-            note: Some(SystemNote::AtStart),
         },
     }
 }

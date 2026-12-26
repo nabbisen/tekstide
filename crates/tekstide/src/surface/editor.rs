@@ -17,9 +17,10 @@
 //! producer) is not called anywhere here; `TextDocumentState` renders
 //! through `Catalog` via `editor-chrome`'s `$state` selector instead.
 
+use crate::theme::Element;
 use crate::theme::text;
 use iced::widget::{column, container};
-use iced::{Element, Length, Size};
+use iced::{Length, Size};
 
 use tekstide_core::content::{
     EditOperation, SaveDecision, TextCursor, TextDocument, TextDocumentState, TextViewport,
@@ -505,7 +506,7 @@ fn caret_element<'a, Message: 'a>(theme: Theme, height: f32) -> Element<'a, Mess
         .width(Length::Fixed(CARET_WIDTH))
         .height(Length::Fixed(height))
         .style(
-            move |_base_theme: &iced::Theme| iced::widget::container::Style {
+            move |_base_theme: &crate::theme::AppTheme| iced::widget::container::Style {
                 background: Some(iced::Background::Color(theme.accent())),
                 ..iced::widget::container::Style::default()
             },

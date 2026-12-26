@@ -378,7 +378,6 @@ project-board-configuration-reload-ignored = Configuration: the file was not rel
 project-board-configuration-system-not-said = Configuration: theme.base is "system", and the system has not said whether it prefers light or dark, so the dark theme is in force.
 # RFC-083 T4 slice D (review 768): on macOS the setting is read when Tekstide starts and a change is not heard
 # while it runs (review 766's measurement). The work order's words.
-project-board-configuration-system-at-start = Configuration: theme.base is "system", and on macOS Tekstide reads the system's setting only when it starts, so a change takes effect the next time Tekstide starts.
 # RFC-058 D8/D9, corrected RFC-028 review 603: a second attempt to open a
 # project another live Tekstide process already holds. Deliberately
 # never says "switched to", "raised", "focused" or any synonym -- on

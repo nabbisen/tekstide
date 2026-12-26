@@ -14,12 +14,18 @@
 //! terminal program asks for (`grid_colors` draws that data, not chrome), and
 //! `Color::TRANSPARENT` where a widget must draw *no* box.
 //!
-//! This type is unrelated to `iced::Theme` (the base theme parameter
-//! `iced`'s own style closures take, e.g. `container::Style`'s
-//! `move |_theme: &iced::Theme| ...`) -- that one selects between
-//! `iced`'s built-in palettes and is not used here. This module's
-//! `Theme` is referenced by its full path, `crate::theme::Theme`, at
-//! every call site specifically to avoid that ambiguity.
+//! **RFC-083 T4, slice E (review 769): `iced::Theme` is not used.** The application's theme -- the type
+//! `iced` is parameterised over -- is [`AppTheme`]: these roles and a [`Mode`](iced::theme::Mode). It
+//! implements `iced`'s `theme::Base` and the `Catalog` of every widget Tekstide draws (`text`,
+//! `button`, `container`, `scrollable`, `text_input`), each default drawn from the roles, so no `iced`
+//! palette is reachable. This module's [`Theme`] is the roles; the one the views take is referenced by
+//! its full path, `crate::theme::Theme`, at every call site.
+//!
+//! **Why a type of our own, and what its mode is.** `iced` pins the window's appearance to the mode of
+//! the program's theme, and `iced::Theme` always has one, so the system's change was never heard
+//! (`rfcs/handoffs/083-t4-spike.md`, macOS). [`AppTheme::mode`] is `Light` or `Dark` under a theme by
+//! name (as today: from the luminance of its background) and `Mode::None` under `base = "system"`,
+//! which leaves the window unpinned.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
@@ -198,9 +204,10 @@ impl Theme {
         self.scrollbar_handle
     }
 
-    /// RFC-083 T0 slice B: **the `iced` theme the application runs under**, built from Tekstide's own
-    /// roles, so no color `iced` draws by default depends on the system's light or dark setting or on
-    /// `ICED_THEME`. Each field of `iced`'s palette takes a role:
+    /// RFC-083 T0 slice B, since slice E (review 769) **[`AppTheme`], the theme the application runs
+    /// under**, built from Tekstide's own roles and a mode, so no color `iced` draws by default depends
+    /// on the system's light or dark setting or on `ICED_THEME`. The palette `iced`'s debug overlay
+    /// reads ([`AppTheme::palette`]) takes a role for each of its fields:
     ///
     /// | `iced::theme::Palette` | role |
     /// |---|---|
@@ -214,18 +221,19 @@ impl Theme {
     /// the text is colored by the roles. They are given a role so that no `iced` default can be
     /// reached by a widget that is added without one; the text-color policy test and the scans name
     /// the places that would have to change.
-    pub fn iced_theme(&self) -> iced::Theme {
-        iced::Theme::custom(
-            "Tekstide",
-            iced::theme::Palette {
-                background: self.background,
-                text: self.foreground,
-                primary: self.accent,
-                success: self.foreground,
-                warning: self.foreground,
-                danger: self.foreground,
-            },
-        )
+    pub fn iced_theme(&self, mode: iced::theme::Mode) -> AppTheme {
+        AppTheme { roles: *self, mode }
+    }
+
+    /// **The mode a theme by name has:** `Light` or `Dark` from the luminance of the background in
+    /// force, which is the rule `iced::Theme::custom` applied (`is_dark`), so the window is pinned as
+    /// before. Under `base = "system"` the caller passes `Mode::None` instead (`State::iced_theme`).
+    pub fn named_mode(&self) -> iced::theme::Mode {
+        if iced::theme::palette::is_dark(self.background) {
+            iced::theme::Mode::Dark
+        } else {
+            iced::theme::Mode::Light
+        }
     }
 
     pub fn font_size_body(&self) -> f32 {
@@ -240,6 +248,185 @@ impl Theme {
         self.font_size_status
     }
 }
+
+/// **The application's theme: the roles, and a mode** (RFC-083 T4, slice E, review 769). This is the
+/// `Theme` parameter of every `iced` element, in place of `iced::Theme`.
+///
+/// - [`Self::mode`] is what `iced` pins the window to: `Light` or `Dark` under a theme by name, and
+///   `Mode::None` under `base = "system"`, which leaves the window unpinned so a change of the
+///   system's setting reaches the program on macOS as it does on Linux.
+/// - Every widget's default style comes from the roles ([`Catalog`](iced::widget::button::Catalog) for
+///   `text`, `button`, `container`, `scrollable` and `text_input`); an `iced` palette is not reachable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppTheme {
+    roles: Theme,
+    mode: iced::theme::Mode,
+}
+
+impl AppTheme {
+    /// The palette `iced`'s debug overlay and devtools read, from the roles (see
+    /// [`Theme::iced_theme`]'s table). Inherent, so it answers without the `Option` of the trait's.
+    pub fn palette(&self) -> iced::theme::Palette {
+        iced::theme::Palette {
+            background: self.roles.background,
+            text: self.roles.foreground,
+            primary: self.roles.accent,
+            success: self.roles.foreground,
+            warning: self.roles.foreground,
+            danger: self.roles.foreground,
+        }
+    }
+}
+
+impl iced::theme::Base for AppTheme {
+    /// Tekstide's own dark or light theme for the mode `iced` asks about: light for `Light`, dark for
+    /// `Dark` and for `None` (no tone is the shipped dark).
+    fn default(preference: iced::theme::Mode) -> Self {
+        let light = preference == iced::theme::Mode::Light;
+        let settings = ThemeSettings {
+            base: if light {
+                tekstide_core::config::BuiltInTheme::Light
+            } else {
+                tekstide_core::config::BuiltInTheme::Dark
+            },
+            ..ThemeSettings::default()
+        };
+        Self {
+            roles: Theme::from_settings(&settings, &FontSettings::default(), None),
+            mode: if light {
+                iced::theme::Mode::Light
+            } else {
+                iced::theme::Mode::Dark
+            },
+        }
+    }
+
+    fn mode(&self) -> iced::theme::Mode {
+        self.mode
+    }
+
+    fn base(&self) -> iced::theme::Style {
+        let theme = &self.roles;
+        iced::theme::Style {
+            background_color: theme.background(),
+            text_color: theme.foreground(),
+        }
+    }
+
+    fn palette(&self) -> Option<iced::theme::Palette> {
+        Some(Self::palette(self))
+    }
+
+    fn name(&self) -> &str {
+        "Tekstide"
+    }
+}
+
+impl iced::widget::text::Catalog for AppTheme {
+    type Class<'a> = iced::widget::text::StyleFn<'a, Self>;
+
+    /// No color of its own: the text takes the color it is set in, or the theme's base text color
+    /// (`foreground`).
+    fn default<'a>() -> Self::Class<'a> {
+        Box::new(|_theme| iced::widget::text::Style::default())
+    }
+
+    fn style(&self, class: &Self::Class<'_>) -> iced::widget::text::Style {
+        class(self)
+    }
+}
+
+impl iced::widget::container::Catalog for AppTheme {
+    type Class<'a> = iced::widget::container::StyleFn<'a, Self>;
+
+    /// No box: nothing drawn behind the content.
+    fn default<'a>() -> Self::Class<'a> {
+        Box::new(|_theme| iced::widget::container::Style::default())
+    }
+
+    fn style(&self, class: &Self::Class<'_>) -> iced::widget::container::Style {
+        class(self)
+    }
+}
+
+impl iced::widget::button::Catalog for AppTheme {
+    type Class<'a> = iced::widget::button::StyleFn<'a, Self>;
+
+    /// [`button_style`], from the roles of the theme it is asked about.
+    fn default<'a>() -> Self::Class<'a> {
+        Box::new(|theme, status| button_style(theme.roles)(theme, status))
+    }
+
+    fn style(
+        &self,
+        class: &Self::Class<'_>,
+        status: iced::widget::button::Status,
+    ) -> iced::widget::button::Style {
+        class(self, status)
+    }
+}
+
+impl iced::widget::scrollable::Catalog for AppTheme {
+    type Class<'a> = iced::widget::scrollable::StyleFn<'a, Self>;
+
+    /// [`scrollable_style`], from the roles of the theme it is asked about.
+    fn default<'a>() -> Self::Class<'a> {
+        Box::new(|theme, status| scrollable_style(theme.roles)(theme, status))
+    }
+
+    fn style(
+        &self,
+        class: &Self::Class<'_>,
+        status: iced::widget::scrollable::Status,
+    ) -> iced::widget::scrollable::Style {
+        class(self, status)
+    }
+}
+
+impl iced::widget::text_input::Catalog for AppTheme {
+    type Class<'a> = iced::widget::text_input::StyleFn<'a, Self>;
+
+    /// **From the roles:** `surface_elevated` fill, a `border_default` outline that is `border_focused`
+    /// when focused, `foreground` for the value and icon, `accent` for the selection. **No text input is
+    /// drawn by this build**; this exists so none can be added with an `iced` palette behind it. The
+    /// placeholder is `foreground` too: whoever draws the first one chooses a role for it on purpose.
+    fn default<'a>() -> Self::Class<'a> {
+        Box::new(|theme, status| {
+            use iced::widget::text_input::{Status, Style};
+            let roles = theme.roles;
+            let focused = matches!(status, Status::Focused { .. });
+            Style {
+                background: iced::Background::Color(roles.surface_elevated),
+                border: iced::Border {
+                    color: if focused {
+                        roles.border_focused
+                    } else {
+                        roles.border_default
+                    },
+                    width: if focused { 2.0 } else { 1.0 },
+                    radius: 4.0.into(),
+                },
+                icon: roles.foreground,
+                placeholder: roles.foreground,
+                value: roles.foreground,
+                selection: roles.accent,
+            }
+        })
+    }
+
+    fn style(
+        &self,
+        class: &Self::Class<'_>,
+        status: iced::widget::text_input::Status,
+    ) -> iced::widget::text_input::Style {
+        class(self, status)
+    }
+}
+
+/// An `iced::Element` over the application's theme: what every view returns. Generic over the theme and
+/// the renderer as `iced`'s is, with the application's theme and `iced`'s renderer as the defaults.
+pub type Element<'a, Message, Theme = AppTheme, Renderer = iced::Renderer> =
+    iced::Element<'a, Message, Theme, Renderer>;
 
 impl Default for Theme {
     /// The shipped look. Its values live in `tekstide_core::config::Palette` and
@@ -327,8 +514,8 @@ where
 /// replacement from shipping unmeasured the same way.
 pub(crate) fn button_style(
     theme: Theme,
-) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
-    move |_base_theme: &iced::Theme, status: iced::widget::button::Status| {
+) -> impl Fn(&AppTheme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_base_theme: &AppTheme, status: iced::widget::button::Status| {
         use iced::widget::button::Status;
         let raised = matches!(status, Status::Hovered | Status::Pressed);
         iced::widget::button::Style {
@@ -365,8 +552,8 @@ pub(crate) fn button_style(
 /// style` (`theme/tests.rs`) fails otherwise.
 pub(crate) fn scrollable_style(
     theme: Theme,
-) -> impl Fn(&iced::Theme, iced::widget::scrollable::Status) -> iced::widget::scrollable::Style {
-    move |_base_theme: &iced::Theme, _status: iced::widget::scrollable::Status| {
+) -> impl Fn(&AppTheme, iced::widget::scrollable::Status) -> iced::widget::scrollable::Style {
+    move |_base_theme: &AppTheme, _status: iced::widget::scrollable::Status| {
         use iced::widget::scrollable::{AutoScroll, Rail, Scroller, Style};
         let rail = Rail {
             background: None,
@@ -403,8 +590,8 @@ pub(crate) fn scrollable_style(
 /// look (the tab strip's) sets `.style(..)` after it, as before.
 pub(crate) fn button<'a, Message>(
     theme: Theme,
-    content: impl Into<iced::Element<'a, Message>>,
-) -> iced::widget::Button<'a, Message>
+    content: impl Into<Element<'a, Message>>,
+) -> iced::widget::Button<'a, Message, AppTheme>
 where
     Message: 'a,
 {

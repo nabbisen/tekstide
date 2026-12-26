@@ -25,9 +25,10 @@
 //! and its state visible" (RFC-017) means the row exists, not that it
 //! renders a grid.
 
+use crate::theme::Element;
 use crate::theme::text;
 use iced::widget::{container, row};
-use iced::{Background, Border, Element, Length};
+use iced::{Background, Border, Length};
 
 use tekstide_core::domain::{TerminalStatus, VisibleSlot};
 
@@ -82,8 +83,8 @@ fn entry_text(catalog: &Catalog, entry: &SessionBarEntry) -> String {
     )
 }
 
-fn entry_style(theme: Theme) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_base_theme: &iced::Theme| container::Style {
+fn entry_style(theme: Theme) -> impl Fn(&crate::theme::AppTheme) -> container::Style {
+    move |_base_theme: &crate::theme::AppTheme| container::Style {
         background: Some(Background::Color(theme.background())),
         text_color: Some(theme.foreground()),
         border: Border {

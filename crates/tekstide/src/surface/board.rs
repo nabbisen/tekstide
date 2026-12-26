@@ -64,9 +64,10 @@ use tekstide_core::project_board::{
 };
 use tekstide_core::text_safety;
 
+use crate::theme::Element;
 use crate::theme::text;
+use iced::Length;
 use iced::widget::{column, container, scrollable};
-use iced::{Element, Length};
 
 use crate::i18n::{Catalog, CatalogArgs};
 use crate::theme::Theme;
@@ -277,7 +278,7 @@ fn path_field_section<'a, Message: 'a + Clone>(
             .width(Length::Fill)
             .padding(8)
             .style(
-                move |_base_theme: &iced::Theme| iced::widget::container::Style {
+                move |_base_theme: &crate::theme::AppTheme| iced::widget::container::Style {
                     background: Some(iced::Background::Color(theme.surface_elevated())),
                     text_color: Some(theme.foreground()),
                     border: iced::Border {
@@ -476,7 +477,7 @@ fn badges<'a, Message: 'a>(
                     left: 9.0,
                 })
                 .style(
-                    move |_base_theme: &iced::Theme| iced::widget::container::Style {
+                    move |_base_theme: &crate::theme::AppTheme| iced::widget::container::Style {
                         background: Some(iced::Background::Color(theme.background())),
                         text_color: Some(theme.foreground()),
                         border: iced::Border {
@@ -571,7 +572,7 @@ fn row_view<'a, Message: 'a + Clone>(
         .width(Length::Fill)
         .padding(12)
         .style(
-            move |_base_theme: &iced::Theme| iced::widget::container::Style {
+            move |_base_theme: &crate::theme::AppTheme| iced::widget::container::Style {
                 background: Some(iced::Background::Color(theme.surface_elevated())),
                 text_color: Some(theme.foreground()),
                 border: iced::Border {
