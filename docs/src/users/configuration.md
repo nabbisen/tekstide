@@ -157,8 +157,8 @@ chooses dark or light, and everything on this page then works as if you had writ
   "system", and the system has not said whether it prefers light or dark, so the dark theme is in
   force."* On Linux the setting comes from the desktop portal, so a desktop without one, or one set
   to no preference, has not said.
-- **On macOS, Tekstide cannot follow the system's setting yet.** Dark is in force, and the board
-  says so.
+- **On macOS, the setting is read when Tekstide starts.** A change while it runs takes effect the
+  next time it starts, and the Project Board says so.
 
 A color is `#` and six hex digits (`#RRGGBB`; eight for the scrim, `#RRGGBBAA`). Nothing else —
 no color names, no `rgb()`.

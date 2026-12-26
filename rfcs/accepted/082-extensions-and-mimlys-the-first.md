@@ -393,3 +393,29 @@ would also carry one application's protocol.
 
 **No reply to mimlys is needed.** They asked to be told only if something is lacking, and nothing
 is, before slice A's design.
+
+## mimlys 0.16.0 released, 2026-12-26
+
+Read by the reviewer from the release's own notes (`gh release view 0.16.0 -R nabbisen/mimlys`).
+**Slice A's two prerequisites are met:**
+- **The contract is frozen at 0.16.0,** and 1.0.0 changes nothing it covers. That is V7's floor.
+- **A decision names what it answers.** `approve` and `reject` take `--approval ID`, or
+  `--plan VERSION`. A decision for a request no longer pending is refused as `state`, and decides
+  nothing. That is the fix asked for on 2026-12-19, under the flag name the answer promised to give
+  with the release.
+
+**Also relevant to slice A:**
+- a second stop signal under `--json` now writes an error of the kind `interrupted`;
+- the crates are not a library, so Tekstide drives `mimlys` by its commands only, as slice A
+  already does.
+
+**Checked against the source as well,** in the owner's copy at the `0.16.0` tag (`41217b5`):
+- `docs/src/maintainers/contract.md` opens with "Frozen at 0.16.0".
+- `crates/mimlys/src/cli.rs` gives `approve` and `reject` `--approval ID`, which conflicts with
+  `--plan`. It is refused, deciding nothing, when the request is no longer pending.
+- **The flag also takes a prefix of four characters or more. Slice A always passes the full
+  `approval_id`** that `task show --json` gave for the card shown, never a prefix. The card shown
+  and the request answered are then the same by construction, not by a match.
+
+**Slice A's order follows RFC-083 T4,** which is in progress. Tekstide supports mimlys 0.16.0 and
+later.
