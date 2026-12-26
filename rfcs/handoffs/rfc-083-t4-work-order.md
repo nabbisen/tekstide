@@ -8,7 +8,10 @@
 - **765, `base = "system"`,** on every platform, with macOS saying it cannot follow yet;
 - **766, the macOS measurement:** a committed probe and an advisory CI job. It changes no product
   behavior;
-- **767, the remembered mode,** added after 765 found a dark frame at startup.
+- **767, the remembered mode,** added after 765 found a dark frame at startup;
+- **768, macOS at startup,** added after 766's measurement;
+- **769, macOS while running:** Tekstide's own theme type, ordered by the owner after 768, measured
+  first.
 
 They are independent; do 765 first. What macOS then does is ordered from 766's result. The book and
 the changelog are mine: give me the facts, not the text.
@@ -209,6 +212,133 @@ decision of 2026-12-24 answers with the remembered mode.
 first view's background must be `0.98`, and every view before the reply too.
 
 Report it as 765 did, with the log's lines. No recording is needed: the protocol argument stands.
+
+## Slice D (768): macOS reads the system's setting when Tekstide starts, added 2026-12-26 after review 766
+
+**Why:** review 766 measured, and `iced_winit` 0.14.1's source agrees:
+- **At startup, the reading is right.** `iced` reads the window's appearance when the window opens,
+  before it pins the window to the program's theme. See `lib.rs`, `window.theme()` just before
+  `window.raw.set_theme(..)`. It answered `Light` with the program returning `Dark`.
+- **After that, no change arrives.** The pinned window stops hearing the system. `system::theme()`
+  only returns `iced`'s own cached value; it does not ask the system again.
+
+So macOS can follow the setting at startup, and not while Tekstide runs.
+
+### What it does
+
+1. **The resolution changes on macOS only:**
+
+   | Platform, and what the system said | In force | The board's line |
+   | --- | --- | --- |
+   | macOS, `Light` | light | *at start* |
+   | macOS, `Dark` | dark | *at start* |
+   | macOS, `None` | dark | *not said* |
+
+   - Linux is unchanged.
+   - **The *unavailable* case goes,** with its board line and its picker-row state.
+2. **The same code applies whatever arrives,** on both platforms. If a later `iced` delivers changes
+   on macOS, they are followed, and the *at start* line becomes the only thing to remove.
+3. **The remembered mode** (slice C) **works on macOS as on Linux.**
+
+### The strings, word for word
+
+The *at start* line:
+
+```
+Configuration: theme.base is "system", and on macOS Tekstide reads the system's setting only when it starts, so a change takes effect the next time Tekstide starts.
+```
+
+The picker's fourth row, with the *unavailable* state removed:
+
+```
+theme-picker-system-row = { $state ->
+    [light] Follow the system: light, now
+    [dark] Follow the system: dark, now
+   *[not-said] Follow the system: it has not said, so dark
+}
+```
+
+### The probe's job
+
+- **It moves to its own workflow,** run on a push to `main` that changes `Cargo.lock`, the probe or
+  the driver, and on `workflow_dispatch`.
+  - It is scaffolding for `iced`'s and `winit`'s releases, so a dependency update is what must
+    re-run it.
+  - It must not take a scarce macOS runner on every push.
+- **The driver gains one case:** `some`, started with the live mode **dark**. It must report
+  `Dark` at startup. That measures the *at start* claim in the direction 766 did not.
+
+### Tests
+
+**In `tekstide-core`:**
+- **The resolution, for every row:** the table above, and Linux's.
+- **No *unavailable* state remains.** No `SystemNote` variant has that meaning.
+
+**In `tekstide`:**
+- **macOS, a reply of `Light`:** light, with the *at start* line.
+- **macOS, a reply of `None`:** dark, with the *not said* line.
+- **macOS, a change after the reply:** applied, as on Linux.
+- **The picker's row** in its three states.
+- **The remembered mode on macOS,** for both words.
+
+**One ablation, with `ablate.sh`:** macOS still resolves to *unavailable*. It must go red on the
+macOS `Light` test.
+
+## Slice E (769): macOS follows a change while running, ordered 2026-12-26 by the owner
+
+**Why:** `iced` pins a window to the program's theme mode, and `iced::Theme` always has one, Light
+or Dark: a custom palette's mode comes from its `is_dark`. A program theme whose
+`theme::Base::mode()` returns `Mode::None` leaves the window unpinned. That is `iced_winit`
+0.14.1's `window/state.rs`, from line 218, and `conversion::window_theme`. An unpinned window hears
+the system: 766's `none` variant did.
+
+### Step 1: measure first
+
+- **The probe gains a third variant, `own`:** its own theme type, implementing `theme::Base` with
+  `mode()` returning `Mode::None`, and the `Catalog` traits for the widgets it draws.
+- **The macOS job runs it as it runs `none`.**
+- **Report it under a dated heading** in `rfcs/handoffs/083-t4-spike.md`.
+
+**If `own` shows no change after `osascript`, stop and report.** The refactor below is then not
+done.
+
+### Step 2: Tekstide's own theme type
+
+1. **A type in `crates/tekstide/src/theme.rs` is the program's theme,** in place of `iced::Theme`.
+   - It carries Tekstide's roles. Every style function takes it.
+   - **It implements `Catalog` for each `iced` widget Tekstide uses:** `text`, `button`, `container`,
+     `scrollable` and `text_input`, plus whatever the build names. The default style of each is
+     drawn from the roles.
+   - **So no `iced` default palette is left anywhere:** T0's principle, now by type, not by
+     convention.
+2. **Its `mode()`:**
+   - under a theme by name, `Light` or `Dark` from the theme in force, so the window is pinned as
+     today;
+   - under `base = "system"`, `Mode::None`, so the window is not.
+3. **`Base::default(mode)`** gives Tekstide's dark or light theme. `palette()` gives the roles, as
+   `iced_theme` does today, so `iced`'s debug overlay keeps working.
+4. **When the probe's `own` and the macOS run confirm it:**
+   - the *at start* line of slice D goes;
+   - macOS resolves as Linux does.
+
+   Name that change in the request.
+
+### Tests
+
+- **Every widget's default style comes from the roles.** No `iced` palette color is reachable:
+  scan for `iced::Theme` outside the theme module, and require none.
+- **`mode()`:** under each theme by name, and under `"system"`.
+- **Every existing test passes, unchanged in what it asserts.** This step changes no color.
+  - **Name any test you had to change, and why.**
+
+**One ablation, with `ablate.sh`:** `mode()` returns the resolved mode under `"system"`. It must go
+red on the `mode()` test. The macOS probe's `own` variant shows the effect on a real window.
+
+### Evidence, besides the usual
+
+- **The probe's `own` run on macOS,** with its log lines.
+- **The headless screenshots, before and after, compared pixel for pixel** for the three themes:
+  the window, one dialog, and the terminal. No pixel may change.
 
 ## Evidence, for each slice
 

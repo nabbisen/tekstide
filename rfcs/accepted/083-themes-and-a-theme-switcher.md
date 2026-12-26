@@ -529,3 +529,23 @@ sees one dark frame at every start.
 - Read and written only under `base = "system"`, and written only when the resolved theme changes.
 - *Clean:* one word of state, by the same rules as the one file of its kind.
 - *Not misunderstood:* the first frame is the theme the window will show.
+
+## Decided 2026-12-26: macOS, after the measurement (review 766)
+
+**Measured on `macos-latest`, and confirmed by `iced_winit` 0.14.1's source:**
+- At startup, the system's setting is read correctly, before `iced` pins the window to the
+  program's theme mode.
+- After that, no change arrives while the window is pinned. `iced::Theme` always has a mode, so it
+  is always pinned.
+
+**Two slices, in the T4 order:**
+- **768: macOS follows the setting at startup.** A status line says a change takes effect at the
+  next start. The *unavailable* state goes.
+  - *Not misunderstood:* the line says exactly what happens.
+- **769: macOS follows a change while running,** ordered by the owner on 2026-12-26.
+  - **Tekstide's own theme type,** whose mode is `None` under `"system"`, so the window is not
+    pinned.
+  - **Measured first by the probe;** no refactor if it fails.
+  - *Clean:* it also makes T0's principle (no `iced` default color reachable) hold by type.
+- **The probe's job runs when a dependency changes,** not on every push. It is scaffolding for
+  `iced`'s and `winit`'s releases.
