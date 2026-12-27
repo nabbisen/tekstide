@@ -435,3 +435,43 @@ The order is `rfcs/handoffs/rfc-082-slice-0-and-a-spike-work-order.md`, review 7
   - how the dialog shows `rendered` both unchanged and safely;
   - whether plans are in slice A.
 - *Calm:* the design is not guessed from documentation. Each choice rests on a measured answer.
+
+## Decided 2026-12-27: on the spike's facts (review 770)
+
+**First, a defect of Tekstide's own, ordered ahead of slice A.**
+- An AI CLI run's terminal is never shown: it stays `Hidden`, and only `Primary` takes keys.
+- So no interactive AI CLI, mimlys included, can be used in the window.
+- The order is `rfcs/handoffs/ai-cli-run-reachable-work-order.md`, review 771.
+- **Slice 0's page waits for it.**
+
+**Slice A, decided:**
+1. **Served only.**
+   - Started with `run --detach --json`. mimlys's refusal without a daemon is shown as mimlys words
+     it.
+   - Tekstide runs mimlys's commands itself, with `XDG_RUNTIME_DIR` passed.
+   - Why:
+     - an embedded task holds the store, and leaves no asker;
+     - an embedded task killed mid-step is left `recovery pending`;
+     - a served task stays answerable after Tekstide quits (V4, V5).
+2. **No follower per task:** `events --json --since <position>`, polled only while a task Tekstide
+   started is live; `task show --json` for the task that changed. The interval is measured in the
+   slice.
+3. **The card comes from `task show --json` only.**
+   - `rendered`, as mimlys's, through Tekstide's escaping renderer.
+   - `arguments[].value` in full: `rendered` is cut at about 3 700 characters.
+   - `model_reason` apart, as the model's, untrusted, and escaped.
+   - The decision sends the full `approval_id` read with the card.
+   - Both stale refusals mean "decided elsewhere": read again.
+   - A note is capped at 500 code points.
+4. **Plans are out of slice A.**
+   - Tekstide never passes `--plan-first`.
+   - A task waiting for a plan is shown with the command that answers it.
+5. **The version comes from `mimlys --version`.** Anything before 0.16.0 is refused: 0.15 has no
+   `--approval`.
+6. **A task's project:** `scope.root` against the project's canonical path (V6).
+
+*Checked against the philosophy.*
+- *Safe:* one channel, the exact card, and escaping that does not trust mimlys's sanitizer.
+- *Robust:* nothing waits on a process that never exits.
+- *Not misunderstood:* a plan is never shown as nothing to answer, and the quit question will tell
+  the truth per mode.
