@@ -549,3 +549,24 @@ sees one dark frame at every start.
   - *Clean:* it also makes T0's principle (no `iced` default color reachable) hold by type.
 - **The probe's job runs when a dependency changes,** not on every push. It is scaffolding for
   `iced`'s and `winit`'s releases.
+
+## Decided 2026-12-27: T4 complete (reviews 765 to 769)
+
+**`base = "system"` follows the system's light or dark setting on Linux and macOS,** at once while
+Tekstide runs, without writing the file.
+- The first frame is the remembered theme.
+- *Not said* is dark, with a line.
+- High contrast is chosen by name only.
+
+**Tekstide's own theme type** (`AppTheme`) replaced `iced::Theme`, so no `iced` default color is
+reachable, by type.
+
+**On macOS the window is never pinned to a theme's mode.** Measured in review 769, round 2:
+- a pinned window ignores a system change to its own mode;
+- after the unpin, no event corrects `iced`'s cache.
+
+So the title bar follows the system on macOS, whatever the theme. It carries no fact; a false *now*
+in the picker would.
+
+**Verification scaffolding kept:** the probe (`examples/t4_probe.rs`) and its workflow. It runs
+again when `Cargo.lock` changes, because the result belongs to `iced`'s and `winit`'s releases.

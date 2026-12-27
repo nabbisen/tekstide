@@ -159,6 +159,11 @@ chooses dark or light, and everything on this page then works as if you had writ
   force."* On Linux the setting comes from the desktop portal, so a desktop without one, or one set
   to no preference, has not said.
 
+**On macOS, the title bar follows the system's light or dark setting, whatever the theme.** Tekstide
+draws everything inside the window in the theme's colors. The title bar is left to the system so that
+Tekstide always hears a change of the setting: a window held to one theme's light or dark stops
+hearing it there.
+
 A color is `#` and six hex digits (`#RRGGBB`; eight for the scrim, `#RRGGBBAA`). Nothing else —
 no color names, no `rgb()`.
 
