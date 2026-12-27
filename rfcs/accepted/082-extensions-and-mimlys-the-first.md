@@ -419,3 +419,19 @@ Read by the reviewer from the release's own notes (`gh release view 0.16.0 -R na
 
 **Slice A's order follows RFC-083 T4,** which is in progress. Tekstide supports mimlys 0.16.0 and
 later.
+
+## Ordered 2026-12-27: slice 0's facts and slice A's spike
+
+The order is `rfcs/handoffs/rfc-082-slice-0-and-a-spike-work-order.md`, review 770.
+- **Part 1, the facts for slice 0's book page,** measured in a Tekstide terminal: the profile, the
+  prompt, the trust rule and the quit question. The page itself is the reviewer's.
+- **Part 2, twelve questions slice A's design depends on,** each answered by running mimlys 0.16.0
+  from its checked release archive:
+  - on the scripted `fake` backend, so no model runs;
+  - in a throwaway store, so the real store and daemon are never touched.
+- **What the facts settle is decided by the reviewer** in slice A's order:
+  - daemon or embedded;
+  - the follower's cost;
+  - how the dialog shows `rendered` both unchanged and safely;
+  - whether plans are in slice A.
+- *Calm:* the design is not guessed from documentation. Each choice rests on a measured answer.
