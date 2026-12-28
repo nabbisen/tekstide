@@ -1,4 +1,5 @@
 use std::os::unix::fs::PermissionsExt;
+mod ai_cli_run_reachable;
 mod editor_baseline;
 mod editor_column_width;
 mod editor_rows;
@@ -14176,7 +14177,7 @@ fn opening_help_through_a_real_key_event_shows_every_live_binding() {
     );
     assert_eq!(
         lines.len(),
-        27,
+        29,
         "the Help modal's own data source must list every live binding, Ctrl+Alt+K included"
     );
 }
@@ -18302,6 +18303,7 @@ fn click_message_kind_classifies_every_real_on_press_message() {
         Message::OpenApprovalHistoryEntry(tekstide_core::domain::ApprovalId::new_uuid()),
         Message::ToggleProjectModeButtonPressed,
         Message::LaunchTerminalButtonPressed,
+        Message::TerminalSessionPressed(tekstide_core::domain::TerminalId::new_uuid()),
         Message::SaveActiveDocumentButtonPressed,
         Message::LaunchAgentRunButtonPressed,
         Message::OpenCurrentAgentRunDetailButtonPressed,
@@ -24822,8 +24824,9 @@ fn the_help_binding_column_scales_with_the_configured_body_size() {
         width_at(14.0) > 110.0,
         "no narrower than the fixed column was"
     );
-    // 8.2 ems is the widest chord measured in the widest face measured.
-    assert!(width_at(17.0) >= 8.2 * 17.0);
+    // 8.2 ems was the widest twelve-character chord in the widest face measured; review 771's
+    // seventeen-character `Ctrl+Alt+PageDown` scales that to about 11.6.
+    assert!(width_at(17.0) >= 11.6 * 17.0);
 }
 
 // --- RFC-055 PR-055-C: `explorer.show_ignored` --------------------------------

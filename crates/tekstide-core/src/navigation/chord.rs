@@ -56,8 +56,13 @@
 //! * **At least `Ctrl` or `Alt`.** A global binding on a bare letter, or on
 //!   `Shift` plus a letter, would take that key away from typing in the
 //!   terminal and the editor -- a rebind that makes the product unusable.
-//! * **One key, `A`-`Z` or `0`-`9`.** Named keys (`Enter`, `Tab`, arrows, `F1`)
-//!   are the surfaces' own and the focus cycle's; none is rebindable.
+//! * **One key, `A`-`Z`, `0`-`9`, `PageUp` or `PageDown`.** Named keys (`Enter`, `Tab`,
+//!   arrows, `F1`) are the surfaces' own and the focus cycle's; none of those is
+//!   rebindable. **`PageUp` and `PageDown` are the two exceptions (review 771):** the
+//!   previous and next terminal's own default chords are `Ctrl+Alt+PageUp` and
+//!   `Ctrl+Alt+PageDown`, the browser-tab and terminal-tab convention, and a default has to
+//!   be a chord this grammar can parse. With `Ctrl` or `Alt` held, as the rule above
+//!   requires, neither takes a key from typing: a bare `PageUp` still scrolls.
 //! * **No `Shift` with a digit.** `Shift+1` arrives as `!` on one layout and
 //!   `1` on another, so the chord would silently never match. Refused rather
 //!   than accepted and unreachable (§4).
@@ -74,7 +79,16 @@ pub struct Chord {
     ctrl: bool,
     alt: bool,
     shift: bool,
-    key: char,
+    key: ChordKey,
+}
+
+/// The one key of a chord: a letter or a digit (stored upper-case), or one of the two page
+/// keys (review 771).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum ChordKey {
+    Character(char),
+    PageUp,
+    PageDown,
 }
 
 /// Why a chord was refused. **Carries no text from the file**: each variant is
@@ -89,7 +103,7 @@ pub enum ChordError {
     RepeatedModifier,
     /// No key after the modifiers, or more than one.
     NoSingleKey,
-    /// The key is not `A`-`Z` or `0`-`9`.
+    /// The key is not `A`-`Z`, `0`-`9`, `PageUp` or `PageDown`.
     KeyNotRebindable,
     /// Neither `Ctrl` nor `Alt`: it would take a key from typing.
     NoCtrlOrAlt,
@@ -104,7 +118,7 @@ impl Chord {
             return Err(ChordError::Empty);
         }
         let (mut ctrl, mut alt, mut shift) = (false, false, false);
-        let mut key: Option<char> = None;
+        let mut key: Option<ChordKey> = None;
         let parts: Vec<&str> = spelling.split('+').collect();
         for (index, part) in parts.iter().enumerate() {
             let part = part.trim();
@@ -125,6 +139,18 @@ impl Chord {
                         return Err(ChordError::NoSingleKey);
                     }
                 }
+                None if part.eq_ignore_ascii_case("pageup")
+                    || part.eq_ignore_ascii_case("pagedown") =>
+                {
+                    if !is_last || key.is_some() {
+                        return Err(ChordError::NoSingleKey);
+                    }
+                    key = Some(if part.eq_ignore_ascii_case("pageup") {
+                        ChordKey::PageUp
+                    } else {
+                        ChordKey::PageDown
+                    });
+                }
                 None => {
                     let mut characters = part.chars();
                     let (Some(character), None) = (characters.next(), characters.next()) else {
@@ -137,18 +163,23 @@ impl Chord {
                     if !is_last || key.is_some() {
                         return Err(ChordError::NoSingleKey);
                     }
-                    key = Some(character.to_ascii_uppercase());
+                    key = Some(ChordKey::Character(character.to_ascii_uppercase()));
                 }
             }
         }
         let key = key.ok_or(ChordError::NoSingleKey)?;
-        if !key.is_ascii_alphanumeric() {
+        if let ChordKey::Character(character) = key
+            && !character.is_ascii_alphanumeric()
+        {
             return Err(ChordError::KeyNotRebindable);
         }
         if !ctrl && !alt {
             return Err(ChordError::NoCtrlOrAlt);
         }
-        if shift && key.is_ascii_digit() {
+        if let ChordKey::Character(character) = key
+            && shift
+            && character.is_ascii_digit()
+        {
             return Err(ChordError::ShiftWithDigit);
         }
         Ok(Self {
@@ -270,6 +301,10 @@ impl fmt::Display for Chord {
         if self.shift {
             formatter.write_str("Shift+")?;
         }
-        write!(formatter, "{}", self.key)
+        match self.key {
+            ChordKey::Character(character) => write!(formatter, "{character}"),
+            ChordKey::PageUp => formatter.write_str("PageUp"),
+            ChordKey::PageDown => formatter.write_str("PageDown"),
+        }
     }
 }

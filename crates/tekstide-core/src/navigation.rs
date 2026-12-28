@@ -45,7 +45,14 @@ pub enum NavigationAction {
     UndoActiveDocument,
     /// The mirror of `UndoActiveDocument`: `Ctrl+Shift+Z`.
     RedoActiveDocument,
-    CycleVisibleTerminalSession,
+    /// **Review 771:** makes the next terminal of the active project, in the session bar's
+    /// order, the `Primary` one, and wraps around; with one session or none it does nothing.
+    /// Replaces `CycleVisibleTerminalSession`, a dead action whose certificate said there was
+    /// no way to bring an existing session back to `Primary`: there is one now. Shell-local,
+    /// like `SwitchActiveDocument`: the session set and its order live in the shell's panes.
+    NextTerminal,
+    /// **Review 771:** the mirror of `NextTerminal`: the previous session, wrapping.
+    PreviousTerminal,
     /// RFC-022 PR-022-D: launches a real AgentRun in the active project,
     /// through a code-defined profile (`AiCliProfile::default_for_host`)
     /// resolved at launch time -- see response 218. Distinct from
@@ -174,7 +181,7 @@ impl NavigationAction {
     /// Every action, in declaration order. `config_name` is an exhaustive match,
     /// so adding an action without a name does not compile; a test holds this
     /// list to the policy so adding one without a rule does not pass.
-    pub const ALL: [NavigationAction; 30] = [
+    pub const ALL: [NavigationAction; 31] = [
         Self::OpenProjectBoard,
         Self::OpenProjectEntryField,
         Self::SwitchActiveProject,
@@ -184,7 +191,8 @@ impl NavigationAction {
         Self::SaveActiveDocument,
         Self::UndoActiveDocument,
         Self::RedoActiveDocument,
-        Self::CycleVisibleTerminalSession,
+        Self::NextTerminal,
+        Self::PreviousTerminal,
         Self::LaunchAgentRun,
         Self::OpenCurrentAgentRunDetail,
         Self::OpenApprovalHistory,
@@ -221,7 +229,8 @@ impl NavigationAction {
             Self::SaveActiveDocument => "save_active_document",
             Self::UndoActiveDocument => "undo_active_document",
             Self::RedoActiveDocument => "redo_active_document",
-            Self::CycleVisibleTerminalSession => "cycle_visible_terminal_session",
+            Self::NextTerminal => "next_terminal",
+            Self::PreviousTerminal => "previous_terminal",
             Self::LaunchAgentRun => "launch_agent_run",
             Self::OpenCurrentAgentRunDetail => "open_current_agent_run_detail",
             Self::OpenApprovalHistory => "open_approval_history",
@@ -492,13 +501,13 @@ impl KeybindingPolicy {
                 // not by inspection alone). Takes RFC-036's dead-action
                 // count from four to three.
                 KeybindingRule::bound(NavigationAction::SwitchActiveProject, "Ctrl+Alt+N"),
-                KeybindingRule::dead(
-                    NavigationAction::CycleVisibleTerminalSession,
-                    "No handler exists, so no chord can be offered for it. A new launch becomes \
-                     the Primary session, the only one that receives keystrokes; there is no \
-                     way to bring an existing session back to Primary. Switching sessions is a \
-                     new action with its own design, not something configuration can supply.",
-                ),
+                // Review 771: `Ctrl+Alt+PageDown` and `Ctrl+Alt+PageUp`, the browser-tab and
+                // terminal-tab convention. Not a letter: every mnemonic letter is taken, and these
+                // two are a pair that belong on a pair of keys. Neither collides with any other
+                // rule (checked mechanically by
+                // `next_and_previous_terminal_shortcuts_collide_with_no_other_rule`).
+                KeybindingRule::bound(NavigationAction::NextTerminal, "Ctrl+Alt+PageDown"),
+                KeybindingRule::bound(NavigationAction::PreviousTerminal, "Ctrl+Alt+PageUp"),
                 // pr-020-b-report-surface.md: `Configurable` with a
                 // `None` binding reads as "a user can bind this" but
                 // actually means "unreachable until RFC-023 exists" --
@@ -685,11 +694,12 @@ impl KeybindingPolicy {
     /// the point of deriving this instead of writing a list:
     ///
     /// - A `Dead` rule (no chord, with a stated reachability) is **dead**, not
-    ///   pending. `CycleVisibleTerminalSession` and `OpenSafeCloseDialog`
-    ///   are in this state (RFC-039 PR-039-B moved `SwitchActiveProject`
-    ///   out of it, down from four to three; the change review surface
-    ///   handoff moved `OpenDiffReview` out of it, down from three to
-    ///   two); advertising a dead one would promise an action no key can
+    ///   pending. `OpenSafeCloseDialog` is in this state (RFC-039 PR-039-B
+    ///   moved `SwitchActiveProject` out of it, down from four to three; the
+    ///   change review surface handoff moved `OpenDiffReview` out of it, down
+    ///   from three to two; review 771 moved the other, `CycleVisibleTerminal
+    ///   Session`, out by building `NextTerminal` and `PreviousTerminal`);
+    ///   advertising a dead one would promise an action no key can
     ///   reach. This project has already had to fix that exact category
     ///   error three times in the policy itself (`OpenTrustSettings`,
     ///   `OpenApprovalHistory`, `OpenCurrentAgentRunDetail`) -- help

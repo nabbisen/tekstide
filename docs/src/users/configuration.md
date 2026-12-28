@@ -92,6 +92,8 @@ terminal, and a dialog still swallows every key but its own.
 | `save_active_document` | `Ctrl+S` |
 | `undo_active_document` | `Ctrl+Z` |
 | `redo_active_document` | `Ctrl+Shift+Z` |
+| `next_terminal` | `Ctrl+Alt+PageDown` |
+| `previous_terminal` | `Ctrl+Alt+PageUp` |
 | `launch_agent_run` | `Ctrl+Alt+A` |
 | `open_current_agent_run_detail` | `Ctrl+Alt+R` |
 | `open_approval_history` | `Ctrl+Alt+H` |
@@ -111,11 +113,9 @@ terminal, and a dialog still swallows every key but its own.
 | `set_interface_scale_to_step_5` | `Ctrl+Alt+5` |
 | `reset_interface_scale` | `Ctrl+Alt+0` |
 
-**Two actions have no chord and cannot be rebound**, and neither is an oversight:
-`cycle_visible_terminal_session` (there is no handler — a new terminal becomes the one that receives
-keystrokes, and no existing one can be brought back), and `open_safe_close_dialog` (the
-close-project dialog is reached from a project tab's close button and from `Delete` on a focused
-tab; a third route was not built). Naming either in the file is refused.
+**One action has no chord and cannot be rebound**, and it is not an oversight:
+`open_safe_close_dialog` (the close-project dialog is reached from a project tab's close button and
+from `Delete` on a focused tab; a third route was not built). Naming it in the file is refused.
 
 **A configuration file inside a project is never read.** The file above is the only one, and it is
 in *your* configuration directory: a repository cannot rebind a key.

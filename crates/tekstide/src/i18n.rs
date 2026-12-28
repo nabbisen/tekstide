@@ -155,6 +155,20 @@ impl<'a> CatalogArgs<'a> {
         self
     }
 
+    /// **Review 771:** text a catalog lookup produced, put into another lookup. The only text
+    /// this accepts is a [`CatalogText`], whose only source is [`Catalog::get_text_with_args`]
+    /// -- so every untrusted piece in it went in as a `DisplayText` already, and what is
+    /// composed here was escaped and isolated once, at its own placeholder, and is not
+    /// escaped a second time (which would show Fluent's own isolation marks as `<U+2068>`).
+    pub fn composed(
+        mut self,
+        name: impl Into<std::borrow::Cow<'a, str>>,
+        value: &CatalogText,
+    ) -> Self {
+        self.inner.set(name, FluentValue::from(value.0.clone()));
+        self
+    }
+
     /// A compile-time literal symbol. See the module doc for why
     /// `&'static str` is the boundary that matters here.
     pub fn trusted_symbol(
@@ -166,6 +180,13 @@ impl<'a> CatalogArgs<'a> {
         self
     }
 }
+
+/// **Review 771:** the result of a catalog lookup that is to be an argument of another one
+/// ([`CatalogArgs::composed`]). It has no public constructor but
+/// [`Catalog::get_text_with_args`], and no accessor: it cannot be turned back into a string
+/// to be concatenated or re-escaped.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CatalogText(String);
 
 /// Locale preference inputs above OS-locale detection, in precedence
 /// order. Both fields are `None` today -- `main.rs` has flag parsing
@@ -273,6 +294,11 @@ impl Catalog {
     /// the only way to build these.
     pub fn get_with_args(&self, key: &str, args: &CatalogArgs) -> String {
         self.get_with_args_impl(key, Some(&args.inner))
+    }
+
+    /// [`Self::get_with_args`], for a result that is itself an argument of another lookup.
+    pub fn get_text_with_args(&self, key: &str, args: &CatalogArgs) -> CatalogText {
+        CatalogText(self.get_with_args(key, args))
     }
 
     fn get_with_args_impl(&self, key: &str, args: Option<&FluentArgs>) -> String {

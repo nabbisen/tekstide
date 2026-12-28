@@ -494,6 +494,9 @@ keyboard-help-reload-configuration = Re-read the configuration file
 configured-profile-dialog-title = Launch a configured AI CLI?
 configured-profile-dialog-body = Your configuration file asks to launch { $executable }. It was defined in { $path }. Nothing from that file has run yet this session.
 configured-profile-dialog-launch = Launch it
+# Review 771: a bare command is not at a path yet; it is looked for, on the reviewed system
+# directories, when the launch happens. The earlier wording claimed more than anyone had checked. `$command` and `$searched` are both routed through `text_safety::quote_untrusted`.
+configured-profile-dialog-executable-lookup = { $command }, looked for in { $searched }
 # RFC-049 D4′, worded under RFC-047 §5: states the fact and why it happened,
 # implies no danger, and offers no fix from here, because there is none to
 # offer -- what could not be freed belongs to runs that may still be writing.
@@ -1891,6 +1894,8 @@ quit-dialog-not-confirmed-hint = Enter or Escape closes Tekstide.
 # RFC-083 T3 (review 763): the theme picker. The strings are the work order's, word for word, but for the
 # two button labels (`-keep`, `-cancel`), which the order names (`Keep`, `Cancel`) and does not give keys.
 keyboard-help-open-theme-picker = Choose the theme: dark, light, high contrast, or follow the system's setting
+keyboard-help-next-terminal = Show the next terminal of this project
+keyboard-help-previous-terminal = Show the previous terminal of this project
 theme-picker-title = Theme
 theme-picker-row = { $theme ->
     [dark] Dark, the default

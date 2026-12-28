@@ -92,9 +92,9 @@ fn action_catalog_key(action: NavigationAction) -> Option<&'static str> {
         }
         NavigationAction::ResetInterfaceScale => Some("keyboard-help-reset-interface-scale"),
         NavigationAction::OpenThemePicker => Some("keyboard-help-open-theme-picker"),
-        NavigationAction::CycleVisibleTerminalSession
-        | NavigationAction::OpenSafeCloseDialog
-        | NavigationAction::OpenCommandPalette => None,
+        NavigationAction::NextTerminal => Some("keyboard-help-next-terminal"),
+        NavigationAction::PreviousTerminal => Some("keyboard-help-previous-terminal"),
+        NavigationAction::OpenSafeCloseDialog | NavigationAction::OpenCommandPalette => None,
     }
 }
 
@@ -321,9 +321,17 @@ pub(crate) fn control_coverage(action: NavigationAction) -> Option<ControlCovera
              order lists a chord, the modal's own rows and its `Keep` and `Cancel` buttons, and no \
              top-bar control. Revisit when the owner asks for one.",
         )),
-        NavigationAction::CycleVisibleTerminalSession
-        | NavigationAction::OpenSafeCloseDialog
-        | NavigationAction::OpenCommandPalette => None,
+        // Review 771: the pointer's route to the same effect is the session bar, whose every entry is
+        // a button that makes its session `Primary` (`session_bar::view`).
+        NavigationAction::NextTerminal | NavigationAction::PreviousTerminal => {
+            Some(ControlCoverage::VisibleControl {
+                description: "the session bar's own entries, one button per terminal of the \
+                              project (surface::terminal::session_bar, review 771): a click \
+                              makes that session the one shown and typed into",
+                on_press_snippet: ".on_press(on_press(entry.id.clone()))",
+            })
+        }
+        NavigationAction::OpenSafeCloseDialog | NavigationAction::OpenCommandPalette => None,
     }
 }
 

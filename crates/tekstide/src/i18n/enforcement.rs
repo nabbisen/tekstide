@@ -628,6 +628,15 @@ fn generic_args() -> CatalogArgs<'static> {
             &tekstide_core::text_safety::quote_untrusted("Ctrl+Alt+C"),
         )
         .number("limit", 1u32)
+        // Review 771: `configured-profile-dialog-executable-lookup`'s two placeholders.
+        .untrusted(
+            "command",
+            &tekstide_core::text_safety::quote_untrusted("mimlys"),
+        )
+        .untrusted(
+            "searched",
+            &tekstide_core::text_safety::quote_untrusted("/usr/bin"),
+        )
         // RFC-054 PR-054-B: `project-board-configuration-fallback`.
         .number("ratio_whole", 1u32)
         .number("ratio_tenths", 1u32)

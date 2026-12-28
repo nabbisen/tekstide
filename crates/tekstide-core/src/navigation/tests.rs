@@ -518,7 +518,8 @@ fn primary_navigation_workflows_have_keyboard_policy_entries() {
         NavigationAction::OpenProjectBoard,
         NavigationAction::SwitchActiveProject,
         NavigationAction::ToggleProjectMode,
-        NavigationAction::CycleVisibleTerminalSession,
+        NavigationAction::NextTerminal,
+        NavigationAction::PreviousTerminal,
         NavigationAction::LaunchAgentRun,
         NavigationAction::OpenCurrentAgentRunDetail,
         NavigationAction::OpenApprovalHistory,
@@ -569,6 +570,8 @@ fn advertised_bindings_are_exactly_the_live_ones() {
             "Ctrl+Shift+Z",
             "Ctrl+Alt+A",
             "Ctrl+Alt+N",
+            "Ctrl+Alt+PageDown",
+            "Ctrl+Alt+PageUp",
             "Ctrl+Alt+R",
             "Ctrl+Alt+H",
             "Ctrl+Alt+U",
@@ -662,10 +665,10 @@ fn every_rule_is_exactly_one_of_reserved_bound_or_dead_and_the_views_agree() {
         1,
         "only the command palette"
     );
-    assert_eq!(count(KeybindingStatus::Dead), 2);
+    assert_eq!(count(KeybindingStatus::Dead), 1);
     assert_eq!(
         count(KeybindingStatus::Bound),
-        policy.rules.len() - 3,
+        policy.rules.len() - 2,
         "everything else has a real, rebindable chord"
     );
 }
@@ -709,22 +712,13 @@ fn no_constructor_or_public_field_can_build_a_rule_that_is_both_bound_and_dead()
     );
 }
 
-/// The two dead actions were **decided**, each with its reachability stated
-/// (RFC-054 D3′): a certificate, not a chord, because neither has a handler
-/// and giving one a chord would be a new action (§7).
+/// The one dead action left was **decided**, with its reachability stated (RFC-054 D3′): a
+/// certificate, not a chord, because it has no handler and giving it a chord would be a new
+/// action (§7). Review 771 retired the other one, `CycleVisibleTerminalSession`, by building what
+/// it said did not exist: `NextTerminal` and `PreviousTerminal`.
 #[test]
-fn the_two_dead_actions_carry_a_stated_reachability() {
+fn the_one_dead_action_carries_a_stated_reachability() {
     let policy = KeybindingPolicy::linux_mvp();
-
-    let cycle = policy
-        .rule_for(NavigationAction::CycleVisibleTerminalSession)
-        .unwrap()
-        .dead_reachability()
-        .expect("dead");
-    assert!(
-        cycle.contains("Primary") && cycle.contains("no way"),
-        "{cycle}"
-    );
 
     let close = policy
         .rule_for(NavigationAction::OpenSafeCloseDialog)
@@ -779,8 +773,8 @@ fn every_advertised_chord_round_trips() {
         checked += 1;
     }
     assert_eq!(
-        checked, 28,
-        "twenty-eight chords are held (twenty-seven bound, one reserved)"
+        checked, 30,
+        "thirty chords are held (twenty-nine bound, one reserved)"
     );
 }
 
@@ -926,10 +920,6 @@ fn a_reserved_action_a_reserved_chord_and_a_dead_action_are_refused() {
         (NavigationAction::OpenCommandPalette, chord("Ctrl+Alt+J")),
         (NavigationAction::OpenHelp, chord("Ctrl+Shift+P")),
         (NavigationAction::OpenSafeCloseDialog, chord("Ctrl+Alt+Z")),
-        (
-            NavigationAction::CycleVisibleTerminalSession,
-            chord("Ctrl+Alt+Y"),
-        ),
     ]);
     let reason = |action| {
         resolution
@@ -953,7 +943,7 @@ fn a_reserved_action_a_reserved_chord_and_a_dead_action_are_refused() {
         reason(NavigationAction::OpenSafeCloseDialog),
         RefusalReason::NotRebindable(KeybindingStatus::Dead)
     );
-    assert_eq!(resolution.refusals.len(), 4);
+    assert_eq!(resolution.refusals.len(), 3);
     // Defaults stand.
     assert_eq!(
         effective(&resolution, NavigationAction::OpenHelp),
@@ -1153,4 +1143,65 @@ fn open_theme_picker_shortcut_is_a_candidate_that_collides_with_no_other_rule() 
         collisions.is_empty(),
         "Ctrl+Alt+E must not collide with any other rule, reserved or not: {collisions:?}"
     );
+}
+
+/// Review 771: `Ctrl+Alt+PageDown` and `Ctrl+Alt+PageUp` are the next and previous terminal's own
+/// default chords, checked mechanically against every other rule, reserved ones included.
+#[test]
+fn next_and_previous_terminal_shortcuts_collide_with_no_other_rule() {
+    let policy = KeybindingPolicy::linux_mvp();
+    for (action, name, chord_text) in [
+        (
+            NavigationAction::NextTerminal,
+            "next_terminal",
+            "Ctrl+Alt+PageDown",
+        ),
+        (
+            NavigationAction::PreviousTerminal,
+            "previous_terminal",
+            "Ctrl+Alt+PageUp",
+        ),
+    ] {
+        let rule = policy.rule_for(action).expect("a keyboard policy entry");
+        assert_eq!(rule.default_binding(), Some(chord_text));
+        assert_eq!(rule.status(), KeybindingStatus::Bound);
+        assert_eq!(action.config_name(), name);
+        assert_eq!(NavigationAction::from_config_name(name), Some(action));
+        let collisions: Vec<NavigationAction> = policy
+            .rules
+            .iter()
+            .filter(|other| other.action != action)
+            .filter(|other| other.default_binding() == rule.default_binding())
+            .map(|other| other.action)
+            .collect();
+        assert!(collisions.is_empty(), "{chord_text}: {collisions:?}");
+    }
+}
+
+/// Review 771: the page keys are the two named keys a chord may have, only with `Ctrl` or `Alt`
+/// held, and they print back in the one canonical spelling whatever case the file used.
+#[test]
+fn a_chord_may_end_in_page_up_or_page_down_and_only_those_named_keys() {
+    for (spelling, canonical) in [
+        ("Ctrl+Alt+PageDown", "Ctrl+Alt+PageDown"),
+        ("ctrl+alt+pageup", "Ctrl+Alt+PageUp"),
+        ("Alt+PAGEDOWN", "Alt+PageDown"),
+        ("Ctrl+Shift+PageUp", "Ctrl+Shift+PageUp"),
+    ] {
+        assert_eq!(
+            Chord::parse(spelling).expect(spelling).to_string(),
+            canonical
+        );
+    }
+    for (spelling, expected) in [
+        // Bare, or with Shift only: it would take the key from the terminal's own scrollback.
+        ("PageUp", ChordError::NoCtrlOrAlt),
+        ("Shift+PageDown", ChordError::NoCtrlOrAlt),
+        // Still no other named key.
+        ("Ctrl+Home", ChordError::UnknownPart),
+        ("Ctrl+PageDown+A", ChordError::NoSingleKey),
+        ("Ctrl+PageDown+PageUp", ChordError::NoSingleKey),
+    ] {
+        assert_eq!(Chord::parse(spelling), Err(expected), "{spelling:?}");
+    }
 }

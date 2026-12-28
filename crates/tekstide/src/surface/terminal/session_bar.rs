@@ -27,10 +27,10 @@
 
 use crate::theme::Element;
 use crate::theme::text;
-use iced::widget::{container, row};
-use iced::{Background, Border, Length};
+use iced::Length;
+use iced::widget::row;
 
-use tekstide_core::domain::{TerminalStatus, VisibleSlot};
+use tekstide_core::domain::{TerminalId, TerminalStatus, VisibleSlot};
 
 use crate::i18n::{Catalog, CatalogArgs};
 use crate::theme::Theme;
@@ -43,6 +43,9 @@ use crate::theme::Theme;
 /// plural-category selection if a locale ever needs it), not part of a
 /// pre-formatted label.
 pub struct SessionBarEntry {
+    /// The session this entry is. Review 771: an entry is a button now, and the press names
+    /// the session, so a press cannot reach a different one if the list changes under it.
+    pub id: TerminalId,
     pub number: u32,
     pub slot: VisibleSlot,
     pub status: TerminalStatus,
@@ -83,30 +86,23 @@ fn entry_text(catalog: &Catalog, entry: &SessionBarEntry) -> String {
     )
 }
 
-fn entry_style(theme: Theme) -> impl Fn(&crate::theme::AppTheme) -> container::Style {
-    move |_base_theme: &crate::theme::AppTheme| container::Style {
-        background: Some(Background::Color(theme.background())),
-        text_color: Some(theme.foreground()),
-        border: Border {
-            color: theme.border_default(),
-            width: 1.0,
-            radius: 2.0.into(),
-        },
-        ..container::Style::default()
-    }
-}
-
-pub fn view<'a, Message: 'a>(
+/// **Review 771: each entry is a button** that makes its session `Primary` (`on_press` builds the
+/// message from the entry's id). It was text, so a session that was not `Primary` could be seen
+/// in the bar and never brought back. The words are the same; a button is the one control the
+/// crate has for a click (`no_click_mechanism_other_than_button_on_press_exists_anywhere_in_the_
+/// crate`).
+pub fn view<'a, Message: Clone + 'a>(
     theme: Theme,
     catalog: &Catalog,
     entries: &[SessionBarEntry],
+    on_press: impl Fn(TerminalId) -> Message,
 ) -> Element<'a, Message> {
     row(entries
         .iter()
         .map(|entry| {
-            container(text(entry_text(catalog, entry)))
+            crate::theme::button(theme, text(entry_text(catalog, entry)))
                 .padding(4)
-                .style(entry_style(theme))
+                .on_press(on_press(entry.id.clone()))
                 .into()
         })
         .collect::<Vec<Element<'a, Message>>>())
@@ -146,6 +142,7 @@ mod tests {
             entry_text(
                 &catalog,
                 &SessionBarEntry {
+                    id: TerminalId::new_uuid(),
                     number: 1,
                     slot,
                     status: TerminalStatus::Running,
@@ -174,6 +171,7 @@ mod tests {
             entry_text(
                 &catalog,
                 &SessionBarEntry {
+                    id: TerminalId::new_uuid(),
                     number: 1,
                     slot: VisibleSlot::Primary,
                     status,
@@ -209,6 +207,7 @@ mod tests {
         let text = entry_text(
             &catalog,
             &SessionBarEntry {
+                id: TerminalId::new_uuid(),
                 number: 2,
                 slot: VisibleSlot::Secondary,
                 status: TerminalStatus::Running,

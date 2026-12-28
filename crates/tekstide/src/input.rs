@@ -302,8 +302,13 @@ fn matching_global_action(policy: &KeybindingPolicy, press: &KeyPress) -> Option
 /// is a separate, presentation-only concern, used by the Help modal and
 /// `--help`, never by this matching function.
 fn format_binding(press: &KeyPress) -> Option<String> {
-    let iced::keyboard::Key::Character(ref character) = press.key else {
-        return None;
+    // Review 771: `PageUp` and `PageDown` are the two named keys a chord may end in
+    // (`Chord::parse`), spelled as the grammar spells them.
+    let key_name = match &press.key {
+        iced::keyboard::Key::Character(character) => character.to_uppercase(),
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::PageUp) => "PageUp".to_string(),
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::PageDown) => "PageDown".to_string(),
+        _ => return None,
     };
     // Capitalised unconditionally, matching the display convention
     // `KeybindingPolicy::linux_mvp()`'s strings use (`"Ctrl+Alt+P"` has
@@ -320,7 +325,7 @@ fn format_binding(press: &KeyPress) -> Option<String> {
     if press.modifiers.shift() {
         parts.push("Shift".to_string());
     }
-    parts.push(character.to_uppercase());
+    parts.push(key_name);
     Some(parts.join("+"))
 }
 

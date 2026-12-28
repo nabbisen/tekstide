@@ -208,6 +208,16 @@ impl ConfiguredProfileButton {
     }
 }
 
+/// **Review 771:** what `resolve_executable` produced, kept as what it is until the dialog's body
+/// is built, so the words around it come from the catalog and the text of it is escaped once.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum ResolvedExecutable {
+    /// An absolute path, as written.
+    Absolute(String),
+    /// A bare command, with the directories it will be looked for in.
+    PathLookup { command: String, searched: String },
+}
+
 /// RFC-045 PR-045-C, D4 first use. **Carries the resolved executable
 /// path, not the display name** — §5 is a security control, not a
 /// formatting preference: `display_name` is user-controlled text, so a
@@ -218,7 +228,7 @@ pub(crate) struct ConfiguredProfileConfirmModal {
     /// The profile id, which is what the confirmed set is keyed by.
     profile_id: String,
     /// What `resolve_executable` actually produced, rendered verbatim.
-    resolved_executable: String,
+    resolved_executable: ResolvedExecutable,
     /// The file the profile came from — §5's other half. A user who did
     /// not know they had a `config.toml` learns where it is.
     source_file: std::path::PathBuf,
@@ -2221,6 +2231,10 @@ pub enum Message {
     /// the accelerator; both converge on
     /// [`launch_terminal_in_active_project`].
     LaunchTerminalButtonPressed,
+    /// **Review 771:** a session bar entry's own click -- makes that session `Primary`, the
+    /// pointer's route to `next_terminal`/`previous_terminal`'s effect. Any session, an exited
+    /// one included: its last output is still the thing to read.
+    TerminalSessionPressed(TerminalId),
     /// RFC-040 PR-040-C: the editor's own real "Save" button
     /// (`content_mode_editor_view`'s chrome, shown whenever a document
     /// is open). `Ctrl+S` is the accelerator; both converge on
@@ -2694,6 +2708,7 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         // RFC-040 PR-040-C's own eight new background controls:
         | Message::ToggleProjectModeButtonPressed
         | Message::LaunchTerminalButtonPressed
+        | Message::TerminalSessionPressed(_)
         | Message::SaveActiveDocumentButtonPressed
         | Message::ReloadActiveDocumentButtonPressed
         | Message::SaveAllDocumentsButtonPressed
@@ -3184,6 +3199,15 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             if action == NavigationAction::SwitchActiveProject {
                 cycle_to_next_active_project(state);
             }
+            // Review 771: the two actions that bring any terminal of the project back. Like
+            // `SwitchActiveProject`, they have no `AppCommand`: which session is next depends on
+            // the session list's own order and on which one is `Primary` now.
+            if action == NavigationAction::NextTerminal {
+                cycle_terminal_session(state, TerminalCycle::Next);
+            }
+            if action == NavigationAction::PreviousTerminal {
+                cycle_terminal_session(state, TerminalCycle::Previous);
+            }
             // RFC-065 PR-065-C: the direct analogue of the arm above, for the open
             // document set rather than the project list -- `app_command_for`'s own
             // doc on `SwitchActiveDocument` explains why it is not in that
@@ -3642,6 +3666,9 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
         }
         Message::ToggleProjectModeButtonPressed => toggle_active_project_mode(state),
         Message::LaunchTerminalButtonPressed => launch_terminal_in_active_project(state),
+        Message::TerminalSessionPressed(terminal_id) => {
+            show_terminal_session(state, &terminal_id);
+        }
         Message::SaveActiveDocumentButtonPressed => save_active_document_button_pressed(state),
         Message::ReloadActiveDocumentButtonPressed => {
             open_external_change_dialog_for_active_document(state)
@@ -5047,9 +5074,13 @@ fn configured_profile_confirmation(
 /// command that will be looked up on the reviewed system path, rendered
 /// as what it is so the user is not shown a bare word that looks like a
 /// path.
-fn configured_profile_resolved_executable(profile: &tekstide_core::agent::AiCliProfile) -> String {
+fn configured_profile_resolved_executable(
+    profile: &tekstide_core::agent::AiCliProfile,
+) -> ResolvedExecutable {
     match &profile.executable {
-        tekstide_core::agent::AiCliExecutable::Absolute { path, .. } => path.display().to_string(),
+        tekstide_core::agent::AiCliExecutable::Absolute { path, .. } => {
+            ResolvedExecutable::Absolute(path.display().to_string())
+        }
         tekstide_core::agent::AiCliExecutable::PathLookup {
             command,
             lookup_paths,
@@ -5059,7 +5090,10 @@ fn configured_profile_resolved_executable(profile: &tekstide_core::agent::AiCliP
                 .iter()
                 .map(|lookup| lookup.path.display().to_string())
                 .collect();
-            format!("{command} (found on: {})", searched.join(", "))
+            ResolvedExecutable::PathLookup {
+                command: command.to_string(),
+                searched: searched.join(", "),
+            }
         }
     }
 }
@@ -5528,11 +5562,24 @@ fn attempt_prepared_agent_run_launch(
         return Ok(());
     };
 
-    let handle = TerminalRuntimeHandle::new(terminal_id, project_id);
+    let handle = TerminalRuntimeHandle::new(terminal_id.clone(), project_id.clone());
     let mut pane = crate::surface::terminal::TerminalPane::from_launched(runtime, handle)
         .map_err(AgentRunLaunchRefusal::Registration)?;
     pane.set_scrollback_lines(state.configuration.scrollback_lines());
     state.terminal_panes.push(pane);
+    // Review 771: **the run's terminal is shown and takes the keyboard, exactly as the terminal
+    // `Ctrl+Alt+T` launches does** (`attempt_terminal_launch` assigns `Primary` the same way).
+    // The session attached above has the default slot, `Hidden`, and nothing ever brought a
+    // hidden terminal back, so no AI CLI run's terminal could be seen or typed into. A previous
+    // `Primary` becomes `Hidden` -- `assign_terminal_visible_slot`'s own demotion -- and stays
+    // addressable from the session bar. Best-effort as in `launch_terminal`: the process is
+    // already real, and the slot is bookkeeping.
+    if let Some(project) = state.app_shell.state_mut().project_mut(&project_id) {
+        let _ = project.assign_terminal_visible_slot(
+            &terminal_id,
+            tekstide_core::domain::VisibleSlot::Primary,
+        );
+    }
     // Response 243's required fix: size the freshly launched pane
     // immediately from whatever geometry is already known, rather than
     // leaving it at the launch-time default until the next live resize.
@@ -6415,6 +6462,62 @@ fn cycle_to_next_active_project(state: &mut State) {
     };
     let next_id = state.app_shell.state().projects()[next_index].id().clone();
     switch_to_project_tab(state, &next_id);
+}
+
+/// Review 771: which way [`cycle_terminal_session`] goes through the session bar's order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TerminalCycle {
+    Next,
+    Previous,
+}
+
+/// Review 771: `next_terminal` and `previous_terminal`. The next (or previous) session of the
+/// active project, **in the session bar's own order** (`terminal_sessions()`, registration
+/// order), becomes `Primary`; going past either end wraps; with none or one session nothing
+/// happens. When no session is `Primary` (every one hidden, or an exited one just sent away),
+/// the first (next) or the last (previous) is the one shown.
+fn cycle_terminal_session(state: &mut State, direction: TerminalCycle) {
+    let sessions = active_project_terminal_sessions(state);
+    let count = sessions.len();
+    if count < 2 {
+        return;
+    }
+    let primary = sessions
+        .iter()
+        .position(|session| session.visible_slot() == tekstide_core::domain::VisibleSlot::Primary);
+    let target = match (direction, primary) {
+        (TerminalCycle::Next, Some(index)) => (index + 1) % count,
+        (TerminalCycle::Next, None) => 0,
+        (TerminalCycle::Previous, Some(index)) => (index + count - 1) % count,
+        (TerminalCycle::Previous, None) => count - 1,
+    };
+    let terminal_id = sessions[target].id.clone();
+    show_terminal_session(state, &terminal_id);
+}
+
+/// Review 771: makes `terminal_id` the `Primary` session of the active project -- the one that
+/// is shown first and takes the keyboard. The session that held `Primary` becomes `Hidden`
+/// (`assign_terminal_visible_slot`'s own demotion), still addressable from the session bar. A
+/// session of another project, or none, is left alone.
+fn show_terminal_session(state: &mut State, terminal_id: &TerminalId) {
+    if state.modal.is_some() {
+        return;
+    }
+    let Some(project_id) = state.app_shell.state().active_project_id().cloned() else {
+        return;
+    };
+    let Some(project) = state.app_shell.state_mut().project_mut(&project_id) else {
+        return;
+    };
+    if !project
+        .terminal_sessions()
+        .iter()
+        .any(|session| session.id == *terminal_id)
+    {
+        return;
+    }
+    let _ = project
+        .assign_terminal_visible_slot(terminal_id, tekstide_core::domain::VisibleSlot::Primary);
 }
 
 /// RFC-039 PR-039-B: the tab strip's own keyboard navigation --
@@ -9594,7 +9697,10 @@ fn app_command_for(action: NavigationAction) -> Option<AppCommand> {
         // RFC-083 T3: opening the picker is shell-local UI state, the same reason as `OpenHelp`.
         | NavigationAction::OpenThemePicker
         | NavigationAction::OpenCommandPalette
-        | NavigationAction::CycleVisibleTerminalSession
+        // Review 771: the same reason as `SwitchActiveProject`, just below -- `update`'s `Shell`
+        // arm special-cases both (`cycle_terminal_session`).
+        | NavigationAction::NextTerminal
+        | NavigationAction::PreviousTerminal
         | NavigationAction::OpenSafeCloseDialog => None,
         // RFC-065 PR-065-C: the same reason `SwitchActiveProject` above
         // is `None` -- "cycle to the next open document" has no route
@@ -12034,13 +12140,19 @@ fn terminal_workspace_view(state: &State) -> Element<'_, Message> {
         .enumerate()
         .map(
             |(index, session)| crate::surface::terminal::session_bar::SessionBarEntry {
+                id: session.id.clone(),
                 number: (index + 1) as u32,
                 slot: session.visible_slot(),
                 status: session.status(),
             },
         )
         .collect();
-    let bar = crate::surface::terminal::session_bar::view(theme, &state.catalog, &entries);
+    let bar = crate::surface::terminal::session_bar::view(
+        theme,
+        &state.catalog,
+        &entries,
+        Message::TerminalSessionPressed,
+    );
 
     let mut visible_sessions: Vec<&tekstide_core::domain::TerminalSession> = sessions
         .iter()
@@ -12430,7 +12542,12 @@ const MODAL_SECTION_SPACING_PX: f32 = 10.0;
 /// a wider family -- found by the live capture, not by a test. Nine ems holds the
 /// longest chord in the widest face measured (DejaVu Serif, 8.2 ems) and scales
 /// with the configured size.
-const HELP_MODAL_BINDING_COLUMN_EMS: f32 = 9.0;
+///
+/// **Review 771: twelve ems.** `Ctrl+Alt+PageDown` is seventeen characters where
+/// `Ctrl+Shift+V` was twelve, and at nine ems it measured 144.15 px against a 144.00 px column
+/// in the shipped face. The widest face's 8.2 ems for twelve characters scales to about 11.6
+/// for seventeen; twelve holds that with a margin, and the column still scales with the size.
+const HELP_MODAL_BINDING_COLUMN_EMS: f32 = 12.0;
 
 fn help_modal_binding_column_px(theme: &Theme) -> f32 {
     HELP_MODAL_BINDING_COLUMN_EMS * theme.font_size_body()
@@ -13296,13 +13413,21 @@ fn confirm_and_launch_configured_profile(state: &mut State, modal: &ConfiguredPr
     // would let a transcript exist for a run the user was told would have none,
     // or the reverse, between the dialog opening and this click.
     let capture_enabled = transcript_capture_enabled_for_active_project(state);
-    let _ = attempt_prepared_agent_run_launch(
+    // Review 771: a refusal here was thrown away (`let _ =`), so a user who had just pressed
+    // "Launch it" saw the dialog close and nothing else. It is kept like the refusal of every
+    // other launch, and drawn where that one is: `terminal_launch_notice_rows`, at the top of
+    // the terminal workspace, which every way of starting a launch has already opened.
+    state.agent_run_launch_notice = None;
+    if let Err(refusal) = attempt_prepared_agent_run_launch(
         state,
         profile,
         open_real_agent_run_state_root(),
         capture_enabled,
         modal.transcript_budget_exhausted,
-    );
+    ) {
+        record_restricted_mode_blocked_if_applicable(state, &refusal);
+        state.agent_run_launch_notice = Some(refusal);
+    }
 }
 
 /// RFC-045 PR-045-C, D4 reload: applies the increases the user just
@@ -14709,6 +14834,33 @@ fn approval_dialog_view<'a>(state: &'a State, dialog: &'a ApprovalDialog) -> Ele
 /// constraint): each still-live entry gets its own, individual open
 /// control; nothing here selects more than one at a time or exposes a
 /// "decide all" action of any kind.
+/// **Review 771: the trust control has the keyboard whenever the main area does**, and says so
+/// with the same `> ` marker a dialog's focused button carries (`trust_grant_dialog_view`), so
+/// state is never colour alone. `Tab` reaches it: it moves the shell's focus around its zones
+/// (tab strip, sidebar, main area), and with the main area focused on this surface,
+/// `handle_trust_settings_key`'s `Enter` has always activated this control -- which nothing on
+/// screen said, so only a pointer found it. No dialog being open is the other half: with one in
+/// front, the keys go to the dialog (`terminal_with_the_keyboard`'s own reasoning).
+fn trust_settings_trust_control_has_focus(state: &State) -> bool {
+    state.modal.is_none() && state.focus == FocusZone::MainArea
+}
+
+/// The label of "Grant Trust…" (or "Revoke Trust"), with the focus marker when
+/// [`trust_settings_trust_control_has_focus`].
+fn trust_settings_trust_button_label(state: &State, is_trusted: bool) -> String {
+    let label = state.catalog.get(if is_trusted {
+        "trust-settings-revoke-button"
+    } else {
+        "trust-settings-grant-button"
+    });
+    let marker = if trust_settings_trust_control_has_focus(state) {
+        "> "
+    } else {
+        "  "
+    };
+    format!("{marker}{label}")
+}
+
 /// RFC-032: `ProjectOpenSurface::TrustSettings`'s real view -- the
 /// active project's current trust state, and the one control that
 /// actually changes it: "Grant" (opens the confirmation dialog) when not
@@ -14744,7 +14896,7 @@ fn trust_settings_view(state: &State) -> Element<'_, Message> {
         lines.push(
             crate::theme::button(
                 state.theme,
-                text(state.catalog.get("trust-settings-revoke-button"))
+                text(trust_settings_trust_button_label(state, true))
                     .size(state.theme.font_size_body()),
             )
             .on_press(Message::RevokeWorkspaceTrust)
@@ -14754,7 +14906,7 @@ fn trust_settings_view(state: &State) -> Element<'_, Message> {
         lines.push(
             crate::theme::button(
                 state.theme,
-                text(state.catalog.get("trust-settings-grant-button"))
+                text(trust_settings_trust_button_label(state, false))
                     .size(state.theme.font_size_body()),
             )
             .on_press(Message::OpenTrustGrantDialog)
@@ -17421,9 +17573,37 @@ fn agent_run_transcript_window_with_state_root<'a>(
 /// `approval_history_entry_body`/`trust_grant_dialog_paths` already
 /// are: a test can assert on the escaped string directly, without an
 /// `iced` widget tree and without a real file on disk.
-fn agent_run_detail_transcript_body(content: &[u8]) -> tekstide_core::text_safety::DisplayText {
+fn agent_run_detail_transcript_body(content: &[u8]) -> TranscriptBody {
     let lossy_text = String::from_utf8_lossy(content);
-    tekstide_core::text_safety::quote_untrusted(&lossy_text)
+    // Review 771: **a transcript's line breaks are line breaks.** The whole text used to go through
+    // `quote_untrusted` in one piece, which escapes every control character -- the LF and the CR LF
+    // a terminal writes at the end of every line included -- so a card of twenty lines was one
+    // run-on paragraph of `<U+000D><U+000A>` markers. An LF, or a CR directly followed by an LF,
+    // now ends a line (the same rule `agent::report::render_run_report` quotes a transcript by);
+    // each line is quoted on its own, so everything else a line holds -- a lone CR, an ESC, a
+    // bidi override -- is still a visible marker, and is isolated within its own line.
+    let lines: Vec<String> = lossy_text
+        .split_terminator('\n')
+        .map(|line| {
+            tekstide_core::text_safety::quote_untrusted(line.strip_suffix('\r').unwrap_or(line))
+                .as_str()
+                .to_owned()
+        })
+        .collect();
+    TranscriptBody(lines.join("\n"))
+}
+
+/// Review 771: a transcript, escaped line by line by [`agent_run_detail_transcript_body`] and
+/// joined with the one character that is allowed to stay a character: the line break. Only that
+/// function builds one, so every character of it other than a break has been through
+/// `quote_untrusted`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TranscriptBody(String);
+
+impl TranscriptBody {
+    fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// `the-window-boundary.md`'s own required distinction, rendered as
@@ -17606,15 +17786,33 @@ fn configured_profile_dialog_body(
     catalog: &Catalog,
     modal: &ConfiguredProfileConfirmModal,
 ) -> String {
-    let executable = tekstide_core::text_safety::quote_untrusted(&modal.resolved_executable);
     let source =
         tekstide_core::text_safety::quote_untrusted(&modal.source_file.display().to_string());
-    catalog.get_with_args(
-        "configured-profile-dialog-body",
-        &CatalogArgs::new()
-            .untrusted("executable", &executable)
-            .untrusted("path", &source),
-    )
+    let args = CatalogArgs::new().untrusted("path", &source);
+    let args = match &modal.resolved_executable {
+        ResolvedExecutable::Absolute(path) => args.untrusted(
+            "executable",
+            &tekstide_core::text_safety::quote_untrusted(path),
+        ),
+        // Review 771: the words between the command and the directories are the catalog's, and
+        // each of the two is escaped and isolated on its own.
+        ResolvedExecutable::PathLookup { command, searched } => args.composed(
+            "executable",
+            &catalog.get_text_with_args(
+                "configured-profile-dialog-executable-lookup",
+                &CatalogArgs::new()
+                    .untrusted(
+                        "command",
+                        &tekstide_core::text_safety::quote_untrusted(command),
+                    )
+                    .untrusted(
+                        "searched",
+                        &tekstide_core::text_safety::quote_untrusted(searched),
+                    ),
+            ),
+        ),
+    };
+    catalog.get_with_args("configured-profile-dialog-body", &args)
 }
 
 /// RFC-045 PR-045-C, D4 first use. Same construction as

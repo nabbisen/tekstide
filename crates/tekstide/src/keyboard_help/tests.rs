@@ -54,8 +54,8 @@ fn every_live_binding_is_described_to_the_user() {
 
     assert_eq!(
         lines.len(),
-        27,
-        "expected the twenty-seven Candidate rules with a default binding to be described; \
+        29,
+        "expected the twenty-nine Candidate rules with a default binding to be described; \
          got {}: {:?}",
         lines.len(),
         lines
@@ -115,25 +115,23 @@ fn no_action_without_a_working_binding_is_advertised() {
         "the reserved command-palette binding must never be advertised"
     );
 
-    // The two dead actions remaining, named so this test states the
+    // The one dead action remaining, named so this test states the
     // fact rather than only computing it. RFC-039 PR-039-B gave
     // `SwitchActiveProject` a real binding (`Ctrl+Alt+N`), removing it
     // from this list (four to three); the change review surface handoff
     // gave `OpenDiffReview` one (`Ctrl+Alt+D`), removing it too --
-    // RFC-036's dead-action count, three to two.
-    for dead in [
-        NavigationAction::CycleVisibleTerminalSession,
-        NavigationAction::OpenSafeCloseDialog,
-    ] {
-        let rule = policy
-            .rule_for(dead)
-            .expect("every action has a rule in linux_mvp()");
-        assert!(
-            rule.default_binding().is_none(),
-            "{dead:?} gained a binding -- decide whether it is user-visible in \
-             action_catalog_key() and update this test's list"
-        );
-    }
+    // RFC-036's dead-action count, three to two. Review 771 gave the
+    // other of the two, `CycleVisibleTerminalSession`, two real chords
+    // (`next_terminal`, `previous_terminal`), three-to-one.
+    let dead = NavigationAction::OpenSafeCloseDialog;
+    let rule = policy
+        .rule_for(dead)
+        .expect("every action has a rule in linux_mvp()");
+    assert!(
+        rule.default_binding().is_none(),
+        "{dead:?} gained a binding -- decide whether it is user-visible in \
+         action_catalog_key() and update this test's list"
+    );
 }
 
 #[test]
