@@ -98,12 +98,31 @@ Earlier releases stay as they shipped.
   `Palette::scrollbar_handle`; `ContrastFor::ScrollbarHandle` and `ContrastFor::DialogBorder`;
   `CONTRAST_RULES` has seven entries. An exhaustive `match` on `ThemeRole` or `ContrastFor`, or a
   `Palette { .. }` literal, no longer compiles.
+- `tekstide-core`, **breaking:** `NavigationAction::NextTerminal` and `PreviousTerminal` replace
+  `CycleVisibleTerminalSession`, which had no key. In the configuration file
+  `cycle_visible_terminal_session` is no longer an action, and the Project Board says so.
 - `tekstide-core`, **breaking:** `Palette::with_overrides` and `enforce_contrast` take the chosen
   `BuiltInTheme` first. `SettingFallback` has a `theme` field and `ThemeSettings` a `base` field, so
   their literals need them. `FallbackReason::ThemeBaseUnknown` is new.
 
 ### Fixed
 
+- **An AI CLI run's terminal could be neither seen nor typed into** (every release with AI CLI
+  runs, through `0.44.0`). It was created hidden, and only the terminal shown takes keys, so an
+  interactive AI CLI could not be answered. **It is now shown and takes the keyboard when the run
+  starts.**
+- **A terminal hidden by a newer one could not be brought back.** Each entry of the session bar is
+  now a button that shows its terminal, and `Ctrl+Alt+PageDown` / `Ctrl+Alt+PageUp` (the actions
+  `next_terminal` and `previous_terminal`, rebindable) show the next and previous terminal. An
+  exited one can be shown too. A chord may now end in `PageUp` or `PageDown`.
+- **A launch refused after "Launch it"** in the first-launch confirmation showed nothing; it now
+  shows at the top of the terminal workspace, like any other launch's.
+- **The first-launch confirmation said a bare command was "found on" directories** where nothing had
+  been found yet. It now says *"<command>, looked for in <directories>"*.
+- **The AgentRun report showed a transcript's line breaks as markers,** so a run's output read as one
+  paragraph. They are line breaks now; every other control character is still a marker.
+- **In Trust Settings, nothing showed that `Enter` grants or revokes trust** while the main area has
+  the keyboard. The control now shows the `> ` marker a dialog's focused button has.
 - **With a light `[theme]`, terminal text could be unreadable** (`0.25.0` through `0.44.0`). Its
   light gray text sat on your background: about 1.4:1 on white. The terminal now takes its colors
   from the built-in theme, never from yours. If you kept `background` dark for the terminal's sake, as *Configuration* advised, you

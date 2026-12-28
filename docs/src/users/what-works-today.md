@@ -137,6 +137,13 @@ through a conservative output-security policy, with bounded IO, resize that foll
 drag, and exit detection — so the session bar reflects what is actually running rather than what
 was last launched. Up to **six** concurrent terminals per project.
 
+**One terminal is shown at a time, and it has the keyboard.** A new one, from `Ctrl+Alt+T` or an AI
+CLI run, is shown at once. The one shown before is hidden, not stopped.
+- **Each entry of the session bar is a button** that shows its terminal.
+- **`Ctrl+Alt+PageDown` and `Ctrl+Alt+PageUp`** show the next and the previous terminal, in the
+  bar's order, wrapping around.
+- An exited terminal can be shown too, to read what it printed.
+
 Clipboard paste (`Ctrl+Shift+V`) goes through the same policy as everything else that reaches a
 PTY. Single-line and empty pastes go through, without a dialog. **A paste is refused outright**,
 also without a dialog, when it is larger than 256 KiB, or when it contains a control character:
@@ -192,7 +199,8 @@ recorded as still unmet rather than assumed fixed.
 ## AI CLI runs
 
 With workspace trust granted, `Ctrl+Alt+A` launches an AI CLI run in a project-owned terminal,
-with active-file safety checked before the process starts. **No screen shows a run's level**
+with active-file safety checked before the process starts. **The run's terminal is shown and takes
+the keyboard,** so you answer the AI CLI there, as in any terminal. **No screen shows a run's level**
 (`Plain`, `Supervised` or `Managed`). The core library defines them, and the interface does not
 display them yet. AI CLI profiles are reviewed launch contracts. **No run starts in a project that
 is not trusted, whatever its profile**, including one defined in your configuration file: an AI CLI
@@ -207,7 +215,8 @@ production code; the specific behaviour of the real binary under it is not.
 
 `Ctrl+Alt+R` opens the AgentRun report for the most recently launched run: real transcript
 content, escaped at render, so a directionality override in what the AI CLI printed shows as a
-visible marker rather than an invisible reordering. Unlike change detection, this is reachable
+visible marker rather than an invisible reordering. Its line breaks are line breaks; every other
+control character is a visible marker. Unlike change detection, this is reachable
 **while a run is still active**, and the surface says so.
 
 The same surface is where you **classify the run, write notes on it, and export the report**. The

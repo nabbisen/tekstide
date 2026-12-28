@@ -23,6 +23,8 @@ is one fixed vocabulary, never translated.
 | `Ctrl+Alt+B` | Open a folder browser to choose a project without typing a path |
 | `Ctrl+Alt+M` | Toggle Content / Terminal mode for the active project |
 | `Ctrl+Alt+T` | Launch a real terminal in the active project (switches to Terminal mode) |
+| `Ctrl+Alt+PageDown` | Show the next terminal of this project |
+| `Ctrl+Alt+PageUp` | Show the previous terminal of this project |
 | `Ctrl+Shift+V` | Paste into the focused terminal |
 | `Ctrl+S` | Save the active document |
 | `Ctrl+Shift+S` | Save every open document, reporting which succeeded and which failed |

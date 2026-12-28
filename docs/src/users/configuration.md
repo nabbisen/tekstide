@@ -61,11 +61,11 @@ same binding.** The file's own grammar is one fixed vocabulary on every platform
 so the same `config.toml` works unedited if you ever move it — and only the *running
 application's* display of a chord resolves to the key you actually press.
 
-What a chord can be: `Ctrl` and/or `Alt`, optionally `Shift`, then one letter `A`–`Z` or digit
-`0`–`9`. **It needs `Ctrl` or `Alt`** — a bare letter would take that key away from typing in the
+What a chord can be: `Ctrl` and/or `Alt`, optionally `Shift`, then one letter `A`–`Z`, one digit
+`0`–`9`, `PageUp` or `PageDown`. **It needs `Ctrl` or `Alt`** — a bare letter would take that key away from typing in the
 terminal and the editor — and `Shift` with a digit is refused, because `Shift+1` is a different
-character on different keyboard layouts and would never reliably match. `Tab`, arrows, `Enter` and
-the function keys are not rebindable.
+character on different keyboard layouts and would never reliably match. `Tab`, arrows, `Enter`,
+`Home`, `End` and the function keys are not rebindable.
 
 **A bad entry falls back on its own, and the Project Board says which and why.** The rest of the
 file still applies. The default stands whenever an entry is refused:

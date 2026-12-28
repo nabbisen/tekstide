@@ -119,7 +119,9 @@ What the grant covers, and what revoking does not undo, is set out in
 [Security decisions](../contributors/security-decisions.md#workspace-trust) — that page is the
 canonical home for it, so this chapter points there rather than paraphrasing it.
 
-With trust granted, `Ctrl+Alt+A` launches an AI CLI run in a project-owned terminal.
+With trust granted, `Ctrl+Alt+A` launches an AI CLI run in a project-owned terminal. The run's
+terminal is shown and takes the keyboard. `Ctrl+Alt+PageDown` and `Ctrl+Alt+PageUp` move between a
+project's terminals.
 
 ## Building from a checkout
 
