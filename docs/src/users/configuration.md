@@ -47,6 +47,10 @@ show_ignored = false                # draw the entries Git says are ignored; def
 
 [recovery]
 persist_unsaved_buffers = true      # protect dirty documents from being lost; default true
+
+[mimlys]
+command = "/home/you/.local/bin/mimlys"   # absolute path, or a bare name; see "mimlys" below
+config = "/home/you/.config/mimlys/config.toml"   # optional, absolute; passed as --config
 ```
 
 ## Keybindings
@@ -406,6 +410,9 @@ is text the file itself supplies. Once per session, not once per launch.
 it, so `Ctrl+Alt+A` says the project isn't trusted instead of asking you to approve a run that
 would then be refused.
 
+**mimlys asks the same way,** the first time you press *Start a task…* in a session: the
+confirmation names the program and the file that named it. Nothing of mimlys runs before that.
+
 A reload that **weakens** a security-relevant setting asks the same way. One that **tightens**
 applies immediately. **Deleting the file counts:** a reload with no file is a reload to the
 defaults, and asks the same way for anything that weakens.
@@ -437,6 +444,25 @@ as of this writing, none that ship with any AI CLI do.
 other one.** A rejected proposal is not prevented from running; Tekstide has no execution path of
 its own to withhold. See [Local data and privacy](./local-data-and-privacy.md) for what an approval
 decision does and does not record.
+
+## mimlys
+
+`[mimlys]` names the [mimlys](./mimlys-tasks.md) program Tekstide runs to start, follow and show
+mimlys tasks. **Without the section, nothing of mimlys runs,** and the mimlys surface
+(`Ctrl+Alt+I`) says it is not set up.
+
+- **`command`** is required. An absolute path, or a bare name looked for only in
+  `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`, as for an AI CLI profile. Never along
+  `PATH`. **A relative path with a `/` is refused:** mimlys's `run` starts in the project's folder,
+  so `./mimlys` would be a program the project supplied.
+- **`config`** is optional: an absolute path, passed to every mimlys command as
+  `--config <file>`. Without it, mimlys looks under `XDG_CONFIG_HOME`, or your home folder. **A
+  `MIMLYS_CONFIG` of yours is not passed,** so name that file here.
+- **Any other key in the section refuses the whole file,** as every other bad value does.
+
+**The section is security-relevant.** Adding it, or changing `command` or `config`, weakens: a
+reload asks first, and the next *Start a task…* asks again. Removing it tightens and applies at
+once: Tekstide stops following every task, which goes on under mimlys's daemon.
 
 ## Three things configuration can never do
 

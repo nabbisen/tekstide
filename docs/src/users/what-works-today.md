@@ -206,8 +206,12 @@ display them yet. AI CLI profiles are reviewed launch contracts. **No run starts
 is not trusted, whatever its profile**, including one defined in your configuration file: an AI CLI
 reads the folder's own configuration files, and that is what Restricted Mode keeps away.
 
-**mimlys runs as an AI CLI,** through a short script of yours, and you answer its prompts in the
-run's terminal. Tekstide neither sees nor approves its actions. See
+**mimlys tasks are started, followed and shown from Tekstide** (`Ctrl+Alt+I`), in a trusted
+project, through mimlys's daemon, which you start yourself. A request's card shows mimlys's own
+card, every argument in full and the model's reason, and the commands that answer it, with *Copy*.
+**Tekstide does not answer yet:** you run those commands in a terminal of your own. See
+[mimlys tasks from Tekstide](./mimlys-tasks.md). mimlys also runs as an AI CLI, through a short
+script of yours, and you answer its prompts in the run's terminal: see
 [mimlys in a Tekstide terminal](./mimlys-in-a-terminal.md).
 
 **The real Claude Code CLI has never been exercised by this project's tests.** Every automated
@@ -384,8 +388,8 @@ the three themes in the window, or follows the system's light or dark setting,**
 
 ## Not built
 
-There is no command palette (`Ctrl+Shift+P` is reserved and currently does nothing). Tekstide's own
-dialog for mimlys's questions is planned (RFC-082), and not built. For a
+There is no command palette (`Ctrl+Shift+P` is reserved and currently does nothing). Approving and
+rejecting mimlys's requests from Tekstide is planned (RFC-082), and not built. For a
 consolidated list of what else is missing or deferred, see
 [Deferred work](../contributors/future-work.md), which is a live index rather than a wish list —
 items leave it only when they are done or explicitly rejected.

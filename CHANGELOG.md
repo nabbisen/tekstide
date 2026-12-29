@@ -8,9 +8,19 @@ Earlier releases stay as they shipped.
 
 ### Added
 
+- **mimlys tasks are started, followed and shown from Tekstide** (RFC-082). See
+  [mimlys tasks from Tekstide](docs/src/users/mimlys-tasks.md).
+  - **`Ctrl+Alt+I`** opens the mimlys surface: the tasks started in this project, and
+    *Start a task…*. It needs a trusted project, a new `[mimlys]` section in the configuration file,
+    and mimlys's daemon, which you start. **Tekstide never starts the daemon.**
+  - A followed task's row shows its goal, state and wait. **A waiting task is counted on the Project
+    Board and in the status bar.** Its card shows mimlys's own card, every argument in full, the
+    model's reason, and the commands that answer it, with *Copy*. **Tekstide does not answer yet.**
+  - Supported: mimlys from 0.16.0, up to but not including 2.0.0.
+  - Each start that reaches mimlys is audited, with no goal and no risk level.
 - **A book page, [mimlys in a Tekstide terminal](docs/src/users/mimlys-in-a-terminal.md):** how to
   run mimlys as an AI CLI through a short script, how to answer its prompt in the run's terminal,
-  and what quitting does to its task. Tekstide neither sees nor approves mimlys's actions yet.
+  and what quitting does to its task. Tekstide does not see that prompt's requests.
 - **The terminal draws a cursor,** a block where the next character goes. It is filled while the
   terminal has the keyboard, and a hollow box while the keyboard is elsewhere in the window, a dialog
   included. A program cannot hide it, make it blink or change its shape. See
@@ -51,6 +61,9 @@ Earlier releases stay as they shipped.
 - **`scrollbar_handle`, a `[theme]` color for a scrollbar's handle.** Its default is a mid gray,
   `[0.45, 0.45, 0.45]`. See
   [Configuration](docs/src/users/configuration.md#colors-and-text).
+- `tekstide-core`: **`mimlys`**, what Tekstide knows of mimlys: its documents read as untrusted
+  input, the program's resolution, the bounded runner and the steps; **`config::MimlysSettings`**;
+  **`audit::MimlysStartResult`** and **`AuditCoordinator::record_mimlys_task_start`**.
 - `tekstide-core`: **`config::TerminalPalette`**, the terminal's background, default text and
   sixteen named colors, and **`config::TERMINAL_NAMED_COLOUR_NAMES`**.
 - `tekstide-core`: **`config::rule_ratio`**, the ratio a contrast rule measures, and
@@ -77,6 +90,18 @@ Earlier releases stay as they shipped.
 
 ### Changed
 
+- **The audit store moves to schema 5,** for mimlys's rows. **There is no way back for that file:**
+  an earlier Tekstide refuses the whole store, as it refused schema 4.
+- **Git and mimlys are run by one bounded runner,** with a deadline, a cap on output and no
+  descriptor of Tekstide's left open. Git's behavior did not change.
+- CI has a `mimlys-end-to-end` job. It downloads the mimlys 0.16.0 archive, checks it against a
+  pinned SHA-256 and its attestation, and runs Tekstide's mimlys tests against the real program.
+- `tekstide-core`, **breaking:** `NavigationAction::OpenMimlys`; `AuditEventFamily::Mimlys`, four
+  `AuditActionKind`s (`MimlysTaskStart`, `MimlysApprove`, `MimlysReject`, `MimlysRejectAndHalt`),
+  `AuditSubjectKind::MimlysTask` and `MimlysRequest`, and `AuditReasonCode::OutcomeUnknown` and
+  `DecidedElsewhere`; `SecuritySensitiveField::Mimlys`. The fields `ConfigurationDocument::mimlys`,
+  `ProjectRuntimeSummary::mimlys_waiting` and `ProjectBoardRow::mimlys_count` are new, so their
+  literals need them. An exhaustive `match` on any of these enums no longer compiles.
 - **The terminal draws on its own background, in its own colors,** whatever your `[theme]` colors
   are. Under the default dark theme that background is dark. **Three of its colors are lighter:**
   - Red is `[0.96, 0.15, 0.15]`, where it was `[0.80, 0, 0]`;

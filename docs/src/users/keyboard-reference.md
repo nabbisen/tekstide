@@ -70,6 +70,12 @@ report to. Each has a button that does the same.
 In a text field `Enter` saves, `Shift+Enter` starts a new line in the notes, `Escape` cancels and `Ctrl+V`
 pastes; while a field is open the number and letter keys are text, not shortcuts.
 
+On the mimlys surface (`Ctrl+Alt+I`), `Tab` reaches every button, `Up`/`Down` move between the
+tasks, `Enter` opens the highlighted one, and `Escape` leaves the surface. In its *Start a task…*
+dialog, `Enter` starts, `Shift+Enter` adds a line to the goal, `Ctrl+V` pastes, `Tab`/`Shift+Tab`
+move focus, and `Escape` always cancels. A task's card takes the keys every dialog takes, below. See
+[mimlys tasks from Tekstide](./mimlys-tasks.md).
+
 With focus on the main area, typing edits the active document at the real cursor position;
 `Up`/`Down`/`Left`/`Right` move the cursor without editing; `Enter` inserts a newline; and
 `Backspace` deletes the character before the cursor. `Ctrl+Z` undoes and `Ctrl+Shift+Z` redoes, up

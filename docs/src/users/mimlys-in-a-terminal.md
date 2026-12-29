@@ -5,8 +5,9 @@
 - It runs the agent's code in a sandbox.
 - It changes your files only when you approve a promotion.
 
-**Today Tekstide runs mimlys as an AI CLI,** in a terminal of the project, and does nothing more
-with it. Tekstide's own dialog for mimlys's questions is planned (RFC-082), and not built.
+**This page runs mimlys as an AI CLI,** in a terminal of the project, and Tekstide does nothing
+more with it. **Tekstide can also start, follow and show mimlys tasks itself,** through mimlys's
+daemon: see [mimlys tasks from Tekstide](./mimlys-tasks.md).
 
 Everything on this page was measured with mimlys 0.16.0 on Linux.
 

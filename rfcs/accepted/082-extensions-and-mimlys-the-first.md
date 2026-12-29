@@ -536,3 +536,32 @@ facts, now that review 771 shows the run's terminal.
 - *Not misunderstood:*
   - a mimlys task is never called an agent run that a quit ends;
   - a list says that it holds only what was started here.
+
+## Slice A, part 1 accepted 2026-12-30 (review 772)
+
+Built in `9a71b3b8` and `8bb2c2a0`, completed in round 2 by `55bd26c4` and `932f8d49`. Tekstide
+starts a task, follows it, and shows its card read-only, with the commands that answer it. What
+review 772 settled beyond the order:
+
+1. **Events first, then `task show`,** when following begins: a cursor taken after the read could
+   sit behind an event and never trigger one.
+2. **A NUL is dropped where it is typed or pasted,** rather than refused: it cannot be seen, and
+   mimlys is never given one.
+3. **A waiting task is counted on the Project Board and in the status bar,** in a field of its own
+   (`status-bar-mimlys-waiting`), never inside Tekstide's own approval count. mimlys's requests
+   can expire, and an expiry counts as a rejection, so a waiting task must be seen where one works.
+   It is not counted by a project's close or by the quit question: nothing of the task is lost.
+4. **A start's audit row:** `applied` with the task id; `failed` and `runtime_failure` when mimlys
+   refused; `failed` and `outcome_unknown` when the deadline passed or the answer could not be read.
+   A start refused before anything was sent records nothing.
+5. **A `task show` about another task than the one asked for is unreadable.** The scope is compared
+   as text with the project's canonical root.
+6. **A path that is not valid UTF-8,** the project's root or the program's resolved path, is
+   refused before anything runs, and the types allow no lossy form.
+7. **A preflight's answer for settings no longer in force is dropped,** and starting re-checks
+   trust, settings and runner before it sends.
+8. **The runner kills the direct child at the deadline,** not a process group: the commands that
+   only read start nothing, and a daemon mimlys might start detaches itself and is reported by the
+   pid check.
+
+Found on the way, and on the open list: F15, F16, F17. Part 2 (review 773) is next.

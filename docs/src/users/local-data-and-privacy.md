@@ -107,7 +107,9 @@ Delete it at any time: the only effect is that one frame.
 Support/tekstide/audit/audit.sqlite3` on macOS).
 
 **`0.43.0` upgrades the store to schema 4, and there is no way back for that file.** An earlier
-Tekstide then refuses the whole store as *"written by a newer version of Tekstide"*.
+Tekstide then refuses the whole store as *"written by a newer version of Tekstide"*. **The next
+release upgrades it to schema 5,** for mimlys, the same way: an earlier Tekstide then refuses the
+whole store.
 
 **Adding a project creates this database,** the first time you do it.
 
@@ -164,6 +166,12 @@ What it records, and what its schema makes impossible:
   currently going — only what has already happened to it.
 - **Transcript purges.** A purge records that it happened and its scope — never a path or a byte
   count.
+- **mimlys tasks.** Each start of a [mimlys task](./mimlys-tasks.md) that reaches mimlys records
+  the project, the task's id when a task was made, and the outcome: started, refused by mimlys, or
+  not known (the deadline passed, or the answer could not be read). **Never the goal, mimlys's
+  card, or anything mimlys printed.** **No risk level is recorded, and the table refuses one:**
+  Tekstide does not rate mimlys's actions. A start refused before anything was sent (no trust, no
+  daemon, an unsupported version) records nothing. mimlys keeps its own record of the task.
 - **Configuration changes.** Confirming a configuration-defined AI CLI profile's first use, or a
   reload that weakens a security-relevant setting, records that a sensitive setting changed and
   in which direction — **never which setting or what value, and there is no field that could.**
