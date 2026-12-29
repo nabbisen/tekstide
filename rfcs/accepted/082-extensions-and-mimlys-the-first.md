@@ -475,3 +475,64 @@ The order is `rfcs/handoffs/rfc-082-slice-0-and-a-spike-work-order.md`, review 7
 - *Robust:* nothing waits on a process that never exits.
 - *Not misunderstood:* a plan is never shown as nothing to answer, and the quit question will tell
   the truth per mode.
+
+## Decided 2026-12-29: slice 0's page, and slice A ordered
+
+**Slice 0 is written.** The page is `docs/src/users/mimlys-in-a-terminal.md`, on review 770's
+facts, now that review 771 shows the run's terminal.
+- Tekstide passes an AI CLI no arguments and no `HOME`, so the profile's `command` is a short script
+  that gives mimlys its home and asks for the goal.
+- The reviewer ran that script, as the page gives it, with Tekstide's exact environment, on a pty,
+  against mimlys 0.16.0 from its checked archive on the fake backend. The goal was read, the card was
+  shown, and `a` approved it.
+
+**Slice A is ordered** in `rfcs/handoffs/rfc-082-slice-a-work-order.md`, as two reviews:
+- Part 1 (772): start, follow, and show;
+- Part 2 (773): answer.
+
+**Decided with it, beyond *Decided 2026-12-27*:**
+1. **Tekstide never starts mimlys's daemon.**
+   - A daemon started on demand takes the environment of the command that started it, and with it
+     the model's secrets. Tekstide's environment is not the user's shell.
+   - So Tekstide reads `daemon status` before each writing command, and sends nothing without a
+     daemon. It also says so when the daemon's pid changed under it.
+2. **The environment Tekstide passes mimlys:** `PATH=/usr/bin:/bin`, `LANG` and `LC_ALL`, plus
+   `HOME`, `USER`, `LOGNAME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_RUNTIME_DIR` when set.
+   - `[mimlys] config` is passed as `--config`.
+   - No `MIMLYS_*` variable is forwarded.
+3. **Supported: from 0.16.0, up to but not including 2.0.0.** V7 said "0.16 and later". A major
+   release may change the frozen contract, and Tekstide reads it before trusting it.
+4. **The goal comes after `--`, and a note is one `--note=` argument.** A goal can never add a grant
+   or move the scope. A test proves it against the real mimlys.
+5. **The decision has its own dialog,** framed as mimlys's, beside the command-approval dialog,
+   which is unchanged. RFC-021's types are not stretched to carry an action they cannot rate.
+6. **The audit gets a family of its own, `mimlys`, in schema 5,** with `risk_level` null by its
+   `CHECK`. That settles V3's question: "Tekstide did not rate it" is true by construction, and an
+   older reader refuses the store whole, as for schema 4.
+   - A decision is two rows, `authorized` before the command and its closing row after.
+   - `decided_elsewhere` and `outcome_unknown` are new reasons. A timed-out decision is never
+     recorded as decided or refused.
+7. **The quit question does not count a mimlys task as an agent run,** and is not opened by one.
+   This revises *Throughout*'s sentence: under the daemon, a quit ends nothing of the task. When the
+   question opens for another reason, one line says the tasks go on and how they are answered.
+8. **What Tekstide follows is in memory,** per open project.
+   - Closing the project stops it, and so does a change to `[mimlys]`.
+   - Slice B's board, which finds tasks by their scope, replaces any list Tekstide would keep.
+9. **Answering needs a trusted project,** as starting does. Following only reads.
+10. **Tested in CI** against mimlys 0.16.0's Linux archive, pinned by its SHA-256 and its
+    attestation, in a job that holds no secret (V2). macOS is not tested in CI yet, and the book
+    says so.
+
+*Checked against the philosophy.*
+- *Safe:*
+  - no daemon carries Tekstide's environment by Tekstide's act;
+  - a goal or a note is never read as an option;
+  - the decision binds to the card on screen;
+  - the record never claims a rating or an outcome Tekstide does not have.
+- *Robust:*
+  - every command is bounded;
+  - a word or a field Tekstide does not know is shown, not guessed;
+  - nothing waits on a process that never exits.
+- *Not misunderstood:*
+  - a mimlys task is never called an agent run that a quit ends;
+  - a list says that it holds only what was started here.

@@ -8,6 +8,9 @@ Earlier releases stay as they shipped.
 
 ### Added
 
+- **A book page, [mimlys in a Tekstide terminal](docs/src/users/mimlys-in-a-terminal.md):** how to
+  run mimlys as an AI CLI through a short script, how to answer its prompt in the run's terminal,
+  and what quitting does to its task. Tekstide neither sees nor approves mimlys's actions yet.
 - **The terminal draws a cursor,** a block where the next character goes. It is filled while the
   terminal has the keyboard, and a hollow box while the keyboard is elsewhere in the window, a dialog
   included. A program cannot hide it, make it blink or change its shape. See

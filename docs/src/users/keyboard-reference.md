@@ -44,8 +44,8 @@ is one fixed vocabulary, never translated.
 | `Tab` / `Shift+Tab` | Cycle keyboard focus between shell zones |
 
 `Ctrl+Shift+P` is reserved for a command palette that does not exist yet — it is bound in the
-keybinding policy and currently does nothing. That is why `tekstide --help` prints twenty-six chords
-while the policy holds twenty-seven.
+keybinding policy and currently does nothing. That is why `tekstide --help` prints twenty-nine chords
+while the policy holds thirty.
 
 **These chords work when no dialog is open.** While a dialog is open, its own keys are the only
 ones that act (see [Modals](#modals) below).
