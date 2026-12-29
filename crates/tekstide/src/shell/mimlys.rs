@@ -25,7 +25,7 @@ use tekstide_core::config::MimlysSettings;
 use tekstide_core::mimlys::MimlysId;
 use tekstide_core::mimlys::card::{CommandPrefix, ShownCommand};
 use tekstide_core::mimlys::documents::{TaskView, Waiting, Word};
-use tekstide_core::mimlys::program::{ProgramError, ProgramRequest, resolve};
+use tekstide_core::mimlys::program::{ProgramError, ProgramRequest, resolve, utf8_path};
 use tekstide_core::mimlys::runner::{Mimlys, Process, process_environment};
 use tekstide_core::mimlys::steps::{self, Failure, FollowStop, Polled, Start};
 use tekstide_core::mimlys::text as mtext;
@@ -49,7 +49,7 @@ pub(crate) type Runner = Arc<dyn Mimlys + Send + Sync>;
 pub(crate) type Factory =
     Arc<dyn Fn(&MimlysSettings) -> Result<(Runner, PathBuf), ProgramError> + Send + Sync>;
 
-fn real_factory(settings: &MimlysSettings) -> Result<(Runner, PathBuf), ProgramError> {
+pub(super) fn real_factory(settings: &MimlysSettings) -> Result<(Runner, PathBuf), ProgramError> {
     let program = resolve(&ProgramRequest::from_settings(settings))?;
     let runner: Runner = Arc::new(Process::new(
         program.clone(),
@@ -131,16 +131,39 @@ pub(crate) struct ProjectTasks {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Notice {
     Untrusted,
-    NotFoundInDirectories { command: String, searched: String },
-    NotFoundAtPath { command: String },
-    VersionRefused { command: String, found: String },
-    VersionUnreadable { command: String, output: String },
+    NotFoundInDirectories {
+        command: String,
+        searched: String,
+    },
+    NotFoundAtPath {
+        command: String,
+    },
+    VersionRefused {
+        command: String,
+        found: String,
+    },
+    VersionUnreadable {
+        command: String,
+        output: String,
+    },
     DaemonNotRunning,
     DaemonBusy,
-    DaemonReplaced { pid: u64 },
-    Refused { message: String },
-    TimedOut { seconds: u64 },
-    Unreadable { command: String },
+    DaemonReplaced {
+        pid: u64,
+    },
+    Refused {
+        message: String,
+    },
+    TimedOut {
+        seconds: u64,
+    },
+    Unreadable {
+        command: String,
+    },
+    /// A path Tekstide would have to change to give it to mimlys (not valid UTF-8).
+    PathNotUtf8 {
+        path: String,
+    },
 }
 
 /// The session's mimlys state. **In memory only**: closing the project, or quitting, forgets it.
@@ -151,8 +174,8 @@ pub(crate) struct Shell {
     confirmed: bool,
     /// Read once per session, and again after a reload that changes `[mimlys]`.
     version: Option<Version>,
-    /// The resolved program, for the commands the card shows.
-    program: Option<PathBuf>,
+    /// The resolved program (valid UTF-8, see `program::resolve`), for the commands the card shows.
+    program: Option<String>,
     runner: Option<Runner>,
     /// A preflight or a start is on a thread: one at a time.
     busy: bool,
@@ -216,6 +239,16 @@ impl Shell {
     #[cfg(test)]
     pub(crate) fn version(&self) -> Option<Version> {
         self.version
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_runner(&self) -> bool {
+        self.runner.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn program(&self) -> Option<&str> {
+        self.program.as_deref()
     }
 
     #[cfg(test)]
@@ -309,6 +342,8 @@ pub(crate) struct Checked {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Preflighted {
     project: ProjectId,
+    /// The `[mimlys]` this ran with: an answer for settings no longer in force is dropped.
+    settings: MimlysSettings,
     program: Result<PathBuf, ProgramError>,
     checked: Result<Checked, Failure>,
 }
@@ -460,6 +495,19 @@ pub(super) fn begin_start(state: &mut State) -> Task<Message> {
         set_notice(state, &project, Some(Notice::Untrusted));
         return Task::none();
     }
+    // The root is given to mimlys as text: refused, with nothing run, when that would change it.
+    if let Some(root) = canonical_root(state, &project)
+        && let Err(not_utf8) = utf8_path(&root)
+    {
+        set_notice(
+            state,
+            &project,
+            Some(Notice::PathNotUtf8 {
+                path: not_utf8.lossy,
+            }),
+        );
+        return Task::none();
+    }
     set_notice(state, &project, None);
     if !state.mimlys.confirmed {
         state.modal = Some(ModalContent::Mimlys(Box::new(MimlysModal::Confirm {
@@ -498,6 +546,7 @@ pub(crate) fn run_preflight(
         Err(error) => {
             return Preflighted {
                 project,
+                settings: settings.clone(),
                 program: Err(error),
                 checked: Err(Failure::CannotRun),
             };
@@ -516,6 +565,7 @@ pub(crate) fn run_preflight(
     })();
     Preflighted {
         project,
+        settings: settings.clone(),
         program: Ok(program),
         checked,
     }
@@ -529,6 +579,12 @@ pub(super) fn preflight_finished(state: &mut State, done: Option<Preflighted>) -
     sync_configuration(state);
     let project = done.project.clone();
     if state.app_shell.state().project(&project).is_none() {
+        return Task::none();
+    }
+    // An answer for settings that are no longer in force is dropped whole (no program, no runner,
+    // no dialog): the first-use confirmation was given for those settings, not these. A changed
+    // `[mimlys]` has re-armed the confirmation; a removed one is said by the surface itself.
+    if settings(state).as_ref() != Some(&done.settings) || !state.mimlys.confirmed {
         return Task::none();
     }
     let program = match done.program {
@@ -548,12 +604,24 @@ pub(super) fn preflight_finished(state: &mut State, done: Option<Preflighted>) -
                 ProgramError::NotRunnableAt { path } => Notice::NotFoundAtPath {
                     command: path.display().to_string(),
                 },
+                ProgramError::NotUtf8 { lossy } => Notice::PathNotUtf8 { path: lossy },
             };
             set_notice(state, &project, Some(notice));
             return Task::none();
         }
     };
-    state.mimlys.program = Some(program.clone());
+    let Ok(program) = utf8_path(&program).map(str::to_owned) else {
+        // `resolve` already refused this; kept so that no path is ever converted lossily.
+        set_notice(
+            state,
+            &project,
+            Some(Notice::PathNotUtf8 {
+                path: program.to_string_lossy().into_owned(),
+            }),
+        );
+        return Task::none();
+    };
+    state.mimlys.program = Some(program);
     match done.checked {
         Err(failure) => {
             let notice = notice_for(state, &failure);
@@ -610,7 +678,7 @@ fn notice_for(state: &State, failure: &Failure) -> Notice {
 /// The program as the notices name it: the resolved path once known, else what was configured.
 fn program_display(state: &State) -> String {
     match (&state.mimlys.program, state.mimlys.configured.as_ref()) {
-        (Some(program), _) => program.display().to_string(),
+        (Some(program), _) => program.clone(),
         (None, Some(settings)) => settings.command.clone(),
         (None, None) => "mimlys".to_owned(),
     }
@@ -620,7 +688,9 @@ fn program_display(state: &State) -> String {
 pub(super) fn command_prefix(state: &State) -> CommandPrefix {
     let configured = state.mimlys.configured.as_ref();
     let program = state.mimlys.program.clone().unwrap_or_else(|| {
-        PathBuf::from(configured.map_or("mimlys", |settings| settings.command.as_str()))
+        configured
+            .map_or("mimlys", |s| s.command.as_str())
+            .to_owned()
     });
     CommandPrefix::new(&program, configured.and_then(|s| s.config.as_deref()))
 }
@@ -660,12 +730,39 @@ fn submit_start(state: &mut State, goal: String) -> Task<Message> {
         // Keep the dialog as it is: the line under the field says why.
         return Task::none();
     }
+    // What the dialog saw when it opened may no longer hold: check again before anything is sent,
+    // and **never close with nothing said**.
+    sync_configuration(state);
     let Some(project) = active_project_id(state) else {
         return Task::none();
     };
-    let (Some(runner), Some(root)) = (state.mimlys.runner.clone(), canonical_root(state, &project))
-    else {
+    if settings(state).is_none() {
+        // The surface says `mimlys-not-set-up`.
         return Task::none();
+    }
+    if !project_is_trusted(state, &project) {
+        set_notice(state, &project, Some(Notice::Untrusted));
+        return Task::none();
+    }
+    let Some(runner) = state.mimlys.runner.clone() else {
+        // The settings changed under the dialog: the confirmation is asked again.
+        return begin_start(state);
+    };
+    let Some(root) = canonical_root(state, &project) else {
+        return Task::none();
+    };
+    let root = match utf8_path(&root) {
+        Ok(root) => root.to_owned(),
+        Err(not_utf8) => {
+            set_notice(
+                state,
+                &project,
+                Some(Notice::PathNotUtf8 {
+                    path: not_utf8.lossy,
+                }),
+            );
+            return Task::none();
+        }
     };
     state.mimlys.busy = true;
     let goal_sent = goal.clone();
@@ -679,7 +776,7 @@ fn submit_start(state: &mut State, goal: String) -> Task<Message> {
 pub(crate) fn run_start(
     runner: &dyn Mimlys,
     project: ProjectId,
-    root: &std::path::Path,
+    root: &str,
     goal: String,
 ) -> StartDone {
     StartDone {
@@ -1416,6 +1513,10 @@ pub(super) fn notice_line(state: &State, notice: &Notice) -> String {
                 .untrusted("command", &q(command))
                 .untrusted("output", &q(output)),
         ),
+        Notice::PathNotUtf8 { path } => catalog.get_with_args(
+            "mimlys-path-not-utf8",
+            &CatalogArgs::new().untrusted("path", &q(path)),
+        ),
         Notice::DaemonNotRunning => catalog.get("mimlys-daemon-not-running"),
         Notice::DaemonBusy => catalog.get("mimlys-daemon-busy"),
         Notice::DaemonReplaced { pid } => catalog.get_with_args(
@@ -1475,7 +1576,9 @@ pub(crate) fn row_text(catalog: &Catalog, entry: &TaskEntry, highlighted: bool) 
         parts.push(state);
         parts.push(waits_text(catalog, &entry.waiting));
     }
-    format!("{}{}", focus_marker(highlighted), parts.join(" · "))
+    // One line each: the goal, the state, what it waits for. A row that ran them together was cut
+    // at the pane's edge in the middle of the state word.
+    format!("{}{}", focus_marker(highlighted), parts.join("\n"))
 }
 
 /// The extra lines under a row: why it is not followed, or what went wrong with it.

@@ -71,7 +71,7 @@ pub enum Invocation {
     /// `daemon status --json`: **only reads, and never starts a daemon.**
     DaemonStatus,
     /// `--json run --detach --scope <root> -- <goal>`, with the working directory at `<root>`.
-    RunDetached { root: PathBuf, goal: String },
+    RunDetached { root: String, goal: String },
     /// `task show <task> --json`.
     TaskShow(MimlysId),
     /// `events <task> --json`, or with `--since <position>`.
@@ -88,7 +88,7 @@ impl Invocation {
             Invocation::DaemonStatus => strings(&["daemon", "status", "--json"]),
             Invocation::RunDetached { root, goal } => {
                 let mut args: Vec<String> = strings(&["--json", "run", "--detach", "--scope"]);
-                args.push(root.display().to_string());
+                args.push(root.clone());
                 // The goal is one argument, after `--`: it can never be read as an option, a grant
                 // or a different scope, whatever it says.
                 args.push("--".to_owned());
@@ -136,7 +136,7 @@ impl Invocation {
     /// `/`, so that the directory Tekstide itself was started in is not an input.
     fn working_directory(&self) -> &Path {
         match self {
-            Invocation::RunDetached { root, .. } => root,
+            Invocation::RunDetached { root, .. } => Path::new(root),
             _ => Path::new("/"),
         }
     }

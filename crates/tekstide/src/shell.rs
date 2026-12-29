@@ -10854,6 +10854,16 @@ fn active_project_status_fields(state: &State) -> Vec<String> {
             &CatalogArgs::new().number("count", summary.pending_approvals),
         ));
     }
+    // mimlys's own requests, in a field of their own and never added into the one above: those
+    // are Tekstide's proposals, these are mimlys's. `None` when `[mimlys]` is not set.
+    if let Some(waiting) = summary.mimlys_waiting
+        && waiting > 0
+    {
+        fields.push(state.catalog.get_with_args(
+            "status-bar-mimlys-waiting",
+            &CatalogArgs::new().number("count", waiting),
+        ));
+    }
     fields
 }
 

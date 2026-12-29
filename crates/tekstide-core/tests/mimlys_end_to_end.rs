@@ -52,6 +52,10 @@ struct Lab {
 }
 
 impl Lab {
+    fn root_str(&self) -> &str {
+        self.root.to_str().expect("the lab's root is valid UTF-8")
+    }
+
     /// A laboratory in a short path (a socket path has a length limit). `serve` is mimlys's own
     /// `[runtime] serve` value; `script` is the fake backend's script.
     fn new(name: &str, serve: &str, script: &str) -> Self {
@@ -192,7 +196,7 @@ fn a_started_task_is_followed_to_an_approval_and_the_card_is_whole() {
         kinds.sort();
         kinds
     };
-    let control = match steps::start_task(&runner, &lab.root, "fix the greeting") {
+    let control = match steps::start_task(&runner, lab.root_str(), "fix the greeting") {
         Start::Made { task, .. } => task,
         other => panic!("the control task was not started: {other:?}"),
     };
@@ -206,7 +210,7 @@ fn a_started_task_is_followed_to_an_approval_and_the_card_is_whole() {
         task,
         follow,
         daemon_replaced,
-    } = steps::start_task(&runner, &lab.root, goal)
+    } = steps::start_task(&runner, lab.root_str(), goal)
     else {
         panic!("the task was not started");
     };
@@ -265,7 +269,7 @@ fn a_started_task_is_followed_to_an_approval_and_the_card_is_whole() {
 fn with_no_daemon_nothing_is_sent_and_no_task_is_made() {
     let lab = Lab::new("b", "manual", &approval_script("x"));
     let runner = lab.runner();
-    let started = steps::start_task(&runner, &lab.root, "fix the greeting");
+    let started = steps::start_task(&runner, lab.root_str(), "fix the greeting");
     assert_eq!(started, Start::NotSent(Failure::DaemonNotRunning));
     let listed = lab.own(&["--json", "task", "list"]);
     assert_eq!(listed.trim(), "[]", "nothing was started: {listed}");
@@ -301,7 +305,7 @@ fn under_on_demand_a_daemon_started_in_between_is_said() {
     };
     let Start::Made {
         daemon_replaced, ..
-    } = steps::start_task(&racing, &lab.root, "fix the greeting")
+    } = steps::start_task(&racing, lab.root_str(), "fix the greeting")
     else {
         panic!("the task was not started");
     };
@@ -352,7 +356,7 @@ fn measure_the_cost_of_following() {
         let root = lab.base.join(format!("p{n}"));
         std::fs::create_dir_all(&root).unwrap();
         let root = std::fs::canonicalize(root).unwrap();
-        match steps::start_task(&runner, &root, "fix the greeting") {
+        match steps::start_task(&runner, root.to_str().unwrap(), "fix the greeting") {
             Start::Made { task, follow, .. } => {
                 let following = follow.expect("followed");
                 tasks.push((task, following.cursor));

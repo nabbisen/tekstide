@@ -1616,6 +1616,10 @@ status-bar-git-detached = Git: detached
 status-bar-running-sessions = { $count } running
 status-bar-failed-sessions = { $count } failed
 status-bar-pending-approvals = { $count } awaiting approval
+status-bar-mimlys-waiting = { $count ->
+    [one] 1 mimlys task waiting
+   *[other] { $count } mimlys tasks waiting
+}
 # The containment watch's product decision (release-checklist.md, 2026-11-18):
 # shown after a project close could not confirm one of its terminal sessions
 # was actually empty afterward -- the one surface for the promise
@@ -1957,6 +1961,7 @@ mimlys-daemon-replaced = mimlys started a new daemon (process { $pid }) while Te
 mimlys-untrusted = This project isn't trusted yet — grant trust to start a mimlys task.
 mimlys-unreadable = Tekstide could not read mimlys's answer about this task. In a terminal of your own: { $command }
 mimlys-refused = mimlys refused: { $message }
+mimlys-path-not-utf8 = Tekstide can't give this path to mimlys, because it is not valid UTF-8: { $path }
 mimlys-timed-out = mimlys did not answer within { $seconds } seconds.
 mimlys-start-button = Start a task…
 mimlys-empty = No mimlys task has been started here yet.

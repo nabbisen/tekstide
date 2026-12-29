@@ -17,7 +17,7 @@
 //!   relative path is resolved against the working directory, and a mimlys command runs with the
 //!   project as its working directory, so `./mimlys` would be a program the project supplied. A
 //!   bare name is looked for only in the reviewed system directories (see
-//!   `runtime::mimlys::resolve_program`), never along `PATH`;
+//!   `mimlys::program::resolve`), never along `PATH`;
 //! - a `config` that is not an absolute path, or contains a NUL.
 
 use std::path::Path;

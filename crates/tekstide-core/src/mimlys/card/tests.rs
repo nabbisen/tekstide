@@ -13,7 +13,7 @@ fn ids() -> (MimlysId, MimlysId) {
 #[test]
 fn the_commands_are_as_ordered() {
     let (task, approval) = ids();
-    let bare = CommandPrefix::new(Path::new("/home/u/.local/bin/mimlys"), None);
+    let bare = CommandPrefix::new("/home/u/.local/bin/mimlys", None);
     assert_eq!(
         bare.approve(&task, &approval).text(),
         format!("/home/u/.local/bin/mimlys approve {TASK} --approval {APPROVAL}")
@@ -23,7 +23,7 @@ fn the_commands_are_as_ordered() {
         format!("/home/u/.local/bin/mimlys reject {TASK} --approval {APPROVAL}")
     );
     let configured = CommandPrefix::new(
-        Path::new("/usr/bin/mimlys"),
+        "/usr/bin/mimlys",
         Some("/home/u/.config/mimlys/config.toml"),
     );
     assert_eq!(
@@ -70,14 +70,14 @@ fn a_path_with_a_space_or_a_shell_character_is_single_quoted() {
         ("/usr/local/bin/mimlys", "/usr/local/bin/mimlys"),
         ("/opt/m-1.2_x+y@z/mimlys", "/opt/m-1.2_x+y@z/mimlys"),
     ] {
-        let command = CommandPrefix::new(Path::new(path), None).approve(&task, &approval);
+        let command = CommandPrefix::new(path, None).approve(&task, &approval);
         assert!(
             command.text().starts_with(&format!("{quoted} approve ")),
             "{path:?} -> {}",
             command.text()
         );
     }
-    let with_config = CommandPrefix::new(Path::new("/usr/bin/mimlys"), Some("/c d/m.toml"));
+    let with_config = CommandPrefix::new("/usr/bin/mimlys", Some("/c d/m.toml"));
     assert!(
         with_config
             .task_show(&ids().0)
@@ -89,7 +89,7 @@ fn a_path_with_a_space_or_a_shell_character_is_single_quoted() {
 #[test]
 fn a_command_with_a_control_character_is_shown_but_not_offered_for_copying() {
     let (task, approval) = ids();
-    let plain = CommandPrefix::new(Path::new("/usr/bin/mimlys"), None).approve(&task, &approval);
+    let plain = CommandPrefix::new("/usr/bin/mimlys", None).approve(&task, &approval);
     assert!(plain.copy().is_some());
     for path in [
         "/home/u/a\nb/mimlys",
@@ -97,12 +97,12 @@ fn a_command_with_a_control_character_is_shown_but_not_offered_for_copying() {
         "/home/u/a\u{1b}[2Jb/mimlys",
         "/home/u/a\tb",
     ] {
-        let command = CommandPrefix::new(Path::new(path), None).approve(&task, &approval);
+        let command = CommandPrefix::new(path, None).approve(&task, &approval);
         assert_eq!(command.copy(), None, "{path:?}");
         assert!(command.text().contains("approve"), "still shown");
     }
-    let config = CommandPrefix::new(Path::new("/usr/bin/mimlys"), Some("/c\nd.toml"))
-        .approve(&task, &approval);
+    let config =
+        CommandPrefix::new("/usr/bin/mimlys", Some("/c\nd.toml")).approve(&task, &approval);
     assert_eq!(config.copy(), None);
 }
 

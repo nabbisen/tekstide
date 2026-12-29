@@ -29119,10 +29119,23 @@ fn mimlys_state(
     std::sync::Arc<MimlysFake>,
     PathBuf,
 ) {
+    mimlys_state_at(label, trusted, fresh_project_dir(label))
+}
+
+/// [`mimlys_state`] with the project at `project_dir`.
+fn mimlys_state_at(
+    label: &str,
+    trusted: bool,
+    project_dir: PathBuf,
+) -> (
+    State,
+    tekstide_core::project::ProjectId,
+    std::sync::Arc<MimlysFake>,
+    PathBuf,
+) {
     let (configuration, config_home) =
         configuration_from_file(label, "[mimlys]\ncommand = \"/usr/bin/mimlys-test\"\n");
     let mut app_shell = ApplicationShell::new();
-    let project_dir = fresh_project_dir(label);
     let project_id = match app_shell.add_project_from_path(&project_dir).unwrap() {
         tekstide_core::app::AddProjectOutcome::Added(id)
         | tekstide_core::app::AddProjectOutcome::FocusedExisting(id) => id,
@@ -29201,11 +29214,10 @@ fn mimlys_start_a_task(
         let settings = super::mimlys::settings(state).unwrap();
         (state.mimlys.factory)(&settings).unwrap().0
     };
-    let root = PathBuf::from(&fake.root);
     let done = super::mimlys::run_start(
         &*runner,
         project.clone(),
-        &root,
+        &fake.root,
         "fix the greeting".to_owned(),
     );
     let _ = super::mimlys::start_finished(state, Some(done));
@@ -29613,4 +29625,258 @@ fn a_hostile_card_is_one_line_per_field_with_visible_markers() {
             line.text()
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review 772, round 2
+// ---------------------------------------------------------------------------------------------
+
+/// Runs the preflight's work the way its thread would, with the settings in force now.
+fn mimlys_preflight_done(
+    state: &State,
+    project: &tekstide_core::project::ProjectId,
+) -> super::mimlys::Preflighted {
+    let settings = super::mimlys::settings(state).expect("[mimlys] is configured");
+    let factory = state.mimlys.factory.clone();
+    super::mimlys::run_preflight(&factory, &settings, state.mimlys.version(), project.clone())
+}
+
+#[test]
+fn a_preflight_answer_for_settings_no_longer_in_force_is_dropped() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, _fake, config_home) = mimlys_state("mimlys-stale-pre", true);
+    let _ = press_open_mimlys(&mut state);
+    let _ = super::update(&mut state, Message::MimlysStartButtonPressed);
+    let _ = super::update(&mut state, Message::MimlysConfirmRunPressed);
+    // The sequence ran, with the program the confirmation was given for...
+    let done = mimlys_preflight_done(&state, &project);
+    // ...and a confirmed increase arrives before its answer does.
+    rewrite_config(
+        &config_home,
+        "[mimlys]\ncommand = \"/usr/bin/mimlys-other\"\n",
+    );
+    press_reload_configuration(&mut state);
+    let _ = super::update(&mut state, Message::ConfigurationReloadApplyPressed);
+    let _ = super::mimlys::preflight_finished(&mut state, Some(done));
+    assert!(
+        state.modal.is_none(),
+        "no Start dialog for settings that were not confirmed: {:?}",
+        state.modal
+    );
+    assert!(!state.mimlys.has_runner(), "no runner was made");
+    assert_eq!(state.mimlys.program(), None, "no program was stored");
+    // The next *Start a task…* asks first, for the program now in force.
+    let _ = press_open_mimlys(&mut state);
+    let _ = super::update(&mut state, Message::MimlysStartButtonPressed);
+    assert!(matches!(
+        mimlys_modal(&state),
+        super::mimlys::MimlysModal::Confirm { .. }
+    ));
+    assert!(super::mimlys::confirm_body(&state).contains("/usr/bin/mimlys-other"));
+}
+
+#[test]
+fn a_preflight_answer_for_a_section_removed_meanwhile_opens_nothing() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, _fake, config_home) = mimlys_state("mimlys-gone-pre", true);
+    let _ = press_open_mimlys(&mut state);
+    let _ = super::update(&mut state, Message::MimlysStartButtonPressed);
+    let _ = super::update(&mut state, Message::MimlysConfirmRunPressed);
+    let done = mimlys_preflight_done(&state, &project);
+    rewrite_config(&config_home, "");
+    press_reload_configuration(&mut state);
+    let _ = super::mimlys::preflight_finished(&mut state, Some(done));
+    assert!(state.modal.is_none(), "{:?}", state.modal);
+    assert!(!state.mimlys.has_runner());
+    assert!(
+        super::mimlys::settings(&state).is_none(),
+        "the surface says mimlys is not set up"
+    );
+}
+
+#[test]
+fn starting_checks_again_before_it_sends() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-recheck", true);
+    mimlys_open_start_dialog(&mut state, &project);
+    let seen_before = fake.seen.lock().unwrap().len();
+    let _ = super::update(&mut state, Message::MimlysText("fix it".to_owned()));
+    // The project stops being trusted while the dialog is open.
+    tekstide_core::audit::revoke_project_trust_without_a_store(
+        state.app_shell.state_mut().project_mut(&project).unwrap(),
+    );
+    let task = super::update(&mut state, Message::ModalActivate);
+    assert_eq!(task.units(), 0, "nothing was started");
+    assert_eq!(
+        fake.seen.lock().unwrap().len(),
+        seen_before,
+        "nothing was sent"
+    );
+    assert!(state.modal.is_none());
+    assert!(!state.mimlys.busy());
+    let notice = state.mimlys.projects[&project].notice.clone();
+    assert_eq!(notice, Some(super::mimlys::Notice::Untrusted));
+    assert!(state.mimlys.tasks(&project).is_empty());
+}
+
+#[test]
+fn starting_after_the_settings_changed_under_the_dialog_asks_again() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, config_home) = mimlys_state("mimlys-recheck-cfg", true);
+    mimlys_open_start_dialog(&mut state, &project);
+    let seen_before = fake.seen.lock().unwrap().len();
+    // A reload cannot be pressed while a dialog is open, so the dialog is put aside for the reload
+    // and put back: the settings in force changed, and the dialog's runner is stale.
+    state.modal = None;
+    rewrite_config(
+        &config_home,
+        "[mimlys]\ncommand = \"/usr/bin/mimlys-other\"\n",
+    );
+    press_reload_configuration(&mut state);
+    let _ = super::update(&mut state, Message::ConfigurationReloadApplyPressed);
+    assert!(!state.mimlys.has_runner(), "the reload dropped the runner");
+    state.modal = Some(ModalContent::Mimlys(Box::new(
+        super::mimlys::MimlysModal::Start {
+            goal: "fix it".to_owned(),
+            focus: super::mimlys::StartFocus::Start,
+            tier: None,
+        },
+    )));
+    let task = super::update(&mut state, Message::ModalActivate);
+    assert_eq!(task.units(), 0, "nothing was started");
+    assert_eq!(fake.seen.lock().unwrap().len(), seen_before);
+    assert!(
+        matches!(
+            mimlys_modal(&state),
+            super::mimlys::MimlysModal::Confirm { .. }
+        ),
+        "the confirmation is asked again, not a silent close"
+    );
+}
+
+#[test]
+fn a_root_that_is_not_utf8_is_refused_before_the_confirmation_and_nothing_runs() {
+    use std::os::unix::ffi::OsStrExt;
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let bad = fresh_project_dir("mimlys-utf8-root").join(std::ffi::OsStr::from_bytes(b"p\xff"));
+    std::fs::create_dir_all(&bad).unwrap();
+    let (mut state, project, fake, _c) = mimlys_state_at("mimlys-utf8-root", true, bad);
+    let _ = press_open_mimlys(&mut state);
+    let task = super::update(&mut state, Message::MimlysStartButtonPressed);
+    assert_eq!(task.units(), 0);
+    assert!(state.modal.is_none(), "not even the confirmation");
+    let notice = state.mimlys.projects[&project]
+        .notice
+        .clone()
+        .expect("the refusal is said");
+    let line = super::mimlys::notice_line(&state, &notice);
+    assert!(line.contains("not valid UTF-8"), "{line}");
+    assert!(line.contains("p\u{fffd}"), "named, not converted: {line}");
+    assert!(fake.seen.lock().unwrap().is_empty(), "nothing ran");
+}
+
+#[test]
+fn a_program_that_is_not_utf8_is_refused_by_the_first_sequence() {
+    use std::os::unix::ffi::OsStrExt;
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, config_home) = mimlys_state("mimlys-utf8-prog", true);
+    let directory = fresh_project_dir("mimlys-utf8-prog-bin");
+    let target = directory.join(std::ffi::OsStr::from_bytes(b"prog\xff"));
+    std::fs::write(&target, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let link = directory.join("mimlys-link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    // The configuration names a UTF-8 name that leads to a target that is not.
+    rewrite_config(
+        &config_home,
+        &format!("[mimlys]\ncommand = {:?}\n", link.to_str().unwrap()),
+    );
+    press_reload_configuration(&mut state);
+    let _ = super::update(&mut state, Message::ConfigurationReloadApplyPressed);
+    let _ = press_open_mimlys(&mut state);
+    let _ = super::update(&mut state, Message::MimlysStartButtonPressed);
+    let _ = super::update(&mut state, Message::MimlysConfirmRunPressed);
+    // The first sequence through the real factory, as its thread would run it.
+    let real: super::mimlys::Factory = std::sync::Arc::new(super::mimlys::real_factory);
+    let settings = super::mimlys::settings(&state).expect("[mimlys] is configured");
+    let done = super::mimlys::run_preflight(&real, &settings, None, project.clone());
+    let _ = super::mimlys::preflight_finished(&mut state, Some(done));
+    assert!(state.modal.is_none(), "no Start dialog: {:?}", state.modal);
+    let notice = state.mimlys.projects[&project]
+        .notice
+        .clone()
+        .expect("the refusal is said");
+    let line = super::mimlys::notice_line(&state, &notice);
+    assert!(
+        line.contains("not valid UTF-8") && line.contains("prog\u{fffd}"),
+        "{line}"
+    );
+    assert_eq!(state.mimlys.program(), None);
+    assert!(fake.seen.lock().unwrap().is_empty(), "nothing ran");
+}
+
+#[test]
+fn the_status_bar_counts_mimlys_tasks_in_a_field_of_their_own() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, _fake, config_home) = mimlys_state("mimlys-status", true);
+    let bar = |state: &State| plain_words(&super::active_project_status_fields(state).join(" | "));
+    let set = |state: &mut State, waiting: Option<u32>| {
+        state
+            .app_shell
+            .state_mut()
+            .project_mut(&project)
+            .unwrap()
+            .set_mimlys_waiting(waiting);
+    };
+    set(&mut state, Some(0));
+    assert!(!bar(&state).contains("mimlys"), "{}", bar(&state));
+    set(&mut state, Some(1));
+    assert!(
+        bar(&state).contains("1 mimlys task waiting"),
+        "{}",
+        bar(&state)
+    );
+    set(&mut state, Some(2));
+    assert!(
+        bar(&state).contains("2 mimlys tasks waiting"),
+        "{}",
+        bar(&state)
+    );
+    assert!(
+        !bar(&state).contains("awaiting approval"),
+        "never added into Tekstide's own count: {}",
+        bar(&state)
+    );
+    // With `[mimlys]` removed nothing is counted, so there is no field.
+    set(&mut state, None);
+    assert!(!bar(&state).contains("mimlys"));
+    rewrite_config(&config_home, "");
+    press_reload_configuration(&mut state);
+    assert!(!bar(&state).contains("mimlys"));
+}
+
+#[test]
+fn a_task_row_gives_its_goal_its_state_and_its_wait_a_line_each() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-row", true);
+    mimlys_start_a_task(&mut state, &project, &fake);
+    let entry = &state.mimlys.tasks(&project)[0];
+    let row = super::mimlys::row_text(&state.catalog, entry, true);
+    let lines: Vec<&str> = row.split('\n').collect();
+    assert_eq!(lines.len(), 3, "{row:?}");
+    assert!(lines[0].starts_with("> ") && lines[0].contains("fix the greeting"));
+    // The state word is mimlys's, so it carries the untrusted-text isolation marks.
+    assert_eq!(
+        lines[1].trim_matches(|c| c == '\u{2068}' || c == '\u{2069}'),
+        "waiting_user"
+    );
+    assert_eq!(lines[2], "waits for your approval");
 }

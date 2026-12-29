@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
 
 use super::*;
 
@@ -73,8 +72,8 @@ fn happy(invocation: &Invocation, _index: usize) -> Result<Completed, RunError> 
     }
 }
 
-fn root() -> PathBuf {
-    PathBuf::from(ROOT)
+fn root() -> String {
+    ROOT.to_owned()
 }
 
 #[test]
@@ -202,8 +201,7 @@ fn a_start_runs_the_commands_in_order_and_follows_the_task() {
 #[test]
 fn a_task_recorded_for_another_folder_is_not_followed() {
     let mimlys = fake(happy);
-    let Start::Made { follow, .. } = start_task(&mimlys, &PathBuf::from("/somewhere/else"), "g")
-    else {
+    let Start::Made { follow, .. } = start_task(&mimlys, "/somewhere/else", "g") else {
         panic!("made");
     };
     assert_eq!(
@@ -328,7 +326,7 @@ fn a_task_that_was_made_and_cannot_be_read_is_still_made() {
 #[test]
 fn a_poll_with_nothing_new_runs_one_command_and_changes_nothing() {
     let mimlys = fake(|_, _| done(0, EVENTS_NOTHING_NEW));
-    let task = MimlysId::parse("01a2b756-5613-7636-8968-716bcfddc544").unwrap();
+    let task = MimlysId::parse("01a2bf81-ade0-70ad-b665-72444871d384").unwrap();
     assert_eq!(
         poll(&mimlys, &task, 7).unwrap(),
         Polled {
@@ -355,7 +353,7 @@ fn a_poll_with_news_moves_the_cursor_and_reads_the_task() {
         ),
         _ => done(0, TASK_SHOW_APPROVAL),
     });
-    let task = MimlysId::parse("01a2b756-5613-7636-8968-716bcfddc544").unwrap();
+    let task = MimlysId::parse("01a2bf81-ade0-70ad-b665-72444871d384").unwrap();
     let polled = poll(&mimlys, &task, 7).unwrap();
     assert_eq!(polled.cursor, 23);
     assert!(polled.view.unwrap().waiting.waits());
@@ -364,7 +362,7 @@ fn a_poll_with_news_moves_the_cursor_and_reads_the_task() {
 
 #[test]
 fn a_poll_that_fails_says_why_and_keeps_nothing() {
-    let task = MimlysId::parse("01a2b756-5613-7636-8968-716bcfddc544").unwrap();
+    let task = MimlysId::parse("01a2bf81-ade0-70ad-b665-72444871d384").unwrap();
     let timed_out = fake(|_, _| Err(RunError::TimedOut { seconds: 10 }));
     assert_eq!(
         poll(&timed_out, &task, 1),
@@ -376,7 +374,7 @@ fn a_poll_that_fails_says_why_and_keeps_nothing() {
 
 #[test]
 fn a_task_show_over_the_cap_is_a_failure_not_a_parse() {
-    let task = MimlysId::parse("01a2b756-5613-7636-8968-716bcfddc544").unwrap();
+    let task = MimlysId::parse("01a2bf81-ade0-70ad-b665-72444871d384").unwrap();
     let big = fake(|_, _| Err(RunError::TooLarge));
     assert_eq!(read_task(&big, &task), Err(Failure::TooLarge));
 }
@@ -394,4 +392,29 @@ fn the_daemon_reading_is_the_only_status_command_a_start_uses_before_it_writes()
         );
     }
     let _ = DAEMON_RUNNING;
+}
+
+/// The fixture's task id, and an id of another task.
+const FIXTURE_TASK: &str = "01a2bf81-ade0-70ad-b665-72444871d384";
+const OTHER_TASK: &str = "01a2bf81-ade0-70ad-b665-72444871d999";
+
+#[test]
+fn a_task_show_about_another_task_is_unreadable_and_gives_no_card() {
+    // `task show A` answers with B's document: pairing A's id with B's approval id would send a
+    // decision about the wrong request, so the answer is refused whole.
+    let about_another = fake(|invocation, _| match invocation {
+        Invocation::TaskShow(_) => done(0, &TASK_SHOW_APPROVAL.replace(FIXTURE_TASK, OTHER_TASK)),
+        _ => done(0, EVENTS),
+    });
+    let task = MimlysId::parse(FIXTURE_TASK).unwrap();
+    assert_eq!(read_task(&about_another, &task), Err(Failure::Unreadable));
+    // Following and polling go through the same read.
+    assert_eq!(
+        begin_following(&about_another, &task, ROOT),
+        Err(FollowStop::Unreadable(Failure::Unreadable))
+    );
+    assert_eq!(poll(&about_another, &task, 1), Err(Failure::Unreadable));
+    // And the document of the task that was asked for is read as before.
+    let right = fake(happy);
+    assert!(read_task(&right, &task).unwrap().waiting.waits());
 }

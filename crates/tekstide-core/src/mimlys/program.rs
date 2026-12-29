@@ -52,11 +52,31 @@ pub enum ProgramError {
     },
     /// An absolute path that is missing or is not an executable file.
     NotRunnableAt { path: PathBuf },
+    /// The program is there, but its resolved path is not valid UTF-8: it could not be given to
+    /// the commands the card shows, or named in a notice, without changing it. `lossy` is for
+    /// naming it (untrusted text).
+    NotUtf8 { lossy: String },
 }
 
-/// The canonical path of the program, or why there is none.
+/// A path that is not valid UTF-8, named (lossily) so that it can be said.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NotUtf8 {
+    pub lossy: String,
+}
+
+/// `path` as text, or why not. **Every path Tekstide hands to mimlys, or writes into a command it
+/// shows, goes through this**: a lossy conversion would give mimlys a different path from the one
+/// Tekstide checked, and put a wrong one on the clipboard.
+pub fn utf8_path(path: &Path) -> Result<&str, NotUtf8> {
+    path.to_str().ok_or_else(|| NotUtf8 {
+        lossy: path.to_string_lossy().into_owned(),
+    })
+}
+
+/// The canonical path of the program, **valid UTF-8**, or why there is none. (A symlink can lead
+/// a UTF-8 name to a target that is not.)
 pub fn resolve(request: &ProgramRequest) -> Result<PathBuf, ProgramError> {
-    match request {
+    let found = match request {
         ProgramRequest::Absolute(path) => {
             runnable(path).ok_or_else(|| ProgramError::NotRunnableAt { path: path.clone() })
         }
@@ -67,6 +87,10 @@ pub fn resolve(request: &ProgramRequest) -> Result<PathBuf, ProgramError> {
                 command: command.clone(),
                 searched: searched.clone(),
             }),
+    }?;
+    match utf8_path(&found) {
+        Ok(_) => Ok(found),
+        Err(NotUtf8 { lossy }) => Err(ProgramError::NotUtf8 { lossy }),
     }
 }
 

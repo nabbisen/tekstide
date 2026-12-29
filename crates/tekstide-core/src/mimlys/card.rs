@@ -10,8 +10,6 @@
 //! is `None`): a path with a line break in it would put two commands on the clipboard. It is still
 //! shown, escaped.
 
-use std::path::Path;
-
 use super::MimlysId;
 use crate::text_safety::is_untrusted_display_control;
 
@@ -54,9 +52,9 @@ pub struct CommandPrefix {
 }
 
 impl CommandPrefix {
-    pub fn new(program: &Path, config: Option<&str>) -> Self {
+    pub fn new(program: &str, config: Option<&str>) -> Self {
         Self {
-            program: shell_word(&program.display().to_string()),
+            program: shell_word(program),
             config: config.map(|config| format!("--config {}", shell_word(config))),
         }
     }

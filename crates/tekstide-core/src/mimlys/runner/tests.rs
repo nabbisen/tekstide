@@ -110,7 +110,7 @@ fn the_configuration_is_passed_first_and_not_to_version() {
 
 #[test]
 fn every_command_is_exactly_as_ordered() {
-    let root = PathBuf::from("/home/u/proj");
+    let root = "/home/u/proj".to_owned();
     let cases: [(Invocation, &[&str]); 5] = [
         (
             Invocation::RunDetached {
@@ -167,7 +167,7 @@ fn a_goal_is_one_argument_after_the_double_dash_whatever_it_says() {
         "--note=x",
     ] {
         let args = Invocation::RunDetached {
-            root: PathBuf::from("/p"),
+            root: "/p".to_owned(),
             goal: goal.to_owned(),
         }
         .args();
@@ -195,7 +195,7 @@ fn a_goal_is_one_argument_after_the_double_dash_whatever_it_says() {
 fn run_is_in_the_projects_root_and_every_other_command_in_slash() {
     let process = process(None, &[]);
     let run = process.command(&Invocation::RunDetached {
-        root: PathBuf::from("/home/u/proj"),
+        root: "/home/u/proj".to_owned(),
         goal: "g".into(),
     });
     assert_eq!(run.get_current_dir(), Some(Path::new("/home/u/proj")));
@@ -216,7 +216,7 @@ fn run_is_in_the_projects_root_and_every_other_command_in_slash() {
 #[test]
 fn deadlines_and_caps_are_as_ordered() {
     let run = Invocation::RunDetached {
-        root: PathBuf::from("/p"),
+        root: "/p".to_owned(),
         goal: "g".into(),
     };
     assert_eq!(run.deadline(), Duration::from_secs(60));

@@ -10,8 +10,6 @@
 //! reads it again, and a different `pid` means that mimlys started a daemon in between, under
 //! `serve = "on_demand"`.
 
-use std::path::Path;
-
 use serde_json::Value;
 
 use super::MimlysId;
@@ -134,9 +132,17 @@ pub fn daemon_changed_under(mimlys: &dyn Mimlys, pid_before: u64) -> Option<u64>
 }
 
 /// `task show <task> --json`.
+///
+/// **The document must be about the task that was asked for.** The card's commands pair the
+/// followed id with an approval id taken from the document, and a document about another task
+/// would pair them wrongly: it is unreadable.
 pub fn read_task(mimlys: &dyn Mimlys, task: &MimlysId) -> Result<TaskView, Failure> {
     let document = json_answer(mimlys, &Invocation::TaskShow(task.clone()))?;
-    Ok(documents::task_view(&document)?)
+    let view = documents::task_view(&document)?;
+    if view.task_id != *task {
+        return Err(Failure::Unreadable);
+    }
+    Ok(view)
 }
 
 /// `events <task> --json [--since <cursor>]`: the highest position that is new, if any.
@@ -197,13 +203,13 @@ pub enum Start {
 
 /// Start a task in `root` (the project's **canonical** root) with `goal`, served: the daemon holds
 /// it, it outlives Tekstide, and mimlys's own commands answer it.
-pub fn start_task(mimlys: &dyn Mimlys, root: &Path, goal: &str) -> Start {
+pub fn start_task(mimlys: &dyn Mimlys, root: &str, goal: &str) -> Start {
     let daemon = match require_daemon(mimlys) {
         Ok(pid) => pid,
         Err(failure) => return Start::NotSent(failure),
     };
     let invocation = Invocation::RunDetached {
-        root: root.to_path_buf(),
+        root: root.to_owned(),
         goal: goal.to_owned(),
     };
     let done = match mimlys.invoke(&invocation) {
@@ -244,13 +250,13 @@ pub fn start_task(mimlys: &dyn Mimlys, root: &Path, goal: &str) -> Start {
 pub fn begin_following(
     mimlys: &dyn Mimlys,
     task: &MimlysId,
-    root: &Path,
+    root: &str,
 ) -> Result<Following, FollowStop> {
     let cursor = read_events(mimlys, task, None)
         .map_err(FollowStop::Unreadable)?
         .unwrap_or(0);
     let view = read_task(mimlys, task).map_err(FollowStop::Unreadable)?;
-    if Path::new(&view.scope_root) != root {
+    if view.scope_root != root {
         return Err(FollowStop::ScopeMismatch {
             recorded: view.scope_root,
         });
