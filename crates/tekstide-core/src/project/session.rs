@@ -2018,6 +2018,12 @@ impl ProjectSession {
         });
     }
 
+    /// RFC-082 slice A: how many followed mimlys tasks wait (`None`: nothing is followed). Written
+    /// by the shell as it reads `task show`; read by the board's count line and its attention.
+    pub fn set_mimlys_waiting(&mut self, waiting: Option<u32>) {
+        self.runtime_summary.mimlys_waiting = waiting;
+    }
+
     #[cfg(test)]
     pub fn set_runtime_summary(&mut self, runtime_summary: ProjectRuntimeSummary) {
         self.runtime_summary = runtime_summary;

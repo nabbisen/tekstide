@@ -92,6 +92,7 @@ fn action_catalog_key(action: NavigationAction) -> Option<&'static str> {
         }
         NavigationAction::ResetInterfaceScale => Some("keyboard-help-reset-interface-scale"),
         NavigationAction::OpenThemePicker => Some("keyboard-help-open-theme-picker"),
+        NavigationAction::OpenMimlys => Some("keyboard-help-open-mimlys"),
         NavigationAction::NextTerminal => Some("keyboard-help-next-terminal"),
         NavigationAction::PreviousTerminal => Some("keyboard-help-previous-terminal"),
         NavigationAction::OpenSafeCloseDialog | NavigationAction::OpenCommandPalette => None,
@@ -260,6 +261,10 @@ pub(crate) fn control_coverage(action: NavigationAction) -> Option<ControlCovera
             description: "the top bar's own \"?\" button (top_bar_title_and_actions_row, \
                           RFC-040 PR-040-C, RFC-057 D10)",
             on_press_snippet: ".on_press(Message::OpenHelpButtonPressed)",
+        }),
+        NavigationAction::OpenMimlys => Some(ControlCoverage::VisibleControl {
+            description: "TrustSettings's own \"mimlys\" button (RFC-082 slice A)",
+            on_press_snippet: ".on_press(Message::OpenMimlysButtonPressed)",
         }),
         NavigationAction::OpenDiffReview => Some(ControlCoverage::VisibleControl {
             description: "TrustSettings's own \"Change Review\" button (RFC-020, the change \
@@ -733,17 +738,34 @@ pub fn usage_text(catalog: &Catalog, executable: &str) -> String {
     // `--help` runs before the configuration is read, so it prints the chords
     // Tekstide ships with; the Help modal (`Ctrl+Alt+K`) prints the ones in
     // force, and `[keybindings]` in config.toml changes them.
-    for line in keyboard_help_lines(catalog, &KeybindingPolicy::linux_mvp()) {
-        out.push_str(&format!("    {:<14} {}\n", line.binding, line.description));
+    let lines = keyboard_help_lines(catalog, &KeybindingPolicy::linux_mvp());
+    let groups = surface_action_help_lines(catalog);
+    // The chord column is as wide as the longest chord printed (review 772, item 10): a fixed
+    // width left `Ctrl+Alt+PageDown` running into its description.
+    let width = lines
+        .iter()
+        .chain(groups.iter().flat_map(|group| group.lines.iter()))
+        .map(|line| line.binding.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(14);
+    for line in &lines {
+        out.push_str(&format!(
+            "    {:<width$} {}\n",
+            line.binding, line.description
+        ));
     }
     // RFC-044 D2/PR-044-C: the same surface-grouped section
     // `help_modal_view` renders, generated from the same registry --
     // `--help` and the GUI must not be able to disagree about what a
     // surface's own keys do.
-    for group in surface_action_help_lines(catalog) {
+    for group in groups {
         out.push_str(&format!("\n{}:\n", group.heading));
         for line in group.lines {
-            out.push_str(&format!("    {:<14} {}\n", line.binding, line.description));
+            out.push_str(&format!(
+                "    {:<width$} {}\n",
+                line.binding, line.description
+            ));
         }
     }
     out

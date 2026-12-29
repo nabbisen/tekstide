@@ -330,6 +330,7 @@ pub(super) fn parse_and_validate_resolving(
         recovery: extract_recovery(&mut root, &mut warnings, &mut fallbacks)?,
         agent: extract_agent(&mut root, &mut warnings)?,
         resources: extract_resources(&mut root, &mut warnings)?,
+        mimlys: super::mimlys::extract_mimlys(&mut root)?,
         keybindings: extract_keybindings(&mut root, &mut warnings, &mut fallbacks)?,
         theme: super::appearance::extract_theme(
             &mut root,
@@ -1095,6 +1096,9 @@ impl ConfigStore {
             }
             SecuritySensitiveField::AgentProfiles => {
                 self.current.agent.profiles = candidate.agent.profiles.clone();
+            }
+            SecuritySensitiveField::Mimlys => {
+                self.current.mimlys = candidate.mimlys.clone();
             }
         }
     }

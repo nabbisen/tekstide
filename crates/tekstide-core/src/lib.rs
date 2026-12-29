@@ -13,6 +13,7 @@ pub mod domain;
 pub mod explorer_tree;
 pub mod interface_scale;
 pub mod metadata;
+pub mod mimlys;
 pub mod navigation;
 pub mod project;
 pub mod project_board;

@@ -20,6 +20,11 @@ pub enum AuditEventFamily {
     SensitiveConfigChanged,
     TranscriptPurge,
     AuditStoreRecovery,
+    /// **RFC-082 slice A, schema 5.** What the user did to a mimlys task in Tekstide: start it, and
+    /// (Part 2) answer its request. mimlys keeps its own record of the task itself. **Never has a
+    /// `risk_level`**: Tekstide did not rate a mimlys action, and the table's `CHECK` makes that true
+    /// by construction.
+    Mimlys,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,6 +102,12 @@ pub enum AuditActionKind {
     ConfigPolicyReduce,
     TranscriptPurge,
     AuditStoreRecovery,
+    /// Schema 5: a mimlys task was started from Tekstide. Subject: `mimlys_task`, the task id.
+    MimlysTaskStart,
+    /// Schema 5: a decision on a mimlys request. Subject: `mimlys_request`, `<task>:<approval>`.
+    MimlysApprove,
+    MimlysReject,
+    MimlysRejectAndHalt,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -147,6 +158,10 @@ pub enum AuditSubjectKind {
     AppResource,
     Transcript,
     RecoveryBundle,
+    /// Schema 5: a mimlys task, by its id.
+    MimlysTask,
+    /// Schema 5: a mimlys request, `<task id>:<approval id>`.
+    MimlysRequest,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -162,6 +177,13 @@ pub enum AuditReasonCode {
     ProcessTerminated,
     PolicyChanged,
     RecoveryCompleted,
+    /// Schema 5: the command was sent and its result is not known: the deadline passed, the
+    /// output could not be read, or the process could not be waited on. **Never recorded as
+    /// decided or refused.**
+    OutcomeUnknown,
+    /// Schema 5: mimlys answered `state` to a decision: the request was answered elsewhere, or
+    /// asked again, and nothing was decided.
+    DecidedElsewhere,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -266,6 +288,7 @@ impl DurableAuditRecordV1 {
             AuditEventFamily::SensitiveConfigChanged => self.valid_config_change(),
             AuditEventFamily::TranscriptPurge => self.valid_transcript_purge(),
             AuditEventFamily::AuditStoreRecovery => self.valid_store_recovery(),
+            AuditEventFamily::Mimlys => self.valid_mimlys(),
         };
 
         if valid {
@@ -545,6 +568,57 @@ impl DurableAuditRecordV1 {
         }
     }
 
+    /// Schema 5. Every row of the family has a project, **no terminal, agent run, approval or
+    /// adapter** (`approval_id` is Tekstide's own ids only), **no risk level** (Tekstide did not
+    /// rate it), and is the user's act through the trusted UI.
+    fn valid_mimlys(&self) -> bool {
+        if self.project_id.is_none()
+            || !no_domain_links(self)
+            || self.risk_level.is_some()
+            || self.adapter_profile_ref.is_some()
+            || self.actor_kind != AuditActorKind::User
+            || self.action_source != AuditActionSource::TrustedUi
+        {
+            return false;
+        }
+        let failed_reason = matches!(
+            self.reason_code,
+            Some(AuditReasonCode::RuntimeFailure | AuditReasonCode::OutcomeUnknown)
+        );
+        match self.action_kind {
+            AuditActionKind::MimlysTaskStart => {
+                self.operation_id.is_none()
+                    && match self.outcome {
+                        // The task that was made, by its id.
+                        AuditOutcome::Applied => {
+                            self.subject_kind == Some(AuditSubjectKind::MimlysTask)
+                                && self.reason_code.is_none()
+                        }
+                        // No task is named: none was made, or none is known to have been.
+                        AuditOutcome::Failed => self.subject_kind.is_none() && failed_reason,
+                        _ => false,
+                    }
+            }
+            AuditActionKind::MimlysApprove
+            | AuditActionKind::MimlysReject
+            | AuditActionKind::MimlysRejectAndHalt => {
+                self.operation_id.is_some()
+                    && self.subject_kind == Some(AuditSubjectKind::MimlysRequest)
+                    && match self.outcome {
+                        AuditOutcome::Authorized | AuditOutcome::Applied => {
+                            self.reason_code.is_none()
+                        }
+                        AuditOutcome::Blocked => {
+                            self.reason_code == Some(AuditReasonCode::DecidedElsewhere)
+                        }
+                        AuditOutcome::Failed => failed_reason,
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+
     fn valid_transcript_purge(&self) -> bool {
         self.project_id.is_some()
             && self.terminal_id.is_none()
@@ -652,6 +726,7 @@ impl_code!(AuditEventFamily {
     SensitiveConfigChanged => "sensitive_config_changed",
     TranscriptPurge => "transcript_purge",
     AuditStoreRecovery => "audit_store_recovery",
+    Mimlys => "mimlys",
 });
 
 impl_code!(AuditOutcome {
@@ -689,6 +764,10 @@ impl_code!(AuditActionKind {
     ConfigPolicyReduce => "config_policy_reduce",
     TranscriptPurge => "transcript_purge",
     AuditStoreRecovery => "audit_store_recovery",
+    MimlysTaskStart => "mimlys_task_start",
+    MimlysApprove => "mimlys_approve",
+    MimlysReject => "mimlys_reject",
+    MimlysRejectAndHalt => "mimlys_reject_and_halt",
 });
 
 impl_code!(AuditRiskLevel {
@@ -717,6 +796,8 @@ impl_code!(AuditSubjectKind {
     AppResource => "app_resource",
     Transcript => "transcript",
     RecoveryBundle => "recovery_bundle",
+    MimlysTask => "mimlys_task",
+    MimlysRequest => "mimlys_request",
 });
 
 impl_code!(AuditReasonCode {
@@ -731,6 +812,8 @@ impl_code!(AuditReasonCode {
     ProcessTerminated => "process_terminated",
     PolicyChanged => "policy_changed",
     RecoveryCompleted => "recovery_completed",
+    OutcomeUnknown => "outcome_unknown",
+    DecidedElsewhere => "decided_elsewhere",
 });
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

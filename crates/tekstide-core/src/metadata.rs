@@ -24,6 +24,9 @@ pub enum ProjectOpenSurface {
     /// `approval_history_limit` entries, not the project's complete
     /// history.
     ApprovalHistory,
+    /// RFC-082 slice A: the mimlys tasks started from this project, and the way to start one.
+    /// Opened by `Ctrl+Alt+I`; **opening it runs nothing**.
+    Mimlys,
 }
 
 impl ProjectOpenSurface {
@@ -37,6 +40,7 @@ impl ProjectOpenSurface {
             Self::HandoffReport => "Handoff Report",
             Self::TrustSettings => "Trust Settings",
             Self::ApprovalHistory => "Approval History",
+            Self::Mimlys => "mimlys",
         }
     }
 }

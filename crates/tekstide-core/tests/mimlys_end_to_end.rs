@@ -1,0 +1,312 @@
+//! RFC-082 slice A, Part 1 (review 772): **Tekstide's own runner against the real mimlys.**
+//!
+//! Every test here is `#[ignore]`: `cargo test` skips them, and the CI job named
+//! `mimlys-end-to-end` runs them with `--ignored` after it has downloaded, checked and unpacked
+//! mimlys 0.16.0. They need a real program, named by `TEKSTIDE_MIMLYS_BIN`.
+//!
+//! **A test that cannot find the program fails; it does not skip.** A skip would let a CI job
+//! that lost its download report green.
+//!
+//! Each test makes a laboratory of its own: a throwaway `HOME`, a data directory, a project and a
+//! configuration with mimlys's *fake* backend (a script, no model), and starts and stops its own
+//! daemon. **Nothing outside that directory is read or written, and nothing is left running**: the
+//! daemon is stopped when the laboratory is dropped, a failed test included.
+//!
+//! The environment the runner passes is the one `process_environment` builds: from the
+//! laboratory's own variables, through `forwarded_environment`, the same function Tekstide uses.
+//! Only `HOME` is set, so mimlys's socket is found *through* `HOME`: a runner that dropped it from
+//! what it forwards would find no daemon.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use tekstide_core::mimlys::MimlysId;
+use tekstide_core::mimlys::documents::Waiting;
+use tekstide_core::mimlys::runner::{
+    Completed, Invocation, Mimlys, Process, RunError, forwarded_environment,
+};
+use tekstide_core::mimlys::steps::{self, Failure, Start};
+
+/// The real program. **Fails** when it is not named.
+fn mimlys_binary() -> PathBuf {
+    let named = std::env::var("TEKSTIDE_MIMLYS_BIN").expect(
+        "TEKSTIDE_MIMLYS_BIN must name the real mimlys program: these tests fail, they do not \
+         skip, when it is not set",
+    );
+    let path = PathBuf::from(named);
+    assert!(
+        path.is_absolute() && path.is_file(),
+        "TEKSTIDE_MIMLYS_BIN is not an absolute path to a file: {}",
+        path.display()
+    );
+    path
+}
+
+struct Lab {
+    base: PathBuf,
+    root: PathBuf,
+    config: PathBuf,
+    home: PathBuf,
+    program: PathBuf,
+}
+
+impl Lab {
+    /// A laboratory in a short path (a socket path has a length limit). `serve` is mimlys's own
+    /// `[runtime] serve` value; `script` is the fake backend's script.
+    fn new(name: &str, serve: &str, script: &str) -> Self {
+        let program = mimlys_binary();
+        let base = std::env::temp_dir().join(format!("tkm{}{}", std::process::id(), name));
+        let _ = std::fs::remove_dir_all(&base);
+        for dir in ["home", "data", "proj"] {
+            std::fs::create_dir_all(base.join(dir)).expect("laboratory directory");
+        }
+        let root = std::fs::canonicalize(base.join("proj")).expect("canonical project root");
+        let home = std::fs::canonicalize(base.join("home")).expect("canonical home");
+        std::fs::write(root.join("greeting.txt"), "Hello, wrold!\n").expect("a file");
+        std::fs::write(base.join("script.json"), script).expect("the fake backend's script");
+        let config = base.join("config.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "config_version = 2\n\n[runtime]\ndata_dir = \"{data}\"\nserve = \"{serve}\"\n\n\
+                 [backends.default]\nkind = \"fake\"\nscript = \"{script}\"\n\n\
+                 [policy.profiles.read_only]\napproval_tools = [\"write_file\"]\n\n\
+                 [policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n",
+                data = base.join("data").display(),
+                script = base.join("script.json").display(),
+            ),
+        )
+        .expect("the configuration");
+        Self {
+            base,
+            root,
+            config,
+            home,
+            program,
+        }
+    }
+
+    /// Tekstide's runner, with the environment Tekstide would build from the laboratory's own.
+    fn runner(&self) -> Process {
+        let home = self.home.display().to_string();
+        let environment = forwarded_environment(|name| (name == "HOME").then(|| home.clone()));
+        Process::new(
+            self.program.clone(),
+            Some(self.config.display().to_string()),
+            environment,
+        )
+    }
+
+    /// One of mimlys's own commands, as a person would run it: **not** through Tekstide's runner.
+    fn own(&self, args: &[&str]) -> String {
+        let output = Command::new(&self.program)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &self.home)
+            .arg("--config")
+            .arg(&self.config)
+            .args(args)
+            .current_dir("/")
+            .output()
+            .expect("mimlys runs");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn start_daemon(&self) {
+        let answer = self.own(&["--json", "daemon", "start"]);
+        assert!(
+            answer.contains("\"running\":true"),
+            "daemon start: {answer}"
+        );
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        let _ = self.own(&["--json", "daemon", "stop"]);
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+fn long_content() -> String {
+    // Longer than any card line: every argument is shown in full.
+    "0123456789abcdef".repeat(400)
+}
+
+/// The fake backend's script is one list for the whole daemon, in the order tasks ask: **a task
+/// started before another uses the first step**, so the action is there twice, once for a control
+/// task and once for the one under test.
+fn approval_script(content: &str) -> String {
+    let act = format!(
+        "{{\"decision\":\"act\",\"tool\":\"write_file\",\"arguments\":{{\"path\":\"greeting.txt\",\
+         \"content\":\"{content}\"}},\"reason\":\"fix the spelling\\nsecond line\"}}"
+    );
+    format!("[{act},{act},{{\"decision\":\"complete\",\"summary\":\"done\"}}]")
+}
+
+/// Polls as Tekstide does, until the task waits on an approval or the time is up.
+fn follow_to_approval(
+    runner: &dyn Mimlys,
+    task: &MimlysId,
+    first: steps::Following,
+) -> tekstide_core::mimlys::documents::ApprovalCard {
+    // The fake backend is quick: the task may already wait when it is first read.
+    if let Waiting::Approval(Some(card)) = first.view.waiting {
+        return card;
+    }
+    let mut cursor = first.cursor;
+    let until = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < until {
+        let polled = steps::poll(runner, task, cursor).expect("a poll");
+        cursor = polled.cursor;
+        if let Some(view) = polled.view
+            && let Waiting::Approval(Some(card)) = view.waiting
+        {
+            return card;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    panic!("the task never waited on an approval within 30 s");
+}
+
+#[test]
+#[ignore = "needs the real mimlys: run by the mimlys-end-to-end CI job"]
+fn a_started_task_is_followed_to_an_approval_and_the_card_is_whole() {
+    let content = long_content();
+    let lab = Lab::new("a", "manual", &approval_script(&content));
+    lab.start_daemon();
+    let runner = lab.runner();
+
+    // No grant was made by the goal: the task holds exactly the grants a task with an ordinary
+    // goal holds (its profile's tools), no more and no fewer.
+    let granted = |task: &MimlysId| -> Vec<String> {
+        let shown = lab.own(&["task", "show", task.as_str(), "--json"]);
+        let document: serde_json::Value = serde_json::from_str(&shown).expect("task show is JSON");
+        let mut kinds: Vec<String> = document["grants"]
+            .as_array()
+            .expect("grants is a list")
+            .iter()
+            .map(|grant| grant["kind"].to_string())
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    let control = match steps::start_task(&runner, &lab.root, "fix the greeting") {
+        Start::Made { task, .. } => task,
+        other => panic!("the control task was not started: {other:?}"),
+    };
+    // mimlys refuses a second task that waits in an overlapping scope: the control ends first.
+    let control_grants = granted(&control);
+    let _ = lab.own(&["--json", "task", "cancel", control.as_str()]);
+
+    // The goal reads as an option; after `--` it is only text.
+    let goal = "--grant=tool:write_file";
+    let Start::Made {
+        task,
+        follow,
+        daemon_replaced,
+    } = steps::start_task(&runner, &lab.root, goal)
+    else {
+        panic!("the task was not started");
+    };
+    assert_eq!(daemon_replaced, None, "no other daemon ran");
+    let following = follow.expect("the task is followed");
+    assert_eq!(following.view.goal, goal, "mimlys holds the literal goal");
+    assert_eq!(
+        Path::new(&following.view.scope_root),
+        lab.root,
+        "the task is recorded for the project's canonical root"
+    );
+
+    assert!(
+        !granted(&task).is_empty(),
+        "a task holds its profile's grants"
+    );
+    assert_eq!(
+        granted(&task),
+        control_grants,
+        "a goal that looks like a grant granted nothing more than an ordinary goal does"
+    );
+
+    // Following sees the request, and the card is read from `task show`.
+    let card = follow_to_approval(&runner, &task, following);
+    let events = lab.own(&["events", task.as_str(), "--json"]);
+    assert!(
+        events.contains("approval.requested"),
+        "the event stream names the request: {events}"
+    );
+    assert_eq!(card.approval_id.as_str().len(), 36, "the full approval id");
+    let content_argument = card
+        .arguments
+        .iter()
+        .find(|argument| argument.name == "content")
+        .expect("the content argument");
+    assert_eq!(
+        // mimlys gives an argument's value as the JSON text of it: a string has its quotes.
+        content_argument.value,
+        format!("\"{content}\""),
+        "the argument is whole: nothing is cut"
+    );
+    assert!(
+        card.arguments
+            .iter()
+            .any(|argument| argument.name == "path")
+    );
+    assert_eq!(
+        card.model_reason.as_deref(),
+        Some("fix the spelling\nsecond line"),
+        "the model's own words, line break kept"
+    );
+}
+
+#[test]
+#[ignore = "needs the real mimlys: run by the mimlys-end-to-end CI job"]
+fn with_no_daemon_nothing_is_sent_and_no_task_is_made() {
+    let lab = Lab::new("b", "manual", &approval_script("x"));
+    let runner = lab.runner();
+    let started = steps::start_task(&runner, &lab.root, "fix the greeting");
+    assert_eq!(started, Start::NotSent(Failure::DaemonNotRunning));
+    let listed = lab.own(&["--json", "task", "list"]);
+    assert_eq!(listed.trim(), "[]", "nothing was started: {listed}");
+}
+
+/// Stops the daemon between the check and the command, as `on_demand` serving allows: mimlys
+/// then starts a new one for the command.
+struct StopsDaemonBeforeRun<'a> {
+    inner: &'a Process,
+    lab: &'a Lab,
+    stopped: std::cell::Cell<bool>,
+}
+
+impl Mimlys for StopsDaemonBeforeRun<'_> {
+    fn invoke(&self, invocation: &Invocation) -> Result<Completed, RunError> {
+        if matches!(invocation, Invocation::RunDetached { .. }) && !self.stopped.replace(true) {
+            let _ = self.lab.own(&["--json", "daemon", "stop"]);
+        }
+        self.inner.invoke(invocation)
+    }
+}
+
+#[test]
+#[ignore = "needs the real mimlys: run by the mimlys-end-to-end CI job"]
+fn under_on_demand_a_daemon_started_in_between_is_said() {
+    let lab = Lab::new("c", "on_demand", &approval_script("x"));
+    lab.start_daemon();
+    let real = lab.runner();
+    let racing = StopsDaemonBeforeRun {
+        inner: &real,
+        lab: &lab,
+        stopped: std::cell::Cell::new(false),
+    };
+    let Start::Made {
+        daemon_replaced, ..
+    } = steps::start_task(&racing, &lab.root, "fix the greeting")
+    else {
+        panic!("the task was not started");
+    };
+    assert!(
+        daemon_replaced.is_some(),
+        "mimlys started a new daemon, and Tekstide says so"
+    );
+}

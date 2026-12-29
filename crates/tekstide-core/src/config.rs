@@ -2,6 +2,7 @@ mod appearance;
 mod builtin_theme;
 mod explorer;
 mod load;
+mod mimlys;
 mod model;
 mod path;
 mod profile;
@@ -24,6 +25,7 @@ pub use load::{
     ConfigDiagnostic, ConfigLoadOutcome, ConfigLoadReport, ConfigReloadOutcome, ConfigStore,
     ConfigWarning, parse_and_validate,
 };
+pub use mimlys::MimlysSettings;
 pub use model::{
     AgentSettings, ConfigurationDocument, ConfiguredAiCliAdapter, ConfiguredAiCliProfile,
     FallbackReason, KeybindingSettings, ResourceSettings, SettingFallback,

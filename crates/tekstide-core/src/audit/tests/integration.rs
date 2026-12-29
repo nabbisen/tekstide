@@ -554,6 +554,71 @@ fn paste_blocked_schema_rejects_any_outcome_other_than_blocked() {
     );
 }
 
+/// RFC-082 slice A: `mimlys_task_start`'s producer writes each of its three results as a row the
+/// store reads back with the shape the work order names: the task as the subject when one was
+/// made, none when none is known to have been, `risk_level` never, no goal anywhere.
+#[test]
+fn mimlys_task_start_persists_each_result_as_the_ordered_row() {
+    use crate::audit::{AuditActionSource, AuditActorKind, AuditReference, MimlysStartResult};
+    let dirs = TestAuditDirs::new("mimlys-task-start");
+    let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
+    let mut health = AuditHealth::default();
+    let project_id = ProjectId::new_uuid();
+    let task = "01a2b756-5613-7636-8968-716bcfddc544";
+    for result in [
+        MimlysStartResult::Applied {
+            task: AuditReference::new(task).unwrap(),
+        },
+        MimlysStartResult::Refused,
+        MimlysStartResult::OutcomeUnknown,
+    ] {
+        let status = AuditCoordinator::new(&mut store, &mut health)
+            .record_mimlys_task_start(project_id.clone(), result);
+        assert_eq!(status, AuditObservationStatus::Persisted);
+    }
+    let mut records: Vec<_> = store
+        .query(&AuditQuery::latest(10))
+        .unwrap()
+        .records
+        .into_iter()
+        .map(|r| r.record)
+        .collect();
+    records.reverse();
+    assert_eq!(records.len(), 3);
+    for record in &records {
+        assert_eq!(record.family, AuditEventFamily::Mimlys);
+        assert_eq!(record.action_kind, AuditActionKind::MimlysTaskStart);
+        assert_eq!(record.actor_kind, AuditActorKind::User);
+        assert_eq!(record.action_source, AuditActionSource::TrustedUi);
+        assert_eq!(record.project_id, Some(project_id.clone()));
+        assert_eq!(record.risk_level, None, "Tekstide did not rate it");
+        assert_eq!(record.operation_id, None);
+        assert_eq!(record.terminal_id, None);
+        assert_eq!(record.agent_run_id, None);
+        assert_eq!(record.approval_id, None);
+        assert_eq!(record.adapter_profile_ref, None);
+    }
+    assert_eq!(records[0].outcome, AuditOutcome::Applied);
+    assert_eq!(records[0].subject_kind, Some(AuditSubjectKind::MimlysTask));
+    assert_eq!(
+        records[0].subject_ref.as_ref().map(AuditReference::as_str),
+        Some(task)
+    );
+    assert_eq!(records[0].reason_code, None);
+    assert_eq!(records[1].outcome, AuditOutcome::Failed);
+    assert_eq!(
+        records[1].reason_code,
+        Some(AuditReasonCode::RuntimeFailure)
+    );
+    assert_eq!(records[1].subject_ref, None);
+    assert_eq!(records[2].outcome, AuditOutcome::Failed);
+    assert_eq!(
+        records[2].reason_code,
+        Some(AuditReasonCode::OutcomeUnknown)
+    );
+    assert_eq!(records[2].subject_kind, None);
+}
+
 /// RFC-031 PR-031-A: `restricted_mode_blocked`'s first producer,
 /// persisting a record `valid_restricted_mode_blocked` itself accepts.
 /// **The test that matters more than presence**, per

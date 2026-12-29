@@ -284,6 +284,8 @@ const CORE_EXEMPT_LITERALS: &[CoreExemptSite] = &[
     CoreExemptSite::dormant("metadata.rs", "AgentRun Detail"),
     CoreExemptSite::dormant("metadata.rs", "Diff Review"),
     CoreExemptSite::dormant("metadata.rs", "Handoff Report"),
+    // RFC-082 slice A: `ProjectOpenSurface::Mimlys`'s label, dormant for the same reason.
+    CoreExemptSite::dormant("metadata.rs", "mimlys"),
     CoreExemptSite::dormant("metadata.rs", "Trust Settings"),
     // Response 233: `ApprovalHistory` is the first `ProjectOpenSurface`
     // variant with a real render arm in `view()` -- but `label()` itself
@@ -833,6 +835,47 @@ fn generic_args() -> CatalogArgs<'static> {
         // the real value is `Chord::alt_modifier_label()` (`"Alt"` on Linux, `"⌥"` on
         // macOS).
         .trusted_symbol("alt", "Alt")
+        // RFC-082 slice A: the `mimlys-*` strings. Every value mimlys or the user supplied is
+        // untrusted (quoted like the real caller does); `$known`, `$waits` and `$seconds` are the
+        // selectors and the number the work order leaves unquoted.
+        .trusted_symbol("known", "yes")
+        .trusted_symbol("waits", "approval")
+        .number("seconds", 10u32)
+        .untrusted(
+            "found",
+            &tekstide_core::text_safety::quote_untrusted("0.15.0"),
+        )
+        .untrusted(
+            "output",
+            &tekstide_core::text_safety::quote_untrusted("hello"),
+        )
+        .untrusted("pid", &tekstide_core::text_safety::quote_untrusted("4242"))
+        .untrusted(
+            "word",
+            &tekstide_core::text_safety::quote_untrusted("telepathy"),
+        )
+        .untrusted(
+            "recorded",
+            &tekstide_core::text_safety::quote_untrusted("/other"),
+        )
+        .untrusted(
+            "goal",
+            &tekstide_core::text_safety::quote_untrusted("fix the greeting"),
+        )
+        .untrusted("task", &tekstide_core::text_safety::quote_untrusted("t"))
+        .untrusted(
+            "approval",
+            &tekstide_core::text_safety::quote_untrusted("a"),
+        )
+        .untrusted("value", &tekstide_core::text_safety::quote_untrusted("v"))
+        .untrusted(
+            "tier",
+            &tekstide_core::text_safety::quote_untrusted("degraded"),
+        )
+        .untrusted(
+            "resolved",
+            &tekstide_core::text_safety::quote_untrusted("/r"),
+        )
 }
 
 fn shipped_additional_locales() -> Vec<String> {

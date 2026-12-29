@@ -39,13 +39,14 @@ is one fixed vocabulary, never translated.
 | `Ctrl+Alt+C` | Re-read the configuration file |
 | `Ctrl+Alt+V` | Open the Audit View: every recorded event, filterable and paged |
 | `Ctrl+Alt+E` | Open the theme picker: dark, light or high contrast. `Enter` writes the one you keep into the configuration file |
+| `Ctrl+Alt+I` | Open the mimlys surface: the tasks started here, and *Start a task…* |
 | `Ctrl+Alt+1` – `Ctrl+Alt+5` | Set the interface scale to 90%, 100%, 115%, 130% or 150% |
 | `Ctrl+Alt+0` | Reset the interface scale to 100% |
 | `Tab` / `Shift+Tab` | Cycle keyboard focus between shell zones |
 
 `Ctrl+Shift+P` is reserved for a command palette that does not exist yet — it is bound in the
-keybinding policy and currently does nothing. That is why `tekstide --help` prints twenty-nine chords
-while the policy holds thirty.
+keybinding policy and currently does nothing. That is why `tekstide --help` prints thirty chords
+while the policy holds thirty-one.
 
 **These chords work when no dialog is open.** While a dialog is open, its own keys are the only
 ones that act (see [Modals](#modals) below).

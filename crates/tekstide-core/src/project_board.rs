@@ -119,6 +119,9 @@ pub struct ProjectBoardRow {
     pub terminal_count: CountDisplay,
     pub agent_run_count: CountDisplay,
     pub approval_count: CountDisplay,
+    /// RFC-082 slice A: followed mimlys tasks that wait. `None` when `[mimlys]` is not set, and for
+    /// a recent (not open) project: nothing is followed there.
+    pub mimlys_count: Option<u32>,
     pub review_count: CountDisplay,
     pub dirty_file_count: CountDisplay,
     pub attention: AttentionState,
@@ -212,7 +215,11 @@ fn branch_display(project: &ProjectSession) -> BranchDisplay {
 pub fn calculate_attention(runtime_summary: &ProjectRuntimeSummary) -> AttentionState {
     if runtime_summary.risk_warning {
         AttentionState::Risk
-    } else if runtime_summary.pending_approvals > 0 {
+    } else if runtime_summary.pending_approvals > 0
+        || runtime_summary
+            .mimlys_waiting
+            .is_some_and(|waiting| waiting > 0)
+    {
         AttentionState::ApprovalNeeded
     } else if runtime_summary.review_ready_changes > 0 {
         AttentionState::Review
@@ -266,6 +273,7 @@ fn active_project_row(project: &ProjectSession) -> ProjectBoardRow {
                 .unwrap_or_else(|| len_as_u32(project.agent_runs().len())),
         ),
         approval_count: CountDisplay::KnownCount(runtime_summary.pending_approvals),
+        mimlys_count: runtime_summary.mimlys_waiting,
         review_count: CountDisplay::KnownCount(runtime_summary.review_ready_changes),
         dirty_file_count: CountDisplay::KnownCount(runtime_summary.dirty_files),
         attention,
@@ -340,6 +348,7 @@ fn recent_project_row(restored: &RestoredRecentProject) -> ProjectBoardRow {
         terminal_count: CountDisplay::Unknown,
         agent_run_count: CountDisplay::Unknown,
         approval_count: CountDisplay::Unknown,
+        mimlys_count: None,
         review_count: CountDisplay::Unknown,
         dirty_file_count: CountDisplay::Unknown,
         attention: AttentionState::Calm,

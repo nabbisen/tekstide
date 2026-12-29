@@ -212,6 +212,7 @@ fn attention_calculation_follows_priority_order() {
         calculate_attention(&ProjectRuntimeSummary {
             risk_warning: true,
             pending_approvals: 1,
+            mimlys_waiting: None,
             review_ready_changes: 1,
             failed_processes: 1,
             running_processes: 1,

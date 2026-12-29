@@ -4,8 +4,8 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use super::schema::{
-    AUDIT_APPLICATION_ID, AUDIT_SCHEMA_VERSION, CREATE_SCHEMA_V4, audit_events_v2_table_ddl,
-    audit_events_v3_table_ddl, audit_events_v4_table_ddl,
+    AUDIT_APPLICATION_ID, AUDIT_SCHEMA_VERSION, CREATE_SCHEMA_V5, audit_events_v2_table_ddl,
+    audit_events_v3_table_ddl, audit_events_v4_table_ddl, audit_events_v5_table_ddl,
 };
 use super::store::{AuditStoreError, AuditStoreErrorReason};
 
@@ -113,6 +113,7 @@ pub(crate) const MIGRATIONS: &[MigrationStep] = &[
     },
     RFC_066_SAFE_CLOSE_BLOCKED_MIGRATION,
     RFC_079_SAFE_CLOSE_NOTHING_TO_CONFIRM_MIGRATION,
+    RFC_082_MIMLYS_FAMILY_MIGRATION,
 ];
 
 /// RFC-066 D10/Amendment 1's `2 -> 3` step: the `safe_close_decision` family's own row
@@ -196,6 +197,45 @@ const RFC_079_SAFE_CLOSE_NOTHING_TO_CONFIRM_MIGRATION: MigrationStep = Migration
     ],
 };
 
+/// RFC-082 slice A's `4 -> 5` step: the `mimlys` family, its four action kinds, its two subject
+/// kinds and its two reasons join the table's `CHECK`s, and the family gets its own row branch with
+/// `risk_level IS NULL`. **Not optional**, for the reason the `3 -> 4` step gives: SQLite bakes a
+/// `CHECK` into the table definition, so without this step a fresh install would accept a mimlys
+/// row and an *upgraded* store would silently reject every one. The same table-rebuild pattern
+/// (identical `sqlite_sequence` high-water-mark carry, identical column list -- no column is added
+/// or removed). Built from [`audit_events_v5_table_ddl`], the same macro expansion
+/// [`CREATE_SCHEMA_V5`] uses for a fresh install. Existing rows are copied unchanged.
+const RFC_082_MIMLYS_FAMILY_MIGRATION: MigrationStep = MigrationStep {
+    from_version: 4,
+    to_version: 5,
+    statements: &[
+        "CREATE TABLE audit_events_seq_carry AS \
+         SELECT seq FROM sqlite_sequence WHERE name = 'audit_events'",
+        audit_events_v5_table_ddl!("audit_events_v5_rebuild"),
+        "INSERT INTO audit_events_v5_rebuild (\
+            sequence, event_id, schema_version, project_id, family, outcome, \
+            operation_id, terminal_id, agent_run_id, approval_id, subject_kind, \
+            subject_ref, action_kind, risk_level, actor_kind, action_source, \
+            adapter_profile_ref, reason_code, created_at\
+        ) SELECT \
+            sequence, event_id, schema_version, project_id, family, outcome, \
+            operation_id, terminal_id, agent_run_id, approval_id, subject_kind, \
+            subject_ref, action_kind, risk_level, actor_kind, action_source, \
+            adapter_profile_ref, reason_code, created_at \
+        FROM audit_events",
+        "DROP TABLE audit_events",
+        "ALTER TABLE audit_events_v5_rebuild RENAME TO audit_events",
+        "CREATE INDEX audit_events_project_sequence\n    ON audit_events(project_id, sequence DESC)",
+        "CREATE INDEX audit_events_operation_sequence\n    ON audit_events(operation_id, sequence ASC)",
+        "CREATE UNIQUE INDEX audit_events_one_authorization_per_operation\n    ON audit_events(operation_id) WHERE outcome = 'authorized'",
+        "CREATE INDEX audit_events_family_outcome_sequence\n    ON audit_events(family, outcome, sequence DESC)",
+        "UPDATE sqlite_sequence SET seq = MAX(seq, \
+            (SELECT COALESCE(MAX(seq), 0) FROM audit_events_seq_carry)) \
+         WHERE name = 'audit_events'",
+        "DROP TABLE audit_events_seq_carry",
+    ],
+};
+
 pub(super) fn probe_existing_store(database_file: &Path) -> Result<i64, AuditStoreError> {
     let connection = Connection::open_with_flags(
         database_file,
@@ -238,7 +278,7 @@ pub(super) fn create_current_schema(connection: &mut Connection) -> Result<(), A
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(AuditStoreError::sqlite)?;
     transaction
-        .execute_batch(CREATE_SCHEMA_V4)
+        .execute_batch(CREATE_SCHEMA_V5)
         .map_err(AuditStoreError::sqlite)?;
     transaction
         .pragma_update(None, "application_id", AUDIT_APPLICATION_ID)
@@ -323,12 +363,12 @@ fn validate_migration_statement(statement: &str) -> Result<(), AuditStoreError> 
 }
 
 #[derive(Clone, Copy)]
-struct SchemaIdentity {
+pub(super) struct SchemaIdentity {
     application_id: i64,
     schema_version: i64,
 }
 
-fn read_identity(connection: &Connection) -> Result<SchemaIdentity, AuditStoreError> {
+pub(super) fn read_identity(connection: &Connection) -> Result<SchemaIdentity, AuditStoreError> {
     Ok(SchemaIdentity {
         application_id: connection
             .query_row("PRAGMA application_id", [], |row| row.get(0))
@@ -340,13 +380,22 @@ fn read_identity(connection: &Connection) -> Result<SchemaIdentity, AuditStoreEr
 }
 
 fn validate_identity(identity: SchemaIdentity) -> Result<(), AuditStoreError> {
+    validate_identity_for(identity, AUDIT_SCHEMA_VERSION)
+}
+
+/// The gate for a build whose newest schema is `newest`: a store above it is refused whole, before
+/// any row is read. A parameter so a test can be an OLDER build (RFC-082: a v4 build meeting a v5
+/// store) without a second copy of the code.
+pub(super) fn validate_identity_for(
+    identity: SchemaIdentity,
+    newest: i64,
+) -> Result<(), AuditStoreError> {
     if identity.application_id != AUDIT_APPLICATION_ID {
         return Err(AuditStoreError::new(
             AuditStoreErrorReason::UnsupportedApplication,
         ));
     }
-    if identity.schema_version < OLDEST_SUPPORTED_SCHEMA_VERSION
-        || identity.schema_version > AUDIT_SCHEMA_VERSION
+    if identity.schema_version < OLDEST_SUPPORTED_SCHEMA_VERSION || identity.schema_version > newest
     {
         return Err(AuditStoreError::new(
             AuditStoreErrorReason::UnsupportedSchema,

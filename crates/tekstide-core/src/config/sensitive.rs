@@ -28,6 +28,10 @@ use crate::config::model::{AgentSettings, ConfigurationDocument, ConfiguredAiCli
 pub enum SecuritySensitiveField {
     AgentTranscriptRetentionDays,
     AgentProfiles,
+    /// **RFC-082 slice A.** `[mimlys]`: the program Tekstide runs as mimlys, and the configuration
+    /// file it is given. Adding the section or changing either key weakens (the user is asked);
+    /// removing the section tightens (it applies at once).
+    Mimlys,
 }
 
 /// A change's direction under RFC-013's frozen `config_policy_increase`/
@@ -58,6 +62,9 @@ pub fn security_sensitive_diff(
     if current.agent.profiles != candidate.agent.profiles {
         diff.push(SecuritySensitiveField::AgentProfiles);
     }
+    if current.mimlys != candidate.mimlys {
+        diff.push(SecuritySensitiveField::Mimlys);
+    }
     diff
 }
 
@@ -81,6 +88,20 @@ pub fn direction(
         SecuritySensitiveField::AgentProfiles => {
             agent_profiles_direction(&current.agent.profiles, &candidate.agent.profiles)
         }
+        SecuritySensitiveField::Mimlys => mimlys_direction(candidate.mimlys.is_some()),
+    }
+}
+
+/// `[mimlys]`'s direction. **Removing the section is the only `Reduce`**: nothing of mimlys can
+/// run afterwards. Adding it, or changing its `command` or `config`, names a program Tekstide may
+/// run (or a different one, or different data for it), which is not comparably "more" or "less"
+/// than the old one, so every change that leaves a section in place is `Increase`: worst case wins,
+/// as for `AgentProfiles`.
+fn mimlys_direction(candidate_has_the_section: bool) -> SecuritySensitiveDirection {
+    if candidate_has_the_section {
+        SecuritySensitiveDirection::Increase
+    } else {
+        SecuritySensitiveDirection::Reduce
     }
 }
 
@@ -177,5 +198,7 @@ pub fn apply_safe_fields(
         terminal: candidate.terminal,
         explorer: candidate.explorer,
         recovery: candidate.recovery,
+        // Held at what is in force until the user has answered (a reduce is applied by its caller).
+        mimlys: current.mimlys.clone(),
     }
 }

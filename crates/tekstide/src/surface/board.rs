@@ -387,7 +387,8 @@ pub(crate) fn row_sections(row: &ProjectBoardRow, catalog: &Catalog) -> RowSecti
     let path = lines.next().unwrap_or_default();
     let trust = lines.next().unwrap_or_default();
     let branch = lines.next().unwrap_or_default();
-    let counts: Vec<String> = lines.by_ref().take(5).collect();
+    let counts_taken = 5 + usize::from(row.mimlys_count.is_some());
+    let counts: Vec<String> = lines.by_ref().take(counts_taken).collect();
     let attention = lines.next().unwrap_or_default();
     // `row_lines` appends the refusal sentence, for a Restricted row, and nothing else.
     let refusal = lines.next();
@@ -627,6 +628,18 @@ pub(crate) fn row_lines(row: &ProjectBoardRow, catalog: &Catalog) -> Vec<String>
             &CatalogArgs::new().trusted_symbol("attention", attention_symbol(row.attention)),
         ),
     ];
+
+    // RFC-082 slice A: one more count line, **only when `[mimlys]` is set**, placed with the other
+    // counts (after the five, before the attention word).
+    if let Some(waiting) = row.mimlys_count {
+        lines.insert(
+            9,
+            catalog.get_with_args(
+                "project-board-mimlys-count",
+                &CatalogArgs::new().number("count", waiting),
+            ),
+        );
+    }
 
     // Review 752, item 2: what Restricted Mode refuses, said once, in place of the count and the
     // names of nine automations Tekstide does not have. A Trusted row shows nothing here.

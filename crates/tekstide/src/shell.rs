@@ -1016,6 +1016,10 @@ pub(crate) enum ModalContent {
     /// `FolderBrowser`, with three rows; `Up`/`Down` *show* a theme and `Enter` keeps it (writing
     /// `[theme] base` and reloading), so the keys and the activation are [`theme_picker`]'s.
     ThemePicker(Box<theme_picker::ThemePickerModal>),
+    /// RFC-082 slice A: the mimlys surface's three dialogs (the first-use confirmation, *Start a
+    /// task…*, and a followed task's card). One variant, so `state.modal` stays the one value modal
+    /// exclusivity gates on.
+    Mimlys(Box<mimlys::MimlysModal>),
 }
 
 /// RFC-038 PR-038-G: `scan`/`highlight` are always a **valid** scan --
@@ -1533,6 +1537,9 @@ pub struct State {
     /// RFC-081 D4 step 2: the sweep the window close runs, off the UI thread. A seam, so a test can
     /// run its own: the real one ends every live terminal in the process.
     quit_sweep_runner: QuitSweepRunner,
+    /// RFC-082 slice A: the mimlys tasks started here, in memory only (closing the project forgets
+    /// them).
+    mimlys: mimlys::Shell,
     /// RFC-081 D4 step 3: set when `iced::exit()` was returned. The `Task` cannot be inspected, so a
     /// test reads this. **Nothing in production reads it.**
     exit_issued: bool,
@@ -1978,6 +1985,7 @@ impl State {
             unsaved_project_changes: std::collections::HashMap::new(),
             session_only_trust: std::collections::HashMap::new(),
             quit_sweep_runner: default_quit_sweep_runner(),
+            mimlys: mimlys::Shell::default(),
             exit_issued: false,
             transcript_cleanup_notice: None,
             containment_notice: None,
@@ -2210,6 +2218,29 @@ pub enum Message {
     ThemePickerRowPressed(usize),
     /// The picker's `Keep` button: the same as `Enter` on the row shown.
     ThemePickerKeepPressed,
+    /// RFC-082 slice A: *Start a task…* on the mimlys surface.
+    MimlysStartButtonPressed,
+    /// The top-level button that opens the mimlys surface (the visible control for `open_mimlys`).
+    OpenMimlysButtonPressed,
+    /// A task's row: opens its card.
+    MimlysRowPressed(usize),
+    /// The first-use confirmation's *Run it*.
+    MimlysConfirmRunPressed,
+    /// The *Start* dialog's *Start*.
+    MimlysStartSubmitPressed,
+    /// A copy button of the open card, by command index.
+    MimlysCopyPressed(usize),
+    /// A typed character (or a line break) into the *Start* field.
+    MimlysText(String),
+    MimlysBackspace,
+    MimlysPaste,
+    MimlysPasteResolved(Option<String>),
+    /// The two-second follow tick.
+    MimlysTick,
+    /// What a thread found: the first-time sequence, a start, one task's poll.
+    MimlysPreflightFinished(Option<mimlys::Preflighted>),
+    MimlysStartFinished(Option<mimlys::StartDone>),
+    MimlysPollFinished(Option<mimlys::PollDone>),
     /// **RFC-083 T4:** the reply to the startup question `iced::system::theme()`: the system's answer.
     SystemThemeReply(iced::theme::Mode),
     /// **RFC-083 T4:** `iced::system::theme_changes()`: the system's setting changed (ignored until the
@@ -2718,6 +2749,11 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         | Message::OpenTrustSettingsButtonPressed
         | Message::OpenHelpButtonPressed
         | Message::OpenDiffReviewButtonPressed
+        // RFC-082 slice A: the mimlys surface's own controls, the same classification as the
+        // other surfaces' buttons beside them.
+        | Message::OpenMimlysButtonPressed
+        | Message::MimlysStartButtonPressed
+        | Message::MimlysRowPressed(_)
         // RFC-059 D7: the top bar's own "Audit" button and the audit
         // view's own five controls (filter cycles, clear, load more, a
         // shown record's "view chain" button) -- each handler carries
@@ -2776,6 +2812,11 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         // this modal, the same classification as a folder browser row.
         | Message::ThemePickerRowPressed(_)
         | Message::ThemePickerKeepPressed
+        // RFC-082 slice A: the mimlys dialogs' deciding buttons -- a confirmation's *Run it*, the
+        // *Start* dialog's *Start*, and a card's copy buttons are decisions made on that modal.
+        | Message::MimlysConfirmRunPressed
+        | Message::MimlysStartSubmitPressed
+        | Message::MimlysCopyPressed(_)
         | Message::FolderBrowserChooseCurrentDirectory
         // RFC-027 PR-027-C: a recovery-offer row, the same classification as a folder
         // browser row -- a real click committing a real decision against this modal.
@@ -2820,6 +2861,16 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         | Message::WindowCloseRequested(_)
         | Message::QuitRequested
         | Message::QuitSweepFinished(_)
+        // RFC-082 slice A: typed text, a paste, the follow tick, and what a thread found are not
+        // clicks.
+        | Message::MimlysText(_)
+        | Message::MimlysBackspace
+        | Message::MimlysPaste
+        | Message::MimlysPasteResolved(_)
+        | Message::MimlysTick
+        | Message::MimlysPreflightFinished(_)
+        | Message::MimlysStartFinished(_)
+        | Message::MimlysPollFinished(_)
         // RFC-083 T4: the system's answers are not clicks.
         | Message::SystemThemeReply(_)
         | Message::SystemThemeChanged(_)
@@ -2977,6 +3028,9 @@ fn activate_current_modal(state: &mut State) {
         // RFC-081: `Enter` on the quit dialog never reaches here: `Message::ModalActivate`
         // sends it to `activate_quit_dialog`, which returns the `Task` this cannot.
         | Some(ModalContent::Quit(_))
+        // RFC-082 slice A: `Enter` and the buttons on a mimlys dialog never reach here: they go to
+        // `mimlys::activate`, which returns the `Task` this cannot.
+        | Some(ModalContent::Mimlys(_))
         | None => {}
     }
     // RFC-022 PR-022-E, response 227: re-evaluate after every
@@ -3297,6 +3351,9 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                 // `open_surface` itself" mutual-exclusion shape the
                 // comment above already establishes for the other three.
                 handle_trust_settings_key(state, surface_input.key());
+                // RFC-082 slice A: the mimlys surface's own keys, the same "checks `open_surface`
+                // itself" shape. It may start a thread, so it returns a `Task`.
+                let mimlys_task = mimlys::handle_key(state, surface_input.key());
                 // RFC-041 PR-041-B: a seventh `MainArea` consumer, the
                 // same "checks `open_surface` itself, naturally
                 // mutually exclusive with the others" shape.
@@ -3327,6 +3384,7 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                 // real `Task` (`Ctrl+V`'s async clipboard read).
                 return Task::batch([
                     report_task,
+                    mimlys_task,
                     handle_project_board_path_field_key(state, surface_input.key()),
                 ]);
             }
@@ -3513,6 +3571,7 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             Some(ModalContent::RecoveryOffer(_)) => {}
             // RFC-083 T3: `Down` shows the next theme.
             Some(ModalContent::ThemePicker(_)) => theme_picker::focus_next(state),
+            Some(ModalContent::Mimlys(_)) => mimlys::focus_next(state),
             None => {}
         },
         Message::ModalFocusPrevious => match state.modal.as_mut() {
@@ -3542,6 +3601,7 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                 modal.highlight = modal.highlight.saturating_sub(1);
             }
             Some(ModalContent::ThemePicker(_)) => theme_picker::focus_previous(state),
+            Some(ModalContent::Mimlys(_)) => mimlys::focus_previous(state),
             None => {}
         },
         // RFC-018 PR-018-C: the layer-demo placeholder still has no
@@ -3565,6 +3625,11 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
         Message::ModalActivate => {
             if matches!(state.modal, Some(ModalContent::Quit(_))) {
                 return activate_quit_dialog(state);
+            }
+            // RFC-082 slice A: the mimlys dialogs may start work on a thread, so they return a
+            // `Task` too.
+            if matches!(state.modal, Some(ModalContent::Mimlys(_))) {
+                return mimlys::activate(state);
             }
             activate_current_modal(state)
         }
@@ -3659,6 +3724,39 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
         Message::SystemThemeReply(mode) => system_theme::reply(state, mode),
         Message::SystemThemeChanged(mode) => system_theme::changed(state, mode),
         Message::ThemePickerRowPressed(index) => theme_picker::row_pressed(state, index),
+        // RFC-082 slice A, Part 1 (review 772).
+        Message::MimlysStartButtonPressed => return mimlys::begin_start(state),
+        Message::OpenMimlysButtonPressed => open_mimlys(state),
+        Message::MimlysRowPressed(index) => mimlys::row_pressed(state, index),
+        Message::MimlysConfirmRunPressed => {
+            if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
+                && let mimlys::MimlysModal::Confirm { focus } = modal.as_mut()
+            {
+                *focus = mimlys::ConfirmFocus::Run;
+            }
+            return mimlys::activate(state);
+        }
+        Message::MimlysStartSubmitPressed => {
+            if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
+                && let mimlys::MimlysModal::Start { focus, .. } = modal.as_mut()
+            {
+                *focus = mimlys::StartFocus::Start;
+            }
+            return mimlys::activate(state);
+        }
+        Message::MimlysCopyPressed(index) => return mimlys::copy_pressed(state, index),
+        Message::MimlysText(typed) => mimlys::push_text(state, &typed),
+        Message::MimlysBackspace => mimlys::backspace(state),
+        Message::MimlysPaste => {
+            if mimlys::modal_takes_text(state) {
+                return iced::clipboard::read().map(Message::MimlysPasteResolved);
+            }
+        }
+        Message::MimlysPasteResolved(content) => mimlys::paste_resolved(state, content),
+        Message::MimlysTick => return mimlys::tick(state),
+        Message::MimlysPreflightFinished(done) => return mimlys::preflight_finished(state, done),
+        Message::MimlysStartFinished(done) => return mimlys::start_finished(state, done),
+        Message::MimlysPollFinished(done) => mimlys::poll_finished(state, done),
         Message::ThemePickerKeepPressed => {
             if matches!(state.modal, Some(ModalContent::ThemePicker(_))) {
                 activate_current_modal(state);
@@ -6418,6 +6516,20 @@ fn open_approval_history(state: &mut State) {
     ensure_explorer_scanned(state);
 }
 
+/// RFC-082 slice A: `Message::OpenMimlysButtonPressed`'s handler -- same shape as
+/// [`open_approval_history`]. **Opening the surface runs nothing.**
+fn open_mimlys(state: &mut State) {
+    if state.modal.is_some() {
+        return;
+    }
+    mimlys::sync_configuration(state);
+    state
+        .app_shell
+        .dispatch(AppCommand::OpenActiveProjectSurface(
+            ProjectOpenSurface::Mimlys,
+        ));
+}
+
 /// RFC-040 PR-040-C: `Message::OpenTrustSettingsButtonPressed`'s
 /// handler -- same shape as [`toggle_active_project_mode`] above.
 fn open_trust_settings(state: &mut State) {
@@ -6621,6 +6733,9 @@ fn attempt_close_project_tab(state: &mut State, project_id: tekstide_core::proje
             );
             if closed {
                 state.project_watches.remove(&project_id);
+                // RFC-082 slice A: what was followed for this project is forgotten (the tasks go
+                // on under mimlys's daemon).
+                state.mimlys.forget_project(&project_id);
                 remove_project_recovery_records_best_effort(&project_id);
             }
             finish_project_close_navigation(state);
@@ -6854,6 +6969,8 @@ fn apply_project_close_confirmation(
         // Closing the project drops its watch owner: its watches and its event
         // stream go with it (RFC-026 R6, by ownership).
         state.project_watches.remove(&project_id);
+        // RFC-082 slice A: the same, for the confirmed close.
+        state.mimlys.forget_project(&project_id);
         remove_project_recovery_records_best_effort(&project_id);
         finish_project_close_navigation(state);
     }
@@ -8024,7 +8141,9 @@ fn trusted_ui_state(state: &State) -> TerminalTrustedUiState {
         // open.
         | Some(ModalContent::RecoveryOffer(_))
         // RFC-083 T3: same generic bucket, same reason.
-        | Some(ModalContent::ThemePicker(_)) => {
+        | Some(ModalContent::ThemePicker(_))
+        // RFC-082 slice A: same generic bucket, same reason.
+        | Some(ModalContent::Mimlys(_)) => {
             TerminalTrustedUiState::SecurityDialogActive
         }
     }
@@ -9638,6 +9757,10 @@ fn app_command_for(action: NavigationAction) -> Option<AppCommand> {
         NavigationAction::OpenApprovalHistory => Some(AppCommand::OpenActiveProjectSurface(
             ProjectOpenSurface::ApprovalHistory,
         )),
+        // RFC-082 slice A: the same shape -- no I/O: opening the surface runs nothing.
+        NavigationAction::OpenMimlys => Some(AppCommand::OpenActiveProjectSurface(
+            ProjectOpenSurface::Mimlys,
+        )),
         // RFC-032: the second real `open_surface`-conditional dispatch,
         // the same "no I/O, no `update` special-case" shape as
         // `OpenApprovalHistory` immediately above -- granting/revoking
@@ -9830,6 +9953,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
             }
             ModalContent::RecoveryOffer(modal) => recovery_offer_modal_view(state, modal),
             ModalContent::ThemePicker(modal) => theme_picker::view(state, modal),
+            ModalContent::Mimlys(modal) => mimlys::modal_view(state, modal),
         };
         let scrim = center(modal_view).style(modal_scrim_style(state.theme));
         stack![base, opaque(scrim)].into()
@@ -9906,6 +10030,10 @@ pub fn subscription(state: &State) -> Subscription<Message> {
             state.configuration.keybinding_policy.clone(),
         )
         .map(Message::Input),
+        // RFC-082 slice A: the *Start* dialog takes typed text, which no other modal's key map can.
+        input::SubscriptionMode::Modal if mimlys::modal_takes_text(state) => {
+            keyboard::listen().filter_map(mimlys::text_modal_key_message)
+        }
         input::SubscriptionMode::Modal => modal_subscription(),
     };
 
@@ -10045,6 +10173,11 @@ pub fn subscription(state: &State) -> Subscription<Message> {
         subscriptions.push(
             iced::time::every(tekstide_core::project::SCAN_WINDOW).map(|_| Message::WatchDrainTick),
         );
+    }
+    // RFC-082 slice A: the follow tick exists only while some task is followed; with nothing
+    // followed no process runs and nothing wakes.
+    if state.mimlys.follows_anything() {
+        subscriptions.push(iced::time::every(mimlys::FOLLOW_INTERVAL).map(|_| Message::MimlysTick));
     }
     if subscriptions.is_empty() {
         routing
@@ -11956,6 +12089,8 @@ fn content_mode_view(state: &State) -> Element<'_, Message> {
         // same reason `AgentRunDetail` above has one rather than falling
         // into the generic `!surface_renders_editor` arm below.
         Some(ProjectOpenSurface::DiffReview) => change_review_view(state),
+        // RFC-082 slice A: the mimlys surface.
+        Some(ProjectOpenSurface::Mimlys) => mimlys::view(state),
         Some(surface) if !surface_renders_editor(surface) => approval_history_view(state),
         Some(_) | None => content_mode_editor_view(state),
     }
@@ -11992,7 +12127,10 @@ fn surface_renders_editor(surface: ProjectOpenSurface) -> bool {
         // boundary), no interactive elements of its own to protect.
         ProjectOpenSurface::ApprovalHistory
         | ProjectOpenSurface::AgentRunDetail
-        | ProjectOpenSurface::DiffReview => false,
+        | ProjectOpenSurface::DiffReview
+        // RFC-082 slice A: a surface with its own keys, so a document left open underneath must
+        // not absorb them.
+        | ProjectOpenSurface::Mimlys => false,
         ProjectOpenSurface::ProjectDashboard
         | ProjectOpenSurface::TextEditor
         | ProjectOpenSurface::GitStatus
@@ -12320,7 +12458,10 @@ fn modal_scrolls_by_keys(modal: &ModalContent) -> bool {
         | ModalContent::AuditPurge(_)
         | ModalContent::Help
         | ModalContent::ProjectClose(_)
-        | ModalContent::Quit(_) => true,
+        | ModalContent::Quit(_)
+        // RFC-082 slice A: a card is long (an argument may be a hundred thousand characters), and
+        // nothing in a mimlys dialog moves a highlighted row.
+        | ModalContent::Mimlys(_) => true,
     }
 }
 
@@ -13458,6 +13599,9 @@ fn apply_pending_configuration_reload(state: &mut State) {
         clear_confirmed_configured_profiles(state);
     }
     resolve_configured_default_profile(state);
+    // RFC-082 slice A: a confirmed change to `[mimlys]` stops following every task and re-arms the
+    // first-use confirmation.
+    mimlys::sync_configuration(state);
 
     if let Some(mut audit_store) =
         open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
@@ -13610,6 +13754,9 @@ fn reload_configuration_applying(state: &mut State, ask_about_increases: bool) -
     }
     if !reduced.is_empty() {
         resolve_configured_default_profile(state);
+        // RFC-082 slice A: removing `[mimlys]` tightens and applies at once, and stops following
+        // every task.
+        mimlys::sync_configuration(state);
         if let Some(mut audit_store) =
             open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
         {
@@ -15071,6 +15218,16 @@ fn trust_settings_view(state: &State) -> Element<'_, Message> {
         .on_press(Message::OpenDiffReviewButtonPressed)
         .into(),
     );
+    // RFC-082 slice A: the fifth, for the same reason. Always shown: the surface it opens says
+    // *mimlys is not set up* when `[mimlys]` is absent, and opening it runs nothing.
+    lines.push(
+        crate::theme::button(
+            state.theme,
+            text(state.catalog.get("mimlys-heading")).size(state.theme.font_size_body()),
+        )
+        .on_press(Message::OpenMimlysButtonPressed)
+        .into(),
+    );
 
     column(lines).spacing(12).into()
 }
@@ -16073,7 +16230,7 @@ mod audit_view {
     /// array itself to be extended -- it fails the moment the two
     /// disagree, which is the property this comment used to merely
     /// disclose as a gap (`rfcs/future-work.md`, closed by this fix).
-    pub(super) const ALL_FAMILIES: [AuditEventFamily; 12] = [
+    pub(super) const ALL_FAMILIES: [AuditEventFamily; 13] = [
         AuditEventFamily::ProjectAdded,
         AuditEventFamily::TrustChange,
         AuditEventFamily::CommandApproval,
@@ -16086,6 +16243,7 @@ mod audit_view {
         AuditEventFamily::SensitiveConfigChanged,
         AuditEventFamily::TranscriptPurge,
         AuditEventFamily::AuditStoreRecovery,
+        AuditEventFamily::Mimlys,
     ];
 
     /// The outcome filter cycle's own list -- same guard as
@@ -16124,6 +16282,7 @@ mod audit_view {
             AuditEventFamily::SensitiveConfigChanged => 9,
             AuditEventFamily::TranscriptPurge => 10,
             AuditEventFamily::AuditStoreRecovery => 11,
+            AuditEventFamily::Mimlys => 12,
         }
     }
 
@@ -16632,6 +16791,7 @@ mod audit_view {
             AuditEventFamily::SensitiveConfigChanged => "sensitive_config_changed",
             AuditEventFamily::TranscriptPurge => "transcript_purge",
             AuditEventFamily::AuditStoreRecovery => "audit_store_recovery",
+            AuditEventFamily::Mimlys => "mimlys",
         }
     }
 
@@ -16978,6 +17138,7 @@ mod audit_view {
 }
 use audit_view::AuditViewState;
 
+mod mimlys;
 mod run_report;
 mod system_theme;
 mod theme_picker;
@@ -18641,6 +18802,29 @@ fn quit_dialog_question_lines(
     lines
 }
 
+/// What the quit question says: its own lines, and (RFC-082 slice A) one more when mimlys tasks
+/// started here are followed. **A followed task alone never opens the question** -- the question
+/// is assessed from the readings of terminals, runs, files, approvals and changes, none of which
+/// a mimlys task is; this line only rides along when the question is open for another reason.
+fn quit_dialog_lines(
+    state: &State,
+    question: &tekstide_core::quit::QuitQuestion,
+    recovery_on: bool,
+) -> Vec<String> {
+    let mut lines = quit_dialog_question_lines(&state.catalog, question, recovery_on);
+    let followed = state.mimlys.followed_total();
+    if followed > 0 {
+        let line = state.catalog.get_with_args(
+            "quit-dialog-mimlys-tasks",
+            &CatalogArgs::new().number("count", followed),
+        );
+        // Before the closing "kept" line, which stays last.
+        let at = lines.len().saturating_sub(1);
+        lines.insert(at, line);
+    }
+    lines
+}
+
 fn quit_dialog_view<'a>(state: &'a State, modal: &'a QuitModal) -> Element<'a, Message> {
     let heading = |content: String| -> Element<'a, Message> {
         text(content).size(state.theme.font_size_heading()).into()
@@ -18673,11 +18857,8 @@ fn quit_dialog_view<'a>(state: &'a State, modal: &'a QuitModal) -> Element<'a, M
             focus,
         } => {
             let mut lines = vec![heading(state.catalog.get("quit-dialog-title"))];
-            lines.extend(
-                quit_dialog_question_lines(&state.catalog, question, *recovery_on)
-                    .into_iter()
-                    .map(body),
-            );
+            let question_lines = quit_dialog_lines(state, question, *recovery_on);
+            lines.extend(question_lines.into_iter().map(body));
             let footer = vec![
                 button_line(
                     *focus == QuitButton::Quit,

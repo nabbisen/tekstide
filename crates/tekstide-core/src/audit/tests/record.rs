@@ -166,6 +166,10 @@ fn valid_family_records() -> Vec<DurableAuditRecordV1> {
         config_reduce_applied(),
         transcript_purge(),
         store_recovery(),
+        mimlys_task_started(),
+        mimlys_task_failed(),
+        mimlys_decision_authorized(),
+        mimlys_decision_blocked(),
     ]
 }
 
@@ -415,6 +419,175 @@ fn store_recovery() -> DurableAuditRecordV1 {
     record.subject_ref = AuditReference::new("recovery:1");
     record.reason_code = Some(AuditReasonCode::RecoveryCompleted);
     record
+}
+
+const MIMLYS_TASK: &str = "01a2b756-5613-7636-8968-716bcfddc544";
+const MIMLYS_REQUEST: &str =
+    "01a2b756-5613-7636-8968-716bcfddc544:01a2b756-5615-76c6-a2b3-527fd961626a";
+
+fn mimlys_row(outcome: AuditOutcome, action: AuditActionKind) -> DurableAuditRecordV1 {
+    let mut record = record(
+        AuditEventFamily::Mimlys,
+        outcome,
+        action,
+        AuditActorKind::User,
+        AuditActionSource::TrustedUi,
+    );
+    record.project_id = Some(ProjectId::for_test(1));
+    record
+}
+
+fn mimlys_task_started() -> DurableAuditRecordV1 {
+    let mut record = mimlys_row(AuditOutcome::Applied, AuditActionKind::MimlysTaskStart);
+    record.subject_kind = Some(AuditSubjectKind::MimlysTask);
+    record.subject_ref = AuditReference::new(MIMLYS_TASK);
+    record
+}
+
+fn mimlys_task_failed() -> DurableAuditRecordV1 {
+    let mut record = mimlys_row(AuditOutcome::Failed, AuditActionKind::MimlysTaskStart);
+    record.reason_code = Some(AuditReasonCode::OutcomeUnknown);
+    record
+}
+
+fn mimlys_decision_authorized() -> DurableAuditRecordV1 {
+    let mut record = mimlys_row(AuditOutcome::Authorized, AuditActionKind::MimlysApprove);
+    record.operation_id = Some(AuditOperationId::for_test(1));
+    record.subject_kind = Some(AuditSubjectKind::MimlysRequest);
+    record.subject_ref = AuditReference::new(MIMLYS_REQUEST);
+    record
+}
+
+fn mimlys_decision_blocked() -> DurableAuditRecordV1 {
+    let mut record = mimlys_decision_authorized();
+    record.outcome = AuditOutcome::Blocked;
+    record.action_kind = AuditActionKind::MimlysRejectAndHalt;
+    record.reason_code = Some(AuditReasonCode::DecidedElsewhere);
+    record
+}
+
+/// RFC-082 slice A: the family's rows have **no risk level** (Tekstide did not rate a mimlys
+/// action), no terminal, run, approval or adapter, are the user's act through the trusted UI, and
+/// name a task (a start that made one) or a request (a decision) -- and nothing else.
+#[test]
+fn the_mimlys_family_refuses_every_shape_it_does_not_hold() {
+    for record in [
+        mimlys_task_started(),
+        mimlys_task_failed(),
+        mimlys_decision_authorized(),
+        mimlys_decision_blocked(),
+    ] {
+        record.validate().unwrap();
+        let mut rated = record.clone();
+        rated.risk_level = Some(AuditRiskLevel::Low);
+        assert_invalid_family(rated);
+        let mut linked = record.clone();
+        linked.terminal_id = Some(TerminalId::for_test(1));
+        assert_invalid_family(linked);
+        let mut run = record.clone();
+        run.agent_run_id = Some(AgentRunId::for_test(1));
+        assert_invalid_family(run);
+        let mut approval = record.clone();
+        approval.approval_id = Some(ApprovalId::for_test(1));
+        assert_invalid_family(approval);
+        let mut adapter = record.clone();
+        adapter.adapter_profile_ref = AuditReference::new("profile.x");
+        assert_invalid_family(adapter);
+        let mut no_project = record.clone();
+        no_project.project_id = None;
+        assert_invalid_family(no_project);
+        let mut policy = record.clone();
+        policy.actor_kind = AuditActorKind::AppPolicy;
+        policy.action_source = AuditActionSource::PolicyEngine;
+        assert_invalid_family(policy);
+        let mut command = record.clone();
+        command.action_source = AuditActionSource::AppCommand;
+        assert_invalid_family(command);
+    }
+
+    // A start names its task when it made one, and none otherwise.
+    let mut started = mimlys_task_started();
+    started.subject_kind = None;
+    started.subject_ref = None;
+    assert_invalid_family(started);
+    let mut failed_with_task = mimlys_task_failed();
+    failed_with_task.subject_kind = Some(AuditSubjectKind::MimlysTask);
+    failed_with_task.subject_ref = AuditReference::new(MIMLYS_TASK);
+    assert_invalid_family(failed_with_task);
+    let mut started_with_reason = mimlys_task_started();
+    started_with_reason.reason_code = Some(AuditReasonCode::RuntimeFailure);
+    assert_invalid_family(started_with_reason);
+    let mut failed_without_reason = mimlys_task_failed();
+    failed_without_reason.reason_code = None;
+    assert_invalid_family(failed_without_reason);
+    let mut failed_other_reason = mimlys_task_failed();
+    failed_other_reason.reason_code = Some(AuditReasonCode::PolicyChanged);
+    assert_invalid_family(failed_other_reason);
+    let mut start_with_operation = mimlys_task_started();
+    start_with_operation.operation_id = Some(AuditOperationId::for_test(1));
+    assert_invalid_family(start_with_operation);
+    // A start that is only authorized, or blocked, is not a shape the family holds.
+    for outcome in [
+        AuditOutcome::Authorized,
+        AuditOutcome::Blocked,
+        AuditOutcome::Completed,
+    ] {
+        let mut odd = mimlys_task_started();
+        odd.outcome = outcome;
+        assert_invalid_family(odd);
+    }
+
+    // A decision has an operation, names a request, and each outcome its own reason.
+    let mut no_operation = mimlys_decision_authorized();
+    no_operation.operation_id = None;
+    assert_invalid_family(no_operation);
+    let mut wrong_subject = mimlys_decision_authorized();
+    wrong_subject.subject_kind = Some(AuditSubjectKind::MimlysTask);
+    assert_invalid_family(wrong_subject);
+    let mut blocked_without_reason = mimlys_decision_blocked();
+    blocked_without_reason.reason_code = None;
+    assert_invalid_family(blocked_without_reason);
+    let mut blocked_wrong_reason = mimlys_decision_blocked();
+    blocked_wrong_reason.reason_code = Some(AuditReasonCode::RuntimeFailure);
+    assert_invalid_family(blocked_wrong_reason);
+    let mut applied_with_reason = mimlys_decision_authorized();
+    applied_with_reason.outcome = AuditOutcome::Applied;
+    applied_with_reason.reason_code = Some(AuditReasonCode::OutcomeUnknown);
+    assert_invalid_family(applied_with_reason);
+    let mut failed_decided_elsewhere = mimlys_decision_authorized();
+    failed_decided_elsewhere.outcome = AuditOutcome::Failed;
+    failed_decided_elsewhere.reason_code = Some(AuditReasonCode::DecidedElsewhere);
+    assert_invalid_family(failed_decided_elsewhere);
+    let mut failed_runtime = mimlys_decision_authorized();
+    failed_runtime.outcome = AuditOutcome::Failed;
+    failed_runtime.reason_code = Some(AuditReasonCode::RuntimeFailure);
+    failed_runtime.validate().unwrap();
+    // The two new reasons are not accepted by the families whose reasons are fixed by their own
+    // validators. (Others take whatever reason they observed -- the terminal observation, a
+    // managed process, a close -- and never did refuse an unknown one.)
+    for mut other in valid_family_records() {
+        if !matches!(
+            other.family,
+            AuditEventFamily::ProjectAdded
+                | AuditEventFamily::TrustChange
+                | AuditEventFamily::PasteBlocked
+                | AuditEventFamily::RestrictedModeBlocked
+        ) {
+            continue;
+        }
+        other.reason_code = Some(AuditReasonCode::DecidedElsewhere);
+        assert!(
+            other.validate().is_err(),
+            "{:?} accepted decided_elsewhere",
+            other.family
+        );
+        other.reason_code = Some(AuditReasonCode::OutcomeUnknown);
+        assert!(
+            other.validate().is_err(),
+            "{:?} accepted outcome_unknown",
+            other.family
+        );
+    }
 }
 
 fn assert_invalid_family(record: DurableAuditRecordV1) {

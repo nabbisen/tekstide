@@ -10,6 +10,11 @@ use crate::close::CloseResourceSummary;
 pub struct ProjectRuntimeSummary {
     pub risk_warning: bool,
     pub pending_approvals: u32,
+    /// RFC-082 slice A: followed mimlys tasks that wait for the user's answer. `None` when
+    /// `[mimlys]` is not set (nothing is followed, nothing is counted). **Deliberately not part of
+    /// `pending_approvals` or `close_resources.pending_approvals`**: those gate closing the project
+    /// and quitting, and a mimlys task is held by mimlys's daemon, so closing loses nothing.
+    pub mimlys_waiting: Option<u32>,
     pub review_ready_changes: u32,
     pub failed_processes: u32,
     pub running_processes: u32,

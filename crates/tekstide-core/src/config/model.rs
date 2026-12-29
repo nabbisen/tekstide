@@ -32,6 +32,8 @@ pub struct ConfigurationDocument {
     pub terminal: super::terminal::TerminalSettings,
     pub explorer: super::explorer::ExplorerSettings,
     pub recovery: super::recovery::RecoverySettings,
+    /// **RFC-082 slice A.** `[mimlys]`: absent means nothing of mimlys ever runs.
+    pub mimlys: Option<super::mimlys::MimlysSettings>,
 }
 
 /// **RFC-054 PR-054-A.** The rebinds that survived validation: only rebinds

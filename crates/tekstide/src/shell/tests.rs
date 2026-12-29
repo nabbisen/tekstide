@@ -14177,7 +14177,7 @@ fn opening_help_through_a_real_key_event_shows_every_live_binding() {
     );
     assert_eq!(
         lines.len(),
-        29,
+        30,
         "the Help modal's own data source must list every live binding, Ctrl+Alt+K included"
     );
 }
@@ -26505,6 +26505,36 @@ fn audit_view_shows_every_outcome_and_family_as_itself_not_as_the_selector_defau
     }
 }
 
+/// RFC-082 slice A: the `mimlys` family is named in **both** family selectors (the filter label and
+/// the row), not left to the default arm, which says "Audit store recovery".
+#[test]
+fn the_mimlys_family_is_named_in_both_audit_view_selectors() {
+    let catalog = Catalog::resolve(LocalePreference::default());
+    let strip = |text: String| text.replace(['\u{2068}', '\u{2069}'], "");
+    let family = tekstide_core::audit::AuditEventFamily::Mimlys;
+    let label = strip(audit_view::family_filter_label(&catalog, Some(family)));
+    assert!(
+        label.contains("mimlys") && !label.contains("Audit store recovery"),
+        "{label}"
+    );
+    let record = audit_record(
+        family,
+        tekstide_core::audit::AuditOutcome::Applied,
+        tekstide_core::audit::AuditActionKind::MimlysTaskStart,
+    );
+    let row = strip(audit_view::row_text(
+        &catalog,
+        &tekstide_core::audit::SequencedAuditRecord {
+            sequence: 1,
+            record,
+        },
+    ));
+    assert!(
+        row.contains("mimlys") && !row.contains("Audit store recovery"),
+        "{row}"
+    );
+}
+
 /// RFC-059 PR-059-B's own first checklist item: a real store with real
 /// records renders; counts and filters are checked against the store,
 /// not against a fixture built beside it. Opens a real `AuditStore` at
@@ -29026,4 +29056,545 @@ fn enter_does_not_ask_again_about_a_security_sensitive_change_that_is_already_wa
         "and what it asks about is the file as now written"
     );
     assert_eq!(state.configuration.transcript_retention_days(), 30);
+}
+
+// --- RFC-082 slice A, Part 1 (review 772): mimlys's questions, seen --------------------------------
+
+const MIMLYS_FIXTURES_ROOT: &str = "/tmp/m772/fx/proj";
+const MIMLYS_FIXTURE_TASK: &str = "01a2bf81-ade0-70ad-b665-72444871d384";
+const MIMLYS_FIXTURE_APPROVAL: &str = "01a2bf81-ade2-77f4-9531-3cf5d2ec05d3";
+const MIMLYS_ASKED_AGAIN_APPROVAL: &str = "01a2bf81-ade2-77f4-9531-3cf5d2ec0999";
+const MIMLYS_TASK_SHOW: &str =
+    include_str!("../../../tekstide-core/src/mimlys/fixtures/task-show-approval.json");
+const MIMLYS_RUN: &str = include_str!("../../../tekstide-core/src/mimlys/fixtures/run-detach.json");
+const MIMLYS_EVENTS: &str = include_str!("../../../tekstide-core/src/mimlys/fixtures/events.json");
+const MIMLYS_STATUS: &str = include_str!("../../../tekstide-core/src/mimlys/fixtures/status.json");
+
+/// A mimlys that answers from the fixtures real mimlys 0.16.0 produced, and records every
+/// command it is given. No process is started by any test that uses it.
+struct MimlysFake {
+    seen: std::sync::Mutex<Vec<String>>,
+    version: std::sync::Mutex<String>,
+    daemon: std::sync::Mutex<String>,
+    status: std::sync::Mutex<String>,
+    show: std::sync::Mutex<String>,
+    root: String,
+}
+
+impl tekstide_core::mimlys::runner::Mimlys for MimlysFake {
+    fn invoke(
+        &self,
+        invocation: &tekstide_core::mimlys::runner::Invocation,
+    ) -> Result<tekstide_core::mimlys::runner::Completed, tekstide_core::mimlys::runner::RunError>
+    {
+        use tekstide_core::mimlys::runner::{Completed, Invocation};
+        self.seen.lock().unwrap().push(invocation.args().join(" "));
+        let text = match invocation {
+            Invocation::Version => self.version.lock().unwrap().clone(),
+            Invocation::DaemonStatus => self.daemon.lock().unwrap().clone(),
+            Invocation::Status => self.status.lock().unwrap().clone(),
+            Invocation::RunDetached { .. } => MIMLYS_RUN.replace(MIMLYS_FIXTURES_ROOT, &self.root),
+            Invocation::Events { .. } => MIMLYS_EVENTS.to_owned(),
+            Invocation::TaskShow(_) => self.show.lock().unwrap().clone(),
+        };
+        Ok(Completed {
+            exit_code: Some(0),
+            stdout: text.into_bytes(),
+        })
+    }
+}
+
+fn mimlys_running_daemon() -> String {
+    "{\"daemon\":{\"running\":true,\"pid\":100}}".to_owned()
+}
+
+/// A state with `[mimlys]` configured, a real project (trusted when asked), and a factory that
+/// gives the fake.
+fn mimlys_state(
+    label: &str,
+    trusted: bool,
+) -> (
+    State,
+    tekstide_core::project::ProjectId,
+    std::sync::Arc<MimlysFake>,
+    PathBuf,
+) {
+    let (configuration, config_home) =
+        configuration_from_file(label, "[mimlys]\ncommand = \"/usr/bin/mimlys-test\"\n");
+    let mut app_shell = ApplicationShell::new();
+    let project_dir = fresh_project_dir(label);
+    let project_id = match app_shell.add_project_from_path(&project_dir).unwrap() {
+        tekstide_core::app::AddProjectOutcome::Added(id)
+        | tekstide_core::app::AddProjectOutcome::FocusedExisting(id) => id,
+    };
+    let mut state = state_with_configuration(app_shell, configuration);
+    if trusted {
+        trust_the_active_project(&mut state);
+    }
+    let root = state
+        .app_shell
+        .state()
+        .project(&project_id)
+        .unwrap()
+        .canonical_root_path()
+        .clone();
+    let fake = std::sync::Arc::new(MimlysFake {
+        seen: std::sync::Mutex::new(Vec::new()),
+        version: std::sync::Mutex::new("mimlys 0.16.0\n".to_owned()),
+        daemon: std::sync::Mutex::new(mimlys_running_daemon()),
+        status: std::sync::Mutex::new(MIMLYS_STATUS.to_owned()),
+        show: std::sync::Mutex::new(
+            MIMLYS_TASK_SHOW.replace(MIMLYS_FIXTURES_ROOT, &root.display().to_string()),
+        ),
+        root: root.display().to_string(),
+    });
+    let given = fake.clone();
+    state
+        .mimlys
+        .set_factory_for_test(std::sync::Arc::new(move |_| {
+            let runner: super::mimlys::Runner = given.clone();
+            Ok((runner, PathBuf::from("/usr/bin/mimlys-test")))
+        }));
+    (state, project_id, fake, config_home)
+}
+
+fn press_open_mimlys(state: &mut State) -> iced::Task<Message> {
+    let shell_input =
+        crate::input::shell_input_for_test(tekstide_core::navigation::NavigationAction::OpenMimlys);
+    super::update(
+        state,
+        Message::Input(crate::input::RoutedInput::Shell(shell_input)),
+    )
+}
+
+fn mimlys_modal(state: &State) -> &super::mimlys::MimlysModal {
+    match state.modal.as_ref() {
+        Some(ModalContent::Mimlys(modal)) => modal,
+        other => panic!("a mimlys dialog was expected: {other:?}"),
+    }
+}
+
+/// Runs the first-time sequence the way its thread would, then hands the result back.
+fn mimlys_finish_preflight(state: &mut State, project: &tekstide_core::project::ProjectId) {
+    let settings = super::mimlys::settings(state).expect("[mimlys] is configured");
+    let factory = state.mimlys.factory.clone();
+    let done =
+        super::mimlys::run_preflight(&factory, &settings, state.mimlys.version(), project.clone());
+    let _ = super::mimlys::preflight_finished(state, Some(done));
+}
+
+/// Opens the Start dialog: surface, *Start a task…*, *Run it*, the sequence.
+fn mimlys_open_start_dialog(state: &mut State, project: &tekstide_core::project::ProjectId) {
+    let _ = press_open_mimlys(state);
+    let _ = super::update(state, Message::MimlysStartButtonPressed);
+    let _ = super::update(state, Message::MimlysConfirmRunPressed);
+    mimlys_finish_preflight(state, project);
+}
+
+/// Starts a task the way the Start dialog's thread would, and hands the result back.
+fn mimlys_start_a_task(
+    state: &mut State,
+    project: &tekstide_core::project::ProjectId,
+    fake: &MimlysFake,
+) {
+    let runner: super::mimlys::Runner = {
+        let settings = super::mimlys::settings(state).unwrap();
+        (state.mimlys.factory)(&settings).unwrap().0
+    };
+    let root = PathBuf::from(&fake.root);
+    let done = super::mimlys::run_start(
+        &*runner,
+        project.clone(),
+        &root,
+        "fix the greeting".to_owned(),
+    );
+    let _ = super::mimlys::start_finished(state, Some(done));
+}
+
+#[test]
+fn ctrl_alt_i_opens_the_mimlys_surface_and_nothing_runs() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _config) = mimlys_state("mimlys-opens", true);
+    let task = press_open_mimlys(&mut state);
+    assert_eq!(task.units(), 0, "opening the surface starts no thread");
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .project(&project)
+            .unwrap()
+            .open_surface(),
+        tekstide_core::metadata::ProjectOpenSurface::Mimlys
+    );
+    assert!(fake.seen.lock().unwrap().is_empty(), "no command ran");
+    assert!(!state.mimlys.busy());
+}
+
+#[test]
+fn nothing_runs_before_start_a_task_and_the_confirmation_comes_first() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _config) = mimlys_state("mimlys-confirm-first", true);
+    let _ = press_open_mimlys(&mut state);
+    let task = super::update(&mut state, Message::MimlysStartButtonPressed);
+    assert_eq!(task.units(), 0, "the confirmation starts no thread");
+    assert!(matches!(
+        mimlys_modal(&state),
+        super::mimlys::MimlysModal::Confirm {
+            focus: super::mimlys::ConfirmFocus::Cancel
+        }
+    ));
+    assert!(
+        fake.seen.lock().unwrap().is_empty(),
+        "the confirmation ran nothing"
+    );
+    let body = super::mimlys::confirm_body(&state);
+    assert!(body.contains("/usr/bin/mimlys-test"), "{body}");
+    assert!(
+        body.contains("config.toml"),
+        "names the defining file: {body}"
+    );
+
+    // Escape declines: nothing ran.
+    let _ = super::update(&mut state, Message::ModalDismiss);
+    assert!(state.modal.is_none());
+    assert!(fake.seen.lock().unwrap().is_empty());
+
+    // *Run it*: then the version, the tier and the daemon, in that order, and the dialog opens.
+    let _ = super::update(&mut state, Message::MimlysStartButtonPressed);
+    let task = super::update(&mut state, Message::MimlysConfirmRunPressed);
+    assert_eq!(task.units(), 1, "the sequence runs on a thread");
+    mimlys_finish_preflight(&mut state, &project);
+    assert_eq!(
+        *fake.seen.lock().unwrap(),
+        vec!["--version", "status --json", "daemon status --json"]
+    );
+    assert!(matches!(
+        mimlys_modal(&state),
+        super::mimlys::MimlysModal::Start { tier: None, .. }
+    ));
+}
+
+#[test]
+fn each_refusal_of_the_first_sequence_is_shown_and_nothing_further_runs() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    // An unsupported version: nothing after `--version`.
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-refuse-version", true);
+    *fake.version.lock().unwrap() = "mimlys 2.0.0\n".to_owned();
+    mimlys_open_start_dialog(&mut state, &project);
+    assert!(state.modal.is_none());
+    assert_eq!(*fake.seen.lock().unwrap(), vec!["--version"]);
+    let notice = state.mimlys.projects[&project].notice.clone().unwrap();
+    let line = super::mimlys::notice_line(&state, &notice);
+    assert!(line.contains("2.0.0"), "{line}");
+
+    // A version that is not in the exact form.
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-refuse-unreadable", true);
+    *fake.version.lock().unwrap() = "mimlys-ish 0.16.0 (deadbeef)\n".to_owned();
+    mimlys_open_start_dialog(&mut state, &project);
+    assert!(state.modal.is_none());
+    assert_eq!(*fake.seen.lock().unwrap(), vec!["--version"]);
+
+    // No daemon: the version and the tier ran, and nothing was sent after the daemon read.
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-refuse-daemon", true);
+    *fake.daemon.lock().unwrap() = "{\"daemon\":{\"running\":false}}".to_owned();
+    mimlys_open_start_dialog(&mut state, &project);
+    assert!(state.modal.is_none());
+    let notice = state.mimlys.projects[&project].notice.clone().unwrap();
+    assert_eq!(notice, super::mimlys::Notice::DaemonNotRunning);
+    let line = super::mimlys::notice_line(&state, &notice);
+    assert!(line.contains("daemon start"), "{line}");
+    assert!(
+        fake.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|seen| !seen.contains("run")),
+        "no run command was sent"
+    );
+}
+
+#[test]
+fn a_tier_that_is_not_full_is_a_line_in_the_start_dialog() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-tier", true);
+    *fake.status.lock().unwrap() =
+        MIMLYS_STATUS.replace("\"tier\":\"full\"", "\"tier\":\"degraded\"");
+    mimlys_open_start_dialog(&mut state, &project);
+    match mimlys_modal(&state) {
+        super::mimlys::MimlysModal::Start { tier, .. } => {
+            assert_eq!(tier.as_deref(), Some("degraded"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_restricted_project_refuses_to_start_a_task() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-restricted", false);
+    let _ = press_open_mimlys(&mut state);
+    let task = super::update(&mut state, Message::MimlysStartButtonPressed);
+    assert_eq!(task.units(), 0);
+    assert!(state.modal.is_none(), "no confirmation, no dialog");
+    assert_eq!(
+        state.mimlys.projects[&project].notice,
+        Some(super::mimlys::Notice::Untrusted)
+    );
+    assert!(fake.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_started_task_is_listed_followed_and_its_card_opens_only_from_the_surface() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-card", true);
+    mimlys_open_start_dialog(&mut state, &project);
+    let _ = super::update(&mut state, Message::ModalDismiss);
+    mimlys_start_a_task(&mut state, &project, &fake);
+
+    let tasks = state.mimlys.tasks(&project);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].id.as_str(), MIMLYS_FIXTURE_TASK);
+    assert!(state.mimlys.follows_anything());
+    assert_eq!(state.mimlys.waiting_count(&project), 1);
+    assert!(
+        state.modal.is_none(),
+        "a waiting card never takes the screen"
+    );
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .project(&project)
+            .unwrap()
+            .runtime_summary()
+            .mimlys_waiting,
+        Some(1),
+        "the Project Board counts it"
+    );
+
+    // Opened by the user, from the row.
+    let _ = super::update(&mut state, Message::MimlysRowPressed(0));
+    assert!(matches!(
+        mimlys_modal(&state),
+        super::mimlys::MimlysModal::Card { focus: 0, .. }
+    ));
+    let card = super::mimlys::card_text(&state, &project, &tasks_id(&state, &project)).unwrap();
+    let all: String = card
+        .body
+        .iter()
+        .map(|line| line.text().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        all.contains(MIMLYS_FIXTURE_APPROVAL),
+        "the full approval id: {all}"
+    );
+    assert!(all.contains("Tekstide does not rate"), "{all}");
+    assert_eq!(
+        card.commands.len(),
+        2,
+        "approve and reject, each with a Copy"
+    );
+    assert!(card.commands[0].text().contains("approve"));
+    assert!(card.commands[1].text().contains("reject"));
+}
+
+fn tasks_id(
+    state: &State,
+    project: &tekstide_core::project::ProjectId,
+) -> tekstide_core::mimlys::MimlysId {
+    state.mimlys.tasks(project)[0].id.clone()
+}
+
+#[test]
+fn a_request_asked_again_replaces_the_card_and_moves_focus_to_its_first_control() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-asked-again", true);
+    mimlys_start_a_task(&mut state, &project, &fake);
+    let _ = super::update(&mut state, Message::MimlysRowPressed(0));
+    // The user has moved on to the second control.
+    if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
+        && let super::mimlys::MimlysModal::Card { focus, .. } = modal.as_mut()
+    {
+        *focus = 1;
+    }
+    // mimlys asks again, with a new approval id.
+    let again = fake
+        .show
+        .lock()
+        .unwrap()
+        .replace(MIMLYS_FIXTURE_APPROVAL, MIMLYS_ASKED_AGAIN_APPROVAL);
+    *fake.show.lock().unwrap() = again;
+    let runner: super::mimlys::Runner = {
+        let settings = super::mimlys::settings(&state).unwrap();
+        (state.mimlys.factory)(&settings).unwrap().0
+    };
+    let done = super::mimlys::run_poll(&*runner, project.clone(), tasks_id(&state, &project), 0);
+    super::mimlys::poll_finished(&mut state, Some(done));
+
+    assert!(
+        matches!(
+            mimlys_modal(&state),
+            super::mimlys::MimlysModal::Card { focus: 0, .. }
+        ),
+        "focus is back on the first control"
+    );
+    let card = super::mimlys::card_text(&state, &project, &tasks_id(&state, &project)).unwrap();
+    let all: String = card
+        .body
+        .iter()
+        .map(|l| l.text().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(all.contains(MIMLYS_ASKED_AGAIN_APPROVAL), "{all}");
+    assert!(all.contains("asked again"), "{all}");
+}
+
+#[test]
+fn the_start_dialog_refuses_an_empty_goal_a_nul_and_too_long_a_goal() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, _fake, _c) = mimlys_state("mimlys-goal", true);
+    mimlys_open_start_dialog(&mut state, &project);
+    // Empty: Enter keeps the dialog open.
+    let task = super::update(&mut state, Message::ModalActivate);
+    assert_eq!(task.units(), 0);
+    assert!(matches!(
+        mimlys_modal(&state),
+        super::mimlys::MimlysModal::Start { .. }
+    ));
+    // A NUL is refused where it is typed.
+    let _ = super::update(&mut state, Message::MimlysText("a\0b".to_owned()));
+    match mimlys_modal(&state) {
+        super::mimlys::MimlysModal::Start { goal, .. } => assert_eq!(goal, "ab"),
+        other => panic!("{other:?}"),
+    }
+    // Over the limit: Enter keeps it open.
+    let _ = super::update(&mut state, Message::MimlysText("x".repeat(33_000)));
+    let task = super::update(&mut state, Message::ModalActivate);
+    assert_eq!(task.units(), 0);
+    assert!(matches!(
+        mimlys_modal(&state),
+        super::mimlys::MimlysModal::Start { .. }
+    ));
+    // Shift+Enter is a newline, and Tab moves focus.
+    let _ = super::update(&mut state, Message::ModalFocusNext);
+    match mimlys_modal(&state) {
+        super::mimlys::MimlysModal::Start { focus, .. } => {
+            assert_eq!(*focus, super::mimlys::StartFocus::Start);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_reload_that_removes_mimlys_stops_following_and_says_so_on_the_row() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, config_home) = mimlys_state("mimlys-reload", true);
+    mimlys_start_a_task(&mut state, &project, &fake);
+    assert!(state.mimlys.follows_anything());
+
+    // Removing `[mimlys]` tightens: it applies at once.
+    rewrite_config(&config_home, "");
+    press_reload_configuration(&mut state);
+
+    assert!(
+        !state.mimlys.follows_anything(),
+        "nothing is followed any more"
+    );
+    assert_eq!(state.mimlys.waiting_count(&project), 0);
+    let entry = &state.mimlys.tasks(&project)[0];
+    let notes = super::mimlys::row_notes(&state, &project, entry);
+    assert!(
+        notes.iter().any(|note| note.contains("stopped following")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn closing_the_project_stops_following() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-close", true);
+    mimlys_start_a_task(&mut state, &project, &fake);
+    assert!(state.mimlys.follows_anything());
+    super::attempt_close_project_tab(&mut state, project.clone());
+    assert!(!state.mimlys.follows_anything());
+    assert!(state.mimlys.tasks(&project).is_empty());
+}
+
+#[test]
+fn the_quit_question_adds_a_line_for_followed_tasks_and_a_followed_task_alone_opens_nothing() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-quit", true);
+    mimlys_start_a_task(&mut state, &project, &fake);
+    // The question's own readings know nothing of mimlys: a followed task alone is not a reason.
+    assert_eq!(
+        tekstide_core::quit::assess_quit(&[]),
+        tekstide_core::quit::QuitAssessment::NothingWouldBeLost
+    );
+    let question = tekstide_core::quit::QuitQuestion {
+        unsaved_files: 1,
+        ..tekstide_core::quit::QuitQuestion::default()
+    };
+    let lines = super::quit_dialog_lines(&state, &question, true);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("1 mimlys task started from Tekstide")),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(state.catalog.get("quit-dialog-kept").as_str()),
+        "the closing line stays last"
+    );
+    // With nothing followed the line is absent.
+    state.mimlys.forget_project(&project);
+    let lines = super::quit_dialog_lines(&state, &question, true);
+    assert!(
+        lines.iter().all(|line| !line.contains("mimlys")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_hostile_card_is_one_line_per_field_with_visible_markers() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-hostile", true);
+    let hostile = "line one\r\nline two\rlone cr\ttab \u{1b}[31m \u{202e}rtl";
+    let escaped = hostile
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+        .replace('\u{1b}', "\\u001b")
+        .replace('\u{202e}', "\\u202e");
+    let hostile_show = fake
+        .show
+        .lock()
+        .unwrap()
+        .replace("fix the spelling", &escaped);
+    *fake.show.lock().unwrap() = hostile_show;
+    mimlys_start_a_task(&mut state, &project, &fake);
+    let card = super::mimlys::card_text(&state, &project, &tasks_id(&state, &project)).unwrap();
+    for line in &card.body {
+        assert!(
+            !line
+                .text()
+                .chars()
+                .any(|c| c == '\u{1b}' || c == '\u{202e}' || c == '\r' || c == '\t'),
+            "a control reached the card as itself: {:?}",
+            line.text()
+        );
+    }
 }

@@ -54,8 +54,8 @@ fn every_live_binding_is_described_to_the_user() {
 
     assert_eq!(
         lines.len(),
-        29,
-        "expected the twenty-nine Candidate rules with a default binding to be described; \
+        30,
+        "expected the thirty Candidate rules with a default binding to be described; \
          got {}: {:?}",
         lines.len(),
         lines

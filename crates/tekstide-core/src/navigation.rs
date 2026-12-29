@@ -175,13 +175,17 @@ pub enum NavigationAction {
     /// part of core's route and mode model. Keyboard-only, deliberately (`control_coverage`):
     /// the file is the interface, and the picker is a way to set one line of it.
     OpenThemePicker,
+    /// **RFC-082 slice A (review 772):** opens the active project's mimlys surface: the tasks started
+    /// from this project, and the way to start one. `Ctrl+Alt+I`: `M` is the project mode toggle's, so
+    /// the order named `I` (the *i* of mimlys). Opening it runs nothing.
+    OpenMimlys,
 }
 
 impl NavigationAction {
     /// Every action, in declaration order. `config_name` is an exhaustive match,
     /// so adding an action without a name does not compile; a test holds this
     /// list to the policy so adding one without a rule does not pass.
-    pub const ALL: [NavigationAction; 31] = [
+    pub const ALL: [NavigationAction; 32] = [
         Self::OpenProjectBoard,
         Self::OpenProjectEntryField,
         Self::SwitchActiveProject,
@@ -213,6 +217,7 @@ impl NavigationAction {
         Self::SetInterfaceScaleToStep5,
         Self::ResetInterfaceScale,
         Self::OpenThemePicker,
+        Self::OpenMimlys,
     ];
 
     /// The key a `[keybindings]` entry uses for this action: the identifier in
@@ -251,6 +256,7 @@ impl NavigationAction {
             Self::SetInterfaceScaleToStep5 => "set_interface_scale_to_step_5",
             Self::ResetInterfaceScale => "reset_interface_scale",
             Self::OpenThemePicker => "open_theme_picker",
+            Self::OpenMimlys => "open_mimlys",
         }
     }
 
@@ -682,6 +688,10 @@ impl KeybindingPolicy {
                 // (checked mechanically by
                 // `open_theme_picker_shortcut_is_a_candidate_that_collides_with_no_other_rule`).
                 KeybindingRule::bound(NavigationAction::OpenThemePicker, "Ctrl+Alt+E"),
+                // RFC-082 slice A (review 772): `Ctrl+Alt+I`. Unclaimed by any rule here and not
+                // `Ctrl+Shift+P`'s `Reserved` binding, so it collides with nothing (checked mechanically
+                // by `open_mimlys_shortcut_is_a_candidate_that_collides_with_no_other_rule`).
+                KeybindingRule::bound(NavigationAction::OpenMimlys, "Ctrl+Alt+I"),
             ],
         }
     }

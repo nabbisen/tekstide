@@ -508,11 +508,16 @@ fn validate_operation_phase(
         // after `Authorized`). This is a FIFTH list a new second-phase outcome must join, and
         // an unguarded one: the family validator and the schema `CHECK` can both accept the
         // record and this still refuses it as a `PhaseConflict`.
+        //
+        // RFC-082: a mimlys decision that mimlys refuses as already decided elsewhere closes its
+        // `Authorized` row as `Blocked` (`decided_elsewhere`): the one family where a second
+        // phase can be a refusal.
         existing.is_empty()
-            && matches!(
+            && (matches!(
                 record.outcome,
                 AuditOutcome::Applied | AuditOutcome::Failed | AuditOutcome::NothingToConfirm
-            )
+            ) || (record.family == AuditEventFamily::Mimlys
+                && record.outcome == AuditOutcome::Blocked))
     };
     if !valid {
         return Err(AuditStoreError::new(AuditStoreErrorReason::PhaseConflict));

@@ -6,6 +6,7 @@ use rusqlite::Connection;
 use crate::audit::migration::{MIGRATIONS, MigrationStep, migrate_sequentially};
 use crate::audit::schema::{
     AUDIT_SCHEMA_VERSION, CREATE_SCHEMA_V1, CREATE_SCHEMA_V2, CREATE_SCHEMA_V3, CREATE_SCHEMA_V4,
+    CREATE_SCHEMA_V5,
 };
 use crate::audit::{
     AuditActionKind, AuditActionSource, AuditActorKind, AuditEventFamily, AuditOutcome, AuditQuery,
@@ -35,6 +36,7 @@ const V1_FIXTURE: &str = include_str!("fixtures/audit-v1.sql");
 const V2_FIXTURE: &str = include_str!("fixtures/audit-v2.sql");
 const V3_FIXTURE: &str = include_str!("fixtures/audit-v3.sql");
 const V4_FIXTURE: &str = include_str!("fixtures/audit-v4.sql");
+const V5_FIXTURE: &str = include_str!("fixtures/audit-v5.sql");
 
 /// RFC-013 Amendment 1, item 5: `CREATE_SCHEMA_V1` must never be hand-
 /// edited to match a later version -- its only value is that it now
@@ -91,6 +93,20 @@ fn create_schema_v4_constant_matches_the_expected_fixture_exactly() {
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(CREATE_SCHEMA_V4.trim(), fixture_ddl.trim());
+}
+
+/// RFC-082 slice A: the same companion for v5. `audit-v5.sql` was derived from `audit-v4.sql` by
+/// the textual edits the work order names (the family, the two subject kinds, the four action
+/// kinds, the two reasons, and the family's own row branch with `risk_level IS NULL`), not
+/// generated from the Rust constant, so this is a comparison of two independently written texts.
+#[test]
+fn create_schema_v5_constant_matches_the_expected_fixture_exactly() {
+    let fixture_ddl = V5_FIXTURE
+        .lines()
+        .filter(|line| !line.starts_with("PRAGMA"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(CREATE_SCHEMA_V5.trim(), fixture_ddl.trim());
 }
 
 /// RFC-013 Amendment 1, item 5: converted from `canonical_v1_fixture_
@@ -517,6 +533,417 @@ fn canonical_v4_fixture_opens_and_remains_current() {
     let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
     assert_eq!(pragma(&connection, "application_id"), 0x544B_4155);
     assert_eq!(pragma(&connection, "user_version"), AUDIT_SCHEMA_VERSION);
+}
+
+/// RFC-082 slice A's **existing-store** evidence, the one a fresh store cannot give: a store that
+/// already exists at v4 -- with real rows in it -- migrates to v5 **with every row intact and the
+/// sequence unbroken**, and **then accepts a `mimlys` row**. A fresh install alone would pass even
+/// if the `4 -> 5` step did nothing, because a fresh install is built from `CREATE_SCHEMA_V5`
+/// directly; only an upgraded store depends on the step (SQLite bakes the `CHECK` into the table
+/// definition).
+#[test]
+fn v4_fixture_with_existing_rows_migrates_to_v5_and_accepts_a_mimlys_row() {
+    let dirs = TestAuditDirs::new("migration-v4-to-v5");
+    fs::create_dir_all(dirs.storage_path.audit_dir()).unwrap();
+    let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
+    connection.execute_batch(V4_FIXTURE).unwrap();
+    // Rows a real v4 installation wrote, straight against the raw v4 schema: a project, a
+    // command approval with a risk level, a close that found nothing to confirm.
+    for (event, family, outcome, action, risk) in [
+        (1u8, "project_added", "applied", "project_add", None::<&str>),
+        (
+            2u8,
+            "safe_close_decision",
+            "nothing_to_confirm",
+            "safe_close_terminate",
+            None,
+        ),
+    ] {
+        let operation = (family == "safe_close_decision")
+            .then_some("audit-operation-0000000a-0000-4000-8000-000000000000");
+        connection
+            .execute(
+                "INSERT INTO audit_events \
+                    (event_id, schema_version, project_id, family, outcome, operation_id, \
+                     action_kind, risk_level, actor_kind, action_source, created_at) \
+                 VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, 'user', 'trusted_ui', \
+                         '2026-01-01T00:00:00Z')",
+                rusqlite::params![
+                    fixture_event_id(event),
+                    fixture_project_id(1),
+                    family,
+                    outcome,
+                    operation,
+                    action,
+                    risk
+                ],
+            )
+            .unwrap();
+    }
+    // The v4 `CHECK` really does refuse the new family: the premise of the whole step.
+    let refused = connection.execute(
+        "INSERT INTO audit_events \
+            (event_id, schema_version, project_id, family, outcome, action_kind, actor_kind, \
+             action_source, created_at) \
+         VALUES (?1, 1, ?2, 'mimlys', 'failed', 'mimlys_task_start', 'user', 'trusted_ui', \
+                 '2026-01-01T00:00:00Z')",
+        rusqlite::params![fixture_event_id(9), fixture_project_id(1)],
+    );
+    assert!(
+        refused.is_err(),
+        "test precondition: the v4 schema must refuse the family"
+    );
+    drop(connection);
+
+    let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
+    let mut row = DurableAuditRecordV1::new(
+        AuditEventFamily::Mimlys,
+        AuditOutcome::Applied,
+        AuditActionKind::MimlysTaskStart,
+        AuditActorKind::User,
+        AuditActionSource::TrustedUi,
+    );
+    row.project_id = Some(ProjectId::for_test(31));
+    row.subject_kind = Some(crate::audit::AuditSubjectKind::MimlysTask);
+    row.subject_ref = crate::audit::AuditReference::new("01a2b756-5613-7636-8968-716bcfddc544");
+    let result = store.append(&row);
+    assert!(
+        result.is_ok(),
+        "a migrated store must accept a mimlys row: {result:?}"
+    );
+
+    let records = store.query(&AuditQuery::latest(10)).unwrap().records;
+    assert_eq!(records.len(), 3, "the two old rows and the new one");
+    let sequences: Vec<_> = records.iter().map(|r| r.sequence).collect();
+    let mut ordered = sequences.clone();
+    ordered.sort_unstable_by(|a, b| b.cmp(a));
+    assert_eq!(sequences, ordered, "newest first");
+    assert!(
+        records
+            .iter()
+            .any(|r| r.record.event_id.as_str() == fixture_event_id(1)
+                && r.record.family == AuditEventFamily::ProjectAdded),
+        "the pre-existing rows survive"
+    );
+    assert!(records.iter().any(|r| {
+        r.record.event_id.as_str() == fixture_event_id(2)
+            && r.record.outcome == AuditOutcome::NothingToConfirm
+    }));
+    assert_eq!(
+        records[0].record.family,
+        AuditEventFamily::Mimlys,
+        "the new row came after the old ones"
+    );
+    drop(store);
+
+    let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
+    assert_eq!(pragma(&connection, "application_id"), 0x544B_4155);
+    assert_eq!(pragma(&connection, "user_version"), AUDIT_SCHEMA_VERSION);
+}
+
+/// A v5 fixture (no migration needed) opens and stays current -- proving `audit-v5.sql` itself is
+/// a valid, openable v5 database -- and **a v4 build refuses it whole**: the identity gate of a
+/// build whose newest schema is 4 (RFC-079 D3's rule, here for the next version).
+#[test]
+fn canonical_v5_fixture_opens_and_a_v4_reader_refuses_it_whole() {
+    let dirs = TestAuditDirs::new("migration-v5-fixture");
+    fs::create_dir_all(dirs.storage_path.audit_dir()).unwrap();
+    let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
+    connection.execute_batch(V5_FIXTURE).unwrap();
+
+    let identity = crate::audit::migration::read_identity(&connection).unwrap();
+    let older = crate::audit::migration::validate_identity_for(identity, 4);
+    assert_eq!(
+        older.unwrap_err().reason,
+        AuditStoreErrorReason::UnsupportedSchema,
+        "a build whose newest schema is 4 refuses a v5 store before reading a row"
+    );
+    assert!(crate::audit::migration::validate_identity_for(identity, 5).is_ok());
+    drop(connection);
+
+    let store = AuditStore::open(dirs.storage_path.clone()).unwrap();
+    assert!(
+        store
+            .query(&AuditQuery::latest(10))
+            .unwrap()
+            .records
+            .is_empty()
+    );
+    drop(store);
+    let connection = Connection::open(dirs.storage_path.database_file()).unwrap();
+    assert_eq!(pragma(&connection, "user_version"), AUDIT_SCHEMA_VERSION);
+}
+
+/// RFC-082 slice A, at the **table's own** `CHECK`, beneath `validate()`: a `mimlys` row with a
+/// `risk_level` is refused by SQLite itself, on a fresh store and on one migrated from v4; every
+/// row shape the family holds is accepted by it; and the rows around it are refused for the
+/// reasons the shape names. A raw insert, so a gap between `valid_mimlys` and the table cannot hide
+/// behind the Rust validator.
+fn check_mimlys_rows(connection: &Connection) {
+    let insert = |n: u8,
+                  family: &str,
+                  outcome: &str,
+                  action: &str,
+                  operation: Option<&str>,
+                  subject: Option<(&str, &str)>,
+                  risk: Option<&str>,
+                  reason: Option<&str>,
+                  approval: Option<&str>| {
+        connection.execute(
+            "INSERT INTO audit_events \
+                (event_id, schema_version, project_id, family, outcome, operation_id, \
+                 approval_id, subject_kind, subject_ref, action_kind, risk_level, actor_kind, \
+                 action_source, reason_code, created_at) \
+             VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'user', 'trusted_ui', ?11, \
+                     '2026-01-01T00:00:00Z')",
+            rusqlite::params![
+                fixture_event_id(n),
+                fixture_project_id(1),
+                family,
+                outcome,
+                operation,
+                approval,
+                subject.map(|s| s.0),
+                subject.map(|s| s.1),
+                action,
+                risk,
+                reason
+            ],
+        )
+    };
+    let task = ("mimlys_task", "01a2b756-5613-7636-8968-716bcfddc544");
+    let request = (
+        "mimlys_request",
+        "01a2b756-5613-7636-8968-716bcfddc544:01a2b756-5615-76c6-a2b3-527fd961626a",
+    );
+    let op = Some("audit-operation-0000000b-0000-4000-8000-000000000000");
+    // Accepted.
+    insert(
+        40,
+        "mimlys",
+        "applied",
+        "mimlys_task_start",
+        None,
+        Some(task),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    insert(
+        41,
+        "mimlys",
+        "failed",
+        "mimlys_task_start",
+        None,
+        None,
+        None,
+        Some("runtime_failure"),
+        None,
+    )
+    .unwrap();
+    insert(
+        42,
+        "mimlys",
+        "failed",
+        "mimlys_task_start",
+        None,
+        None,
+        None,
+        Some("outcome_unknown"),
+        None,
+    )
+    .unwrap();
+    let ops = [
+        "audit-operation-0000000b-0000-4000-8000-000000000000",
+        "audit-operation-0000000c-0000-4000-8000-000000000000",
+        "audit-operation-0000000d-0000-4000-8000-000000000000",
+    ];
+    for ((n, action), operation) in [
+        (43u8, "mimlys_approve"),
+        (44, "mimlys_reject"),
+        (45, "mimlys_reject_and_halt"),
+    ]
+    .into_iter()
+    .zip(ops)
+    {
+        insert(
+            n,
+            "mimlys",
+            "authorized",
+            action,
+            Some(operation),
+            Some(request),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    insert(
+        46,
+        "mimlys",
+        "blocked",
+        "mimlys_approve",
+        Some(ops[0]),
+        Some(request),
+        None,
+        Some("decided_elsewhere"),
+        None,
+    )
+    .unwrap();
+    // Refused: a risk level, whatever else is right.
+    for risk in ["low", "medium", "high", "destructive"] {
+        assert!(
+            insert(
+                50,
+                "mimlys",
+                "applied",
+                "mimlys_task_start",
+                None,
+                Some(task),
+                Some(risk),
+                None,
+                None
+            )
+            .is_err(),
+            "a mimlys row with risk_level {risk} must be refused by the table"
+        );
+    }
+    assert!(
+        insert(
+            51,
+            "mimlys",
+            "authorized",
+            "mimlys_approve",
+            op,
+            Some(request),
+            Some("low"),
+            None,
+            None
+        )
+        .is_err()
+    );
+    // Refused: a Tekstide approval id (the family carries none), a missing subject, a decision
+    // without its operation, a start with one, the wrong reason for an outcome.
+    assert!(
+        insert(
+            52,
+            "mimlys",
+            "applied",
+            "mimlys_task_start",
+            None,
+            Some(task),
+            None,
+            None,
+            Some("approval-0000000a-0000-4000-8000-000000000000")
+        )
+        .is_err()
+    );
+    assert!(
+        insert(
+            53,
+            "mimlys",
+            "applied",
+            "mimlys_task_start",
+            None,
+            None,
+            None,
+            None,
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        insert(
+            54,
+            "mimlys",
+            "authorized",
+            "mimlys_approve",
+            None,
+            Some(request),
+            None,
+            None,
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        insert(
+            55,
+            "mimlys",
+            "applied",
+            "mimlys_task_start",
+            op,
+            Some(task),
+            None,
+            None,
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        insert(
+            56,
+            "mimlys",
+            "blocked",
+            "mimlys_approve",
+            op,
+            Some(request),
+            None,
+            Some("runtime_failure"),
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        insert(
+            57,
+            "mimlys",
+            "failed",
+            "mimlys_task_start",
+            None,
+            None,
+            None,
+            Some("decided_elsewhere"),
+            None
+        )
+        .is_err()
+    );
+    // The new values belong to the family: another family cannot carry them.
+    assert!(
+        insert(
+            58,
+            "project_added",
+            "applied",
+            "mimlys_task_start",
+            None,
+            None,
+            None,
+            None,
+            None
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn the_table_refuses_a_mimlys_row_with_a_risk_level_fresh_and_migrated() {
+    let fresh = TestAuditDirs::new("migration-mimlys-check-fresh");
+    drop(AuditStore::open(fresh.storage_path.clone()).unwrap());
+    let connection = Connection::open(fresh.storage_path.database_file()).unwrap();
+    check_mimlys_rows(&connection);
+    drop(connection);
+
+    let upgraded = TestAuditDirs::new("migration-mimlys-check-upgraded");
+    fs::create_dir_all(upgraded.storage_path.audit_dir()).unwrap();
+    let connection = Connection::open(upgraded.storage_path.database_file()).unwrap();
+    connection.execute_batch(V4_FIXTURE).unwrap();
+    drop(connection);
+    drop(AuditStore::open(upgraded.storage_path.clone()).unwrap());
+    let connection = Connection::open(upgraded.storage_path.database_file()).unwrap();
+    assert_eq!(pragma(&connection, "user_version"), AUDIT_SCHEMA_VERSION);
+    check_mimlys_rows(&connection);
 }
 
 /// RFC-013 Amendment 1, item 4 -- the convergence test: a fresh install

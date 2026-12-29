@@ -590,6 +590,8 @@ fn advertised_bindings_are_exactly_the_live_ones() {
             "Ctrl+Alt+0",
             // RFC-083 T3 (review 763).
             "Ctrl+Alt+E",
+            // RFC-082 slice A.
+            "Ctrl+Alt+I",
         ],
     );
 
@@ -773,8 +775,8 @@ fn every_advertised_chord_round_trips() {
         checked += 1;
     }
     assert_eq!(
-        checked, 30,
-        "thirty chords are held (twenty-nine bound, one reserved)"
+        checked, 31,
+        "thirty-one chords are held (thirty bound, one reserved)"
     );
 }
 
@@ -1142,6 +1144,36 @@ fn open_theme_picker_shortcut_is_a_candidate_that_collides_with_no_other_rule() 
     assert!(
         collisions.is_empty(),
         "Ctrl+Alt+E must not collide with any other rule, reserved or not: {collisions:?}"
+    );
+}
+
+/// RFC-082 slice A (review 772): `Ctrl+Alt+I` opens the mimlys surface, checked mechanically against
+/// every other rule, reserved ones included.
+#[test]
+fn open_mimlys_shortcut_is_a_candidate_that_collides_with_no_other_rule() {
+    let policy = KeybindingPolicy::linux_mvp();
+    let rule = policy
+        .rule_for(NavigationAction::OpenMimlys)
+        .expect("Open mimlys should have a keyboard policy");
+
+    assert_eq!(rule.default_binding(), Some("Ctrl+Alt+I"));
+    assert_eq!(rule.status(), KeybindingStatus::Bound);
+    assert_eq!(NavigationAction::OpenMimlys.config_name(), "open_mimlys");
+    assert_eq!(
+        NavigationAction::from_config_name("open_mimlys"),
+        Some(NavigationAction::OpenMimlys)
+    );
+
+    let collisions: Vec<NavigationAction> = policy
+        .rules
+        .iter()
+        .filter(|other| other.action != NavigationAction::OpenMimlys)
+        .filter(|other| other.default_binding() == rule.default_binding())
+        .map(|other| other.action)
+        .collect();
+    assert!(
+        collisions.is_empty(),
+        "Ctrl+Alt+I must not collide with any other rule, reserved or not: {collisions:?}"
     );
 }
 

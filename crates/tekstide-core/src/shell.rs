@@ -449,6 +449,11 @@ fn render_project_board(view_model: &ProjectBoardViewModel) -> String {
         output.push_str(&row.review_count.label());
         output.push_str(" | dirty: ");
         output.push_str(&row.dirty_file_count.label());
+        // RFC-082 slice A: only when `[mimlys]` is set.
+        if let Some(waiting) = row.mimlys_count {
+            output.push_str(" | mimlys waiting: ");
+            output.push_str(&waiting.to_string());
+        }
         output.push_str(" | attention: ");
         output.push_str(&row.attention_label);
         output.push('\n');

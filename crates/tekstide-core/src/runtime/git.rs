@@ -138,15 +138,12 @@
 //! between this module's own tests.
 
 use std::collections::BTreeMap;
-use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::domain::{FileGitStatus, ProjectGitSummary, ProjectProviderState};
-use std::process::{Command, ExitStatus, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// Test-only (PR-030-D: `pub fn compute_summary`, the one production
 /// caller, now resolves its own executable via `resolve_git_executable`
@@ -1571,9 +1568,22 @@ fn parse_git_version(text: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-struct BoundedOutput {
-    status: ExitStatus,
-    stdout: Vec<u8>,
+use super::bounded_process::{self, BoundedOutput, Bounds, RunFailure};
+
+/// What git's own calls ask of the shared runner: the deadline and the cap above, and **no**
+/// reader grace -- `git` joins its pipes to their end, as it always has.
+const GIT_BOUNDS: Bounds = Bounds {
+    timeout: SUBPROCESS_TIMEOUT,
+    max_bytes: MAX_OUTPUT_BYTES,
+    reader_grace: None,
+};
+
+fn unavailable(failure: RunFailure) -> GitUnavailableReason {
+    match failure {
+        RunFailure::SpawnFailed => GitUnavailableReason::NotFound,
+        RunFailure::TimedOut => GitUnavailableReason::TimedOut,
+        RunFailure::WaitFailed => GitUnavailableReason::SpawnFailed,
+    }
 }
 
 fn run_bounded_git(
@@ -1582,11 +1592,12 @@ fn run_bounded_git(
     cwd: Option<&Path>,
     forwarded_env: &[(String, String)],
 ) -> Result<BoundedOutput, GitUnavailableReason> {
-    run_bounded(
+    bounded_process::run(
         spawn_git_command(git_executable, args, cwd, forwarded_env),
-        SUBPROCESS_TIMEOUT,
-        MAX_OUTPUT_BYTES,
+        GIT_BOUNDS,
+        None,
     )
+    .map_err(unavailable)
 }
 
 /// [`run_bounded_git`] with bytes written to the child's standard input and
@@ -1602,7 +1613,7 @@ fn run_bounded_git_with_input(
 ) -> Result<BoundedOutput, GitUnavailableReason> {
     let mut command = spawn_git_command(git_executable, args, cwd, forwarded_env);
     command.stdin(Stdio::piped());
-    run_bounded_with_input(command, SUBPROCESS_TIMEOUT, MAX_OUTPUT_BYTES, Some(input))
+    bounded_process::run(command, GIT_BOUNDS, Some(input)).map_err(unavailable)
 }
 
 /// Item 1, 2, 3, 4 and 5 of RFC-012's gate (see the module doc comment):
@@ -1651,162 +1662,12 @@ fn spawn_git_command(
         command.current_dir(dir);
     }
 
-    // RFC-028 D5, review 593 (Decision 3): this was the one frequently-
-    // exercised exec path in the process with no close loop of its own
-    // -- `runtime::terminal::launch`'s `spawn_pty_child` has carried one
-    // since review 589, for exactly this reason. Any descriptor this
-    // process holds without `CLOEXEC` (a `WakeSignal`, or anything else,
-    // present or future) is exposed to whatever `git` subprocess races
-    // its own creation on another thread; this closes that for every
-    // descriptor at once, not only the one that happened to motivate it.
-    //
-    // **`fcntl(F_SETFD, FD_CLOEXEC)`, not `close(2)`, and this is a real
-    // finding, not a style choice.** `Command::spawn()` (the `pre_exec`
-    // path) creates its own internal pipe before `fork` specifically to
-    // report an `exec()` failure back to the parent with the real
-    // `errno` -- `git_not_found_reports_unavailable_not_a_panic` caught
-    // this directly: an earlier version of this loop used `close(2)`
-    // and started reporting `SpawnFailed` instead of `NotFound`, because
-    // closing that pipe's write end early (its fd is ordinary, not
-    // reserved, and falls inside `3..close_from_bound` same as anything
-    // else) makes the parent see `EOF` -- std's own "`exec` succeeded"
-    // signal -- before `exec` has even been attempted. Marking the fd
-    // close-on-exec instead of closing it outright gives the identical
-    // security property for every *other* descriptor (nothing survives
-    // into a successful `exec`) without touching what happens on a
-    // *failed* one: std's pipe is already `CLOEXEC` for exactly that
-    // reason, so this loop is a no-op against it either way, and a
-    // failed `exec` can still write the real `errno` through it. `fcntl`
-    // is on POSIX's async-signal-safe list the same as `close` is, so
-    // this is legal inside `pre_exec` without any new reasoning.
-    // `close_range_upper_bound` is computed here, in the parent, and
-    // moved into `pre_exec` below for the same reason `launch.rs`'s own
-    // twin of this function is: `sysconf` is not on POSIX's async-
-    // signal-safe list and cannot be called inside the post-`fork`,
-    // pre-`exec` child this closure runs in. stdin/stdout/stderr are
-    // already at their final fds 0-2 by this point (`Command` wires
-    // them before running `pre_exec`), so starting at 3 cannot touch
-    // them.
-    let close_from_bound = close_range_upper_bound();
-    // SAFETY: the closure only calls `fcntl(F_SETFD, ...)` on fds
-    // `>= 3`, which is async-signal-safe and cannot affect this child's
-    // own stdio; an invalid fd in the range just fails with `EBADF`,
-    // which this loop does not need to check.
-    unsafe {
-        command.pre_exec(move || {
-            for fd in 3..close_from_bound {
-                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-            }
-            Ok(())
-        });
-    }
-
+    // RFC-028 D5, review 593 (Decision 3): every descriptor this process holds without
+    // `CLOEXEC` is closed on exec, and stdin is null, stdout and stderr are piped. That
+    // loop (and why it is `fcntl(F_SETFD, FD_CLOEXEC)` and not `close(2)`) now lives in
+    // `bounded_process::prepare`, which the `mimlys` runner calls too.
+    bounded_process::prepare(&mut command);
     command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command
-}
-
-/// Twin of `runtime::terminal::launch`'s own `close_range_upper_bound`
-/// -- not shared across the two modules because `launch` is private to
-/// `terminal` and therefore unreachable from here, and the function is
-/// small enough that duplicating it costs less than coupling two
-/// otherwise-unrelated spawn paths through a shared private item.
-fn close_range_upper_bound() -> libc::c_int {
-    const FALLBACK: libc::c_int = 4096;
-    const CLAMP: libc::c_int = 65536;
-    // SAFETY: `sysconf` takes a plain `c_int` name and has no
-    // preconditions beyond that; it cannot fail in a way that corrupts
-    // anything, only in a way that returns -1.
-    let limit = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
-    if limit <= 0 {
-        FALLBACK
-    } else {
-        libc::c_int::try_from(limit).unwrap_or(CLAMP).min(CLAMP)
-    }
-}
-
-enum WaitOutcome {
-    Exited(ExitStatus),
-    TimedOut,
-    WaitFailed,
-}
-
-/// Item 7: bounds both wall-clock time and captured bytes on every call,
-/// regardless of what the repository or the program it names does.
-fn run_bounded(
-    command: Command,
-    timeout: Duration,
-    max_bytes: usize,
-) -> Result<BoundedOutput, GitUnavailableReason> {
-    run_bounded_with_input(command, timeout, max_bytes, None)
-}
-
-fn run_bounded_with_input(
-    mut command: Command,
-    timeout: Duration,
-    max_bytes: usize,
-    input: Option<Vec<u8>>,
-) -> Result<BoundedOutput, GitUnavailableReason> {
-    let mut child = command
-        .spawn()
-        .map_err(|_| GitUnavailableReason::NotFound)?;
-    if let Some(input) = input
-        && let Some(mut stdin) = child.stdin.take()
-    {
-        thread::spawn(move || {
-            use std::io::Write;
-            let _ = stdin.write_all(&input);
-            // Dropped here: the child sees end of input.
-        });
-    }
-    let mut stdout_pipe = child
-        .stdout
-        .take()
-        .expect("stdout is piped by spawn_git_command");
-    let mut stderr_pipe = child
-        .stderr
-        .take()
-        .expect("stderr is piped by spawn_git_command");
-    let stdout_reader = thread::spawn(move || read_bounded(&mut stdout_pipe, max_bytes));
-    let stderr_reader = thread::spawn(move || read_bounded(&mut stderr_pipe, max_bytes));
-
-    let deadline = Instant::now() + timeout;
-    let outcome = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break WaitOutcome::Exited(status),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break WaitOutcome::TimedOut;
-                }
-                // 1 ms, not the 10 ms it was: every git call paid up to the poll
-                // interval on top of the process itself, so a query git answers in
-                // about a millisecond cost twenty. Measured (RFC-055 PR-055-A): the
-                // whole ignore query, gate included, 20 ms at 10 ms and 2.3 ms at 1 ms.
-                thread::sleep(Duration::from_millis(1));
-            }
-            Err(_) => break WaitOutcome::WaitFailed,
-        }
-    };
-
-    let stdout = stdout_reader.join().unwrap_or_default();
-    let _stderr = stderr_reader.join().unwrap_or_default();
-
-    match outcome {
-        WaitOutcome::Exited(status) => Ok(BoundedOutput { status, stdout }),
-        WaitOutcome::TimedOut => Err(GitUnavailableReason::TimedOut),
-        WaitOutcome::WaitFailed => Err(GitUnavailableReason::SpawnFailed),
-    }
-}
-
-fn read_bounded(reader: &mut impl std::io::Read, max_bytes: usize) -> Vec<u8> {
-    let mut buffer = Vec::new();
-    let mut limited = reader.take(max_bytes as u64);
-    let _ = limited.read_to_end(&mut buffer);
-    buffer
 }
 
 #[cfg(test)]

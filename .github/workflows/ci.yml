@@ -236,6 +236,79 @@ jobs:
       - name: cargo deny check licenses bans sources
         run: cargo deny --locked check licenses bans sources
 
+  # RFC-082 slice A (review 772): Tekstide's runner against the **real** mimlys 0.16.0.
+  #
+  # mimlys is not a Cargo dependency, so `dependencies` above does not see it, and Tekstide
+  # distributes nothing of it (RFC-082, V2). This job downloads one release archive, **checks it
+  # twice before a byte of it is unpacked or run** -- its SHA-256 against the value pinned here
+  # (review 770's attestation subject and `SHA256SUMS` line), then its build attestation against
+  # the repository that built it -- and only then runs the `#[ignore]`d end-to-end tests with
+  # `TEKSTIDE_MIMLYS_BIN` set. Those tests fail, never skip, when it is not set.
+  #
+  # Linux only; it holds no secret (`GITHUB_TOKEN` is the job's own, read-only, and `gh` needs
+  # it to call the attestation API); it runs on every push, like `gate`.
+  mimlys-end-to-end:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      MIMLYS_VERSION: 0.16.0
+      MIMLYS_ARCHIVE: mimlys-0.16.0-x86_64-unknown-linux-gnu.tar.gz
+      MIMLYS_SHA256: 413cedd1ef896f309416e5ca97e269ee8681ee919064a57e28c6bb3f92528e25
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install Rust (rustup's own update path)
+        run: |
+          set -euo pipefail
+          rustup update stable
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Download the mimlys archive
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mimlys-download"
+          curl --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/mimlys-download/$MIMLYS_ARCHIVE" \
+            "https://github.com/nabbisen/mimlys/releases/download/$MIMLYS_VERSION/$MIMLYS_ARCHIVE"
+
+      - name: Check the archive's SHA-256 against the pinned value
+        run: |
+          set -euo pipefail
+          actual="$(sha256sum "$RUNNER_TEMP/mimlys-download/$MIMLYS_ARCHIVE" | cut -d' ' -f1)"
+          if [ "$actual" != "$MIMLYS_SHA256" ]; then
+            echo "the archive's SHA-256 is $actual, not the pinned $MIMLYS_SHA256"
+            exit 1
+          fi
+
+      - name: Check the archive's attestation
+        run: |
+          set -euo pipefail
+          gh attestation verify "$RUNNER_TEMP/mimlys-download/$MIMLYS_ARCHIVE" --repo nabbisen/mimlys
+
+      - name: Unpack the archive, into a directory of its own
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mimlys-bin"
+          tar -xzf "$RUNNER_TEMP/mimlys-download/$MIMLYS_ARCHIVE" -C "$RUNNER_TEMP/mimlys-bin"
+          bin="$(find "$RUNNER_TEMP/mimlys-bin" -type f -name mimlys | head -n 1)"
+          test -n "$bin"
+          chmod +x "$bin"
+          echo "TEKSTIDE_MIMLYS_BIN=$bin" >> "$GITHUB_ENV"
+          "$bin" --version
+
+      - name: cargo test the end-to-end tests (--ignored)
+        run: |
+          set -euo pipefail
+          rm -rf "$CI_TMPDIR"
+          mkdir -p "$CI_TMPDIR"
+          TMPDIR="$CI_TMPDIR" cargo test -p tekstide-core --test mimlys_end_to_end -- --ignored --test-threads=1
+
   macos-measurement:
     # RFC-028 PR-028-F: fully blocking now -- see this file's own header.
     runs-on: macos-latest

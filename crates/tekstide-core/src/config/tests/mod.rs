@@ -2,6 +2,7 @@ mod appearance;
 mod builtin_themes;
 mod explorer;
 mod load;
+mod mimlys;
 mod model;
 mod path;
 mod profile;

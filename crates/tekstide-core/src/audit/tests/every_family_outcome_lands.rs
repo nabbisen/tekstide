@@ -415,6 +415,68 @@ fn audit_store_recovery() -> Vec<Chain> {
     vec![vec![r]]
 }
 
+/// RFC-082 slice A, **every row shape the family can hold**: a start that made a task (names it),
+/// a start that failed (mimlys refused; the result unknown) with no task named, and each of the
+/// three decisions as `authorized` then each closing row (`applied`, `blocked` for
+/// `decided_elsewhere`, `failed` for each of the two reasons). `risk_level` is never set.
+fn mimlys() -> Vec<Chain> {
+    let base = |outcome, action| {
+        let mut r = record(
+            AuditEventFamily::Mimlys,
+            outcome,
+            action,
+            AuditActorKind::User,
+            AuditActionSource::TrustedUi,
+        );
+        r.project_id = Some(ProjectId::new_uuid());
+        r
+    };
+    let mut chains = Vec::new();
+
+    let mut started = base(AuditOutcome::Applied, AuditActionKind::MimlysTaskStart);
+    started.subject_kind = Some(AuditSubjectKind::MimlysTask);
+    started.subject_ref = AuditReference::new("01a2b756-5613-7636-8968-716bcfddc544");
+    chains.push(vec![started]);
+    for reason in [
+        AuditReasonCode::RuntimeFailure,
+        AuditReasonCode::OutcomeUnknown,
+    ] {
+        let mut failed = base(AuditOutcome::Failed, AuditActionKind::MimlysTaskStart);
+        failed.reason_code = Some(reason);
+        chains.push(vec![failed]);
+    }
+
+    for action in [
+        AuditActionKind::MimlysApprove,
+        AuditActionKind::MimlysReject,
+        AuditActionKind::MimlysRejectAndHalt,
+    ] {
+        let closings = [
+            (AuditOutcome::Applied, None),
+            (
+                AuditOutcome::Blocked,
+                Some(AuditReasonCode::DecidedElsewhere),
+            ),
+            (AuditOutcome::Failed, Some(AuditReasonCode::RuntimeFailure)),
+            (AuditOutcome::Failed, Some(AuditReasonCode::OutcomeUnknown)),
+        ];
+        for (outcome, reason) in closings {
+            let mut authorized = base(AuditOutcome::Authorized, action);
+            authorized.operation_id = Some(AuditOperationId::new_uuid());
+            authorized.subject_kind = Some(AuditSubjectKind::MimlysRequest);
+            authorized.subject_ref = AuditReference::new(
+                "01a2b756-5613-7636-8968-716bcfddc544:01a2b756-5615-76c6-a2b3-527fd961626a",
+            );
+            let mut closing = authorized.clone();
+            closing.event_id = crate::domain::AuditEventId::new_uuid();
+            closing.outcome = outcome;
+            closing.reason_code = reason;
+            chains.push(vec![authorized, closing]);
+        }
+    }
+    chains
+}
+
 /// Exhaustive over `AuditEventFamily` -- **no wildcard arm**. Adding a
 /// family variant without adding its own call here does not compile,
 /// which is what "a reviewer must be able to break it by adding a family
@@ -435,10 +497,11 @@ fn chains_for_family(family: AuditEventFamily) -> Vec<Chain> {
         AuditEventFamily::SensitiveConfigChanged => sensitive_config_changed(),
         AuditEventFamily::TranscriptPurge => transcript_purge(),
         AuditEventFamily::AuditStoreRecovery => audit_store_recovery(),
+        AuditEventFamily::Mimlys => mimlys(),
     }
 }
 
-const ALL_FAMILIES: [AuditEventFamily; 12] = [
+const ALL_FAMILIES: [AuditEventFamily; 13] = [
     AuditEventFamily::ProjectAdded,
     AuditEventFamily::TrustChange,
     AuditEventFamily::CommandApproval,
@@ -451,6 +514,7 @@ const ALL_FAMILIES: [AuditEventFamily; 12] = [
     AuditEventFamily::SensitiveConfigChanged,
     AuditEventFamily::TranscriptPurge,
     AuditEventFamily::AuditStoreRecovery,
+    AuditEventFamily::Mimlys,
 ];
 
 /// Every `AuditOutcome`, in declaration order. A bare array length does not force growth by
@@ -551,7 +615,7 @@ fn every_family_outcome_action_combination_lands_in_a_real_store() {
     let chains = every_chain();
     let total_records: usize = chains.iter().map(Vec::len).sum();
     assert!(
-        total_records >= 40,
+        total_records >= 60,
         "the enumeration must actually cover a meaningful fraction of the type's own \
          combinations, not a handful: found {total_records} records across {} chains",
         chains.len()

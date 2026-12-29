@@ -1270,6 +1270,22 @@ impl<'a> AuditCoordinator<'a> {
         self.append_observation(&record)
     }
 
+    /// RFC-082 slice A: `mimlys_task_start`'s producer. Observes a command the user gave that has
+    /// **already been sent** (a record that cannot be written must not undo a task that exists --
+    /// mimlys keeps its own record of it): best-effort, like every producer of an observation.
+    /// `task` is the id mimlys gave when it made one (`applied`); `None` records that none is known
+    /// to have been made (`failed`, with `RuntimeFailure` when mimlys refused or could not run, and
+    /// `OutcomeUnknown` when the result is not known -- the deadline passed). The goal is never
+    /// stored: it is the user's own text, and mimlys has it.
+    pub fn record_mimlys_task_start(
+        &mut self,
+        project_id: ProjectId,
+        result: MimlysStartResult,
+    ) -> AuditObservationStatus {
+        let record = mimlys_task_start_record(project_id, result);
+        self.append_observation(&record)
+    }
+
     /// RFC-023 PR-023-D: `config_policy_increase`'s producer. Observes
     /// a change that has *already* been confirmed and applied by the
     /// time this is called -- there is no confirmation surface yet to
@@ -1697,6 +1713,51 @@ impl From<CommandDecisionActionKind> for AuditActionKind {
             CommandDecisionActionKind::EditAndApprove => AuditActionKind::CommandEditAndApprove,
         }
     }
+}
+
+/// What a `mimlys_task_start` row records. Only these shapes are values: the table holds no
+/// other, and none carries the goal.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MimlysStartResult {
+    /// A task was made; its id (mimlys's, shape-checked) is the subject.
+    Applied { task: AuditReference },
+    /// mimlys refused, or could not be run: no task was made.
+    Refused,
+    /// The command was sent and its result is not known: a task may or may not exist.
+    OutcomeUnknown,
+}
+
+fn mimlys_task_start_record(
+    project_id: ProjectId,
+    result: MimlysStartResult,
+) -> DurableAuditRecordV1 {
+    let (outcome, subject, reason) = match result {
+        MimlysStartResult::Applied { task } => (AuditOutcome::Applied, Some(task), None),
+        MimlysStartResult::Refused => (
+            AuditOutcome::Failed,
+            None,
+            Some(AuditReasonCode::RuntimeFailure),
+        ),
+        MimlysStartResult::OutcomeUnknown => (
+            AuditOutcome::Failed,
+            None,
+            Some(AuditReasonCode::OutcomeUnknown),
+        ),
+    };
+    let mut record = DurableAuditRecordV1::new(
+        AuditEventFamily::Mimlys,
+        outcome,
+        AuditActionKind::MimlysTaskStart,
+        AuditActorKind::User,
+        AuditActionSource::TrustedUi,
+    );
+    record.project_id = Some(project_id);
+    if let Some(task) = subject {
+        record.subject_kind = Some(AuditSubjectKind::MimlysTask);
+        record.subject_ref = Some(task);
+    }
+    record.reason_code = reason;
+    record
 }
 
 #[allow(clippy::too_many_arguments)]

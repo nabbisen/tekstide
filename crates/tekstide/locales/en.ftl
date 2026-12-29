@@ -1738,6 +1738,7 @@ audit-view-family-label = Family: { $family ->
     [safe_close_decision] Safe close decision
     [sensitive_config_changed] Sensitive config changed
     [transcript_purge] Transcript purge
+    [mimlys] mimlys
    *[audit_store_recovery] Audit store recovery
 }
 audit-view-outcome-label = Outcome: { $outcome ->
@@ -1780,6 +1781,7 @@ audit-view-row = { $created_at } · { $family ->
     [safe_close_decision] Safe close decision
     [sensitive_config_changed] Sensitive config changed
     [transcript_purge] Transcript purge
+    [mimlys] mimlys
    *[audit_store_recovery] Audit store recovery
 } · { $outcome ->
     [requested] Requested
@@ -1933,3 +1935,79 @@ theme-picker-refused = Not written, and the theme in use stays. { $reason ->
 theme-picker-by-hand = To keep it, add this under [theme] yourself: base = "{ $name }"
 theme-picker-keep = Keep
 theme-picker-cancel = Cancel
+
+# RFC-082 slice A, Part 1 (review 772): mimlys's questions in Tekstide, word for word as the
+# work order gives them. Every substituted value is untrusted and is quoted by the caller
+# (`text_safety::quote_untrusted`), except counts, `$seconds` and `$known`.
+keyboard-help-open-mimlys = mimlys tasks of this project (needs an open project)
+mimlys-heading = mimlys
+mimlys-not-set-up = mimlys is not set up. Name its program in the [mimlys] section of your configuration file.
+mimlys-confirm-title = Run mimlys?
+mimlys-confirm-body = Your configuration file names { $executable } as mimlys. It was defined in { $path }. Nothing from that file has run yet this session.
+mimlys-confirm-run = Run it
+mimlys-confirm-cancel = Cancel
+mimlys-not-found-in-directories = Tekstide looked for { $command } in { $searched } and found none it could run.
+mimlys-not-found-at-path = Couldn't run mimlys at { $command }: it is missing or is not an executable file.
+mimlys-version-refused = Tekstide works with mimlys from 0.16.0, up to but not including 2.0.0. { $command } says it is { $found }.
+mimlys-version-unreadable = { $command } did not say its version in a form Tekstide reads: { $output }
+mimlys-tier = mimlys says its tier is { $tier }, not full: some of its sandbox is unavailable. mimlys status says why.
+mimlys-daemon-not-running = mimlys's daemon is not running. Start it in a terminal of your own, with mimlys daemon start. Tekstide does not start it: a daemon takes the environment of whatever starts it, and the secrets your model needs are in yours.
+mimlys-daemon-busy = mimlys's daemon is starting or ending. Try again in a moment.
+mimlys-daemon-replaced = mimlys started a new daemon (process { $pid }) while Tekstide was talking to it. That daemon has Tekstide's small environment, not your terminal's. If your model needs a secret from your terminal, stop that daemon and start it again from there.
+mimlys-untrusted = This project isn't trusted yet — grant trust to start a mimlys task.
+mimlys-unreadable = Tekstide could not read mimlys's answer about this task. In a terminal of your own: { $command }
+mimlys-refused = mimlys refused: { $message }
+mimlys-timed-out = mimlys did not answer within { $seconds } seconds.
+mimlys-start-button = Start a task…
+mimlys-empty = No mimlys task has been started here yet.
+mimlys-tasks-go-on = These tasks run under mimlys's daemon. Closing this project, or Tekstide, does not stop them.
+mimlys-tasks-listed = Only the tasks started here since this project was opened are listed. mimlys task list lists them all.
+mimlys-task-state = { $known ->
+    [yes] { $state }
+   *[no] { $state } (unknown to this release)
+}
+mimlys-task-waits = { $waits ->
+    [approval] waits for your approval
+    [plan] waits for its plan to be approved
+    [question] waits for your answer
+    [unknown] waits for { $word } (unknown to this release)
+   *[nothing] waits for nothing
+}
+mimlys-task-unfollowed-config = Tekstide stopped following this task when the configuration changed. mimlys's own commands still reach it.
+mimlys-scope-mismatch = mimlys recorded this task for { $recorded }, not for this project ({ $project }). Tekstide stopped following it, and does not answer it.
+mimlys-start-title = Start a mimlys task
+mimlys-start-body = mimlys works on a private copy of { $project }. Your files change only when you promote its work, with mimlys promote.
+mimlys-start-goal-label = Goal
+mimlys-start-goal-too-long = The goal is longer than mimlys takes: at most 32,000 characters.
+mimlys-start-start = Start
+mimlys-start-cancel = Cancel
+mimlys-start-hint = Enter starts; Shift+Enter adds a line; Tab/Shift+Tab moves focus; Escape always cancels.
+mimlys-card-title = mimlys asks for your approval
+mimlys-card-frame = This is mimlys's card, as mimlys wrote it.
+mimlys-card-ids = Task { $task } · approval { $approval }
+mimlys-card-goal = Goal: { $goal }
+mimlys-card-arguments-heading = Every argument, in full, as mimlys gave it
+mimlys-card-argument = { $name } = { $value }
+mimlys-card-argument-resolved = { $name } = { $value } (resolved: { $resolved })
+mimlys-card-reason-heading = The model's reason. Neither mimlys nor Tekstide checked it.
+mimlys-card-no-reason = The model gave no reason.
+mimlys-card-not-rated = Tekstide does not rate mimlys's actions. What the action does, and whether it can be undone, are mimlys's words, in its card above.
+mimlys-card-asked-again = mimlys asked again: this card replaces the one you saw.
+mimlys-card-answer-in-terminal = To answer, run one of these in a terminal of your own:
+mimlys-card-copy = Copy
+mimlys-card-too-large = This card is larger than Tekstide reads. In a terminal of your own: { $command }
+mimlys-card-close = Close
+mimlys-card-hint-read-only = Tab/Shift+Tab moves focus; Enter activates; Escape always closes.
+mimlys-plan-title = mimlys waits for its plan to be approved
+mimlys-plan-waits = Tekstide does not answer plans yet. To answer, run one of these in a terminal of your own:
+mimlys-question-title = The model asks you a question
+mimlys-question-heading = The model's question. Neither mimlys nor Tekstide checked it.
+mimlys-question-waits = Tekstide does not answer questions yet. To answer, run this in a terminal of your own:
+project-board-mimlys-count = { $count ->
+    [one] 1 mimlys task waiting for you
+   *[other] { $count } mimlys tasks waiting for you
+}
+quit-dialog-mimlys-tasks = { $count ->
+    [one] 1 mimlys task started from Tekstide goes on under mimlys's daemon. Answer what it asks with mimlys's own commands.
+   *[other] { $count } mimlys tasks started from Tekstide go on under mimlys's daemon. Answer what they ask with mimlys's own commands.
+}
