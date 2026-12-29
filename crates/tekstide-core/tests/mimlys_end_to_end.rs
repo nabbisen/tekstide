@@ -310,3 +310,130 @@ fn under_on_demand_a_daemon_started_in_between_is_said() {
         "mimlys started a new daemon, and Tekstide says so"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// The measured cost of following (review 772): printed, not asserted.
+// ---------------------------------------------------------------------------------------------
+
+fn cpu(who: libc::c_int) -> Duration {
+    // SAFETY: `getrusage` writes into the zeroed struct it is given.
+    let usage = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        libc::getrusage(who, &mut usage);
+        usage
+    };
+    let micros = |t: libc::timeval| t.tv_sec as u64 * 1_000_000 + t.tv_usec as u64;
+    Duration::from_micros(micros(usage.ru_utime) + micros(usage.ru_stime))
+}
+
+/// One poll's cost, and a minute of the two-second tick with one task and with three: the wall time
+/// of the commands, the CPU of this process, and the CPU of the commands it ran (mimlys). Run with
+/// `--ignored --nocapture`; **a measurement, not a gate**.
+#[test]
+#[ignore = "a measurement: needs the real mimlys, run by hand with --nocapture"]
+fn measure_the_cost_of_following() {
+    let act = |n: usize| {
+        format!(
+            "{{\"decision\":\"act\",\"tool\":\"write_file\",\"arguments\":{{\"path\":\"f{n}.txt\",\
+             \"content\":\"x\"}},\"reason\":\"r\"}}"
+        )
+    };
+    let script = format!(
+        "[{},{},{},{{\"decision\":\"complete\",\"summary\":\"done\"}}]",
+        act(1),
+        act(2),
+        act(3)
+    );
+    let lab = Lab::new("m", "manual", &script);
+    lab.start_daemon();
+    let runner = lab.runner();
+    let mut tasks = Vec::new();
+    for n in 1..=3 {
+        let root = lab.base.join(format!("p{n}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        match steps::start_task(&runner, &root, "fix the greeting") {
+            Start::Made { task, follow, .. } => {
+                let following = follow.expect("followed");
+                tasks.push((task, following.cursor));
+            }
+            other => panic!("not started: {other:?}"),
+        }
+    }
+    std::thread::sleep(Duration::from_secs(2));
+
+    // One poll with nothing new: one `events --since` command.
+    let (task, cursor) = tasks[0].clone();
+    let latest = steps::poll(&runner, &task, 0)
+        .expect("poll")
+        .cursor
+        .max(cursor);
+    let before = (
+        Instant::now(),
+        cpu(libc::RUSAGE_SELF),
+        cpu(libc::RUSAGE_CHILDREN),
+    );
+    let polled = steps::poll(&runner, &task, latest).expect("poll");
+    let wall = before.0.elapsed();
+    assert!(polled.view.is_none(), "nothing was new");
+    println!(
+        "ONE POLL, nothing new: wall {:.1} ms; Tekstide CPU {:.1} ms; mimlys CPU {:.1} ms",
+        wall.as_secs_f64() * 1000.0,
+        (cpu(libc::RUSAGE_SELF) - before.1).as_secs_f64() * 1000.0,
+        (cpu(libc::RUSAGE_CHILDREN) - before.2).as_secs_f64() * 1000.0,
+    );
+    // One poll with something new: `events --since`, then `task show`.
+    let before = (
+        Instant::now(),
+        cpu(libc::RUSAGE_SELF),
+        cpu(libc::RUSAGE_CHILDREN),
+    );
+    let polled = steps::poll(&runner, &task, 0).expect("poll");
+    let wall = before.0.elapsed();
+    assert!(polled.view.is_some(), "something was new");
+    println!(
+        "ONE POLL, something new: wall {:.1} ms; Tekstide CPU {:.1} ms; mimlys CPU {:.1} ms",
+        wall.as_secs_f64() * 1000.0,
+        (cpu(libc::RUSAGE_SELF) - before.1).as_secs_f64() * 1000.0,
+        (cpu(libc::RUSAGE_CHILDREN) - before.2).as_secs_f64() * 1000.0,
+    );
+
+    for followed in [1usize, 3] {
+        let mut cursors: Vec<u64> = tasks
+            .iter()
+            .take(followed)
+            .map(|(task, _)| steps::poll(&runner, task, 0).expect("poll").cursor)
+            .collect();
+        let start = (
+            Instant::now(),
+            cpu(libc::RUSAGE_SELF),
+            cpu(libc::RUSAGE_CHILDREN),
+        );
+        let mut commands_wall = Duration::ZERO;
+        let mut polls = 0u32;
+        while start.0.elapsed() < Duration::from_secs(60) {
+            let tick = Instant::now();
+            for (index, (task, _)) in tasks.iter().take(followed).enumerate() {
+                let one = Instant::now();
+                let polled = steps::poll(&runner, task, cursors[index]).expect("poll");
+                cursors[index] = polled.cursor;
+                commands_wall += one.elapsed();
+                polls += 1;
+            }
+            // The tick is every two seconds.
+            let spent = tick.elapsed();
+            if spent < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_secs(2) - spent);
+            }
+        }
+        let minute = start.0.elapsed();
+        println!(
+            "ONE MINUTE, {followed} followed: {polls} polls; wall in commands {:.2} s of {:.1} s; \
+             Tekstide CPU {:.1} ms; mimlys CPU {:.1} ms",
+            commands_wall.as_secs_f64(),
+            minute.as_secs_f64(),
+            (cpu(libc::RUSAGE_SELF) - start.1).as_secs_f64() * 1000.0,
+            (cpu(libc::RUSAGE_CHILDREN) - start.2).as_secs_f64() * 1000.0,
+        );
+    }
+}

@@ -29455,6 +29455,22 @@ fn a_request_asked_again_replaces_the_card_and_moves_focus_to_its_first_control(
         .join("\n");
     assert!(all.contains(MIMLYS_ASKED_AGAIN_APPROVAL), "{all}");
     assert!(all.contains("asked again"), "{all}");
+
+    // Once: the user moves on, and the polls that follow leave focus where it is.
+    if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
+        && let super::mimlys::MimlysModal::Card { focus, .. } = modal.as_mut()
+    {
+        *focus = 1;
+    }
+    let done = super::mimlys::run_poll(&*runner, project.clone(), tasks_id(&state, &project), 0);
+    super::mimlys::poll_finished(&mut state, Some(done));
+    assert!(
+        matches!(
+            mimlys_modal(&state),
+            super::mimlys::MimlysModal::Card { focus: 1, .. }
+        ),
+        "a later poll must not move focus again"
+    );
 }
 
 #[test]

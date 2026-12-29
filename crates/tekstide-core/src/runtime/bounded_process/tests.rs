@@ -62,7 +62,10 @@ fn exactly_the_cap_is_not_an_overflow() {
 fn a_run_past_its_deadline_is_killed() {
     let started = Instant::now();
     let failure = run(
-        sh("sleep 30"),
+        // `exec`: the shell *is* the sleep, so the kill ends the process that holds the pipe. (A
+        // shell that keeps `sleep` as a child would leave it holding the pipe for 30 s, and this
+        // runner, with no grace, rightly waits for the pipe: that is `reader_grace`'s own test.)
+        sh("exec sleep 30"),
         Bounds {
             timeout: Duration::from_millis(300),
             ..BOUNDS

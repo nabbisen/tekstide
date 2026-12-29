@@ -96,6 +96,9 @@ pub(crate) struct TaskEntry {
     pub(crate) last_failure: Option<Failure>,
     /// The request on screen was replaced by a new one while the user could have seen the first.
     pub(crate) asked_again: bool,
+    /// One-shot: the open card's focus goes back to its first control, once, when the request was
+    /// replaced. (`asked_again` stays, to say so on the card, until the user opens it again.)
+    pub(crate) focus_reset: bool,
 }
 
 impl TaskEntry {
@@ -735,6 +738,7 @@ pub(super) fn start_finished(state: &mut State, done: Option<StartDone>) -> Task
                 follow: Follow::Active,
                 last_failure: None,
                 asked_again: false,
+                focus_reset: false,
             };
             match follow {
                 Ok(following) => apply_view(&mut entry, following.view, following.cursor),
@@ -795,6 +799,7 @@ fn apply_view(entry: &mut TaskEntry, view: TaskView, cursor: u64) {
         && &before != after
     {
         entry.asked_again = true;
+        entry.focus_reset = true;
     }
 }
 
@@ -885,15 +890,19 @@ pub(super) fn poll_finished(state: &mut State, done: Option<PollDone>) {
 
 /// An open card whose request was replaced: focus goes back to its first control.
 fn refresh_asked_again(state: &mut State, project: &ProjectId, task: &MimlysId) {
-    let asked = state
+    let Some(entry) = state
         .mimlys
-        .tasks(project)
-        .iter()
-        .find(|entry| &entry.id == task)
-        .is_some_and(|entry| entry.asked_again);
-    if !asked {
+        .projects
+        .get_mut(project)
+        .and_then(|tasks| tasks.tasks.iter_mut().find(|entry| &entry.id == task))
+    else {
+        return;
+    };
+    if !entry.focus_reset {
         return;
     }
+    // Once: the poll that follows must not move focus again.
+    entry.focus_reset = false;
     if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
         && let MimlysModal::Card { task: shown, focus } = modal.as_mut()
         && shown == task
@@ -1095,6 +1104,7 @@ fn open_card(state: &mut State, index: usize) {
     };
     // The user is looking at the request now: what was asked again is asked again from here.
     entry.asked_again = false;
+    entry.focus_reset = false;
     let task = entry.id.clone();
     state.modal = Some(ModalContent::Mimlys(Box::new(MimlysModal::Card {
         task,
