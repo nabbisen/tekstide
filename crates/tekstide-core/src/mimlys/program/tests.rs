@@ -88,6 +88,9 @@ fn a_bare_name_is_found_in_a_reviewed_directory_only() {
     }
 }
 
+// Linux only: macOS's file systems refuse to create a name that is not valid UTF-8 (EILSEQ), so no
+// such path can exist there; the check itself does not depend on the system.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_program_whose_resolved_path_is_not_utf8_is_refused_even_through_a_utf8_symlink() {
     use std::os::unix::ffi::OsStrExt;

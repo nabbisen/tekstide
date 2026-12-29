@@ -29758,6 +29758,9 @@ fn starting_after_the_settings_changed_under_the_dialog_asks_again() {
     );
 }
 
+// Linux only: macOS's file systems refuse to create a name that is not valid UTF-8 (EILSEQ), so no
+// such path can exist there; the check itself does not depend on the system.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_root_that_is_not_utf8_is_refused_before_the_confirmation_and_nothing_runs() {
     use std::os::unix::ffi::OsStrExt;
@@ -29780,6 +29783,9 @@ fn a_root_that_is_not_utf8_is_refused_before_the_confirmation_and_nothing_runs()
     assert!(fake.seen.lock().unwrap().is_empty(), "nothing ran");
 }
 
+// Linux only: macOS's file systems refuse to create a name that is not valid UTF-8 (EILSEQ), so no
+// such path can exist there; the check itself does not depend on the system.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_program_that_is_not_utf8_is_refused_by_the_first_sequence() {
     use std::os::unix::ffi::OsStrExt;
