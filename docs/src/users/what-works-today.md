@@ -294,6 +294,11 @@ reading more than the record says.
 **empty** — correctly, not as a bug, and not because approval failed to run: nothing ever proposed
 anything.
 
+**An approval is never sent without its record.** If Tekstide cannot write the record of your
+approval, it sends nothing: the dialog stays open and says so, and the request still waits, so you
+can reject it or try again. **A reject is always sent,** with its record when one can be written,
+and without it when not.
+
 **It is cooperative, not enforced, and declaring an adapter does not change that.** Approval works
 only if the adapter asks. Tekstide does not intercept process execution and has no execution path
 of its own to withhold, so an adapter that ignores a rejection — or never submits a proposal — runs

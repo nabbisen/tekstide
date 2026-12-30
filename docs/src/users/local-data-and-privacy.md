@@ -119,7 +119,9 @@ What it records, and what its schema makes impossible:
   path outside the project root, and never anything about the files inside it.
 - **Command approvals.** A command proposed in a Managed AI CLI session records that it was
   requested, and then approved, edited-and-approved, or rejected — never the command text, its
-  arguments, or its output. Only a risk level and a reference bounded to a fixed symbol set are
+  arguments, or its output. **An approval's record is written before it is sent,** and an approval
+  whose record cannot be written is not sent. A reject is recorded when it can be, and sent either
+  way. Only a risk level and a reference bounded to a fixed symbol set are
   recorded alongside the decision. A proposal whose claimed working directory disagreed with the
   one Tekstide itself verified records that mismatch as its own distinct event — never which path
   was claimed, only that a disagreement happened.
