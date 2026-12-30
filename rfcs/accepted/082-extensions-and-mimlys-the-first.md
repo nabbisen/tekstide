@@ -586,3 +586,21 @@ complete.** What review 773 settled beyond the order:
    both 0.16.0, the floor, and 0.17.0, each pinned by its SHA-256 and checked by its attestation.
    Its two changes Tekstide meets, a panic's exit 101 with no error document and a client refusing
    a daemon of another release, are already read honestly: as not known, and as mimlys's refusal.
+
+## Corrected by the mimlys team, 2026-12-30: what a run without its worker loses
+
+Review 770 read `status`'s `tier: "core"`, with every clause `unavailable`, as a run that has lost
+its confinement, and this RFC, the book and the Start dialog's tier line said so ("without its
+sandbox", "some of its sandbox is unavailable"). **The mimlys team's answer**
+(`.git-exclude/upstream/mimlys/receive/2026-12-30-a-run-without-its-worker.md`):
+- **the built-in file tools never run in the worker.** They run in `mimlys`, through one handle
+  rooted at the task's private copy, in either tier. The `write_file` we saw approved ran exactly as
+  with the worker;
+- **the worker runs only `run_script`, `run_wasm` and host tools.** Without it, host tools are not
+  offered, and scripts and WebAssembly end as `host_fault`, `unavailable`;
+- `core` is a supported tier. mimlys will reword its glossary and Install page, and make `status`
+  name the missing file; no contract change.
+
+So a tier that is not `full` means **fewer tools, not less confinement.** The book is corrected
+(both mimlys pages). The Start dialog's `mimlys-tier` string is corrected before the next release
+(U12 on the open list).

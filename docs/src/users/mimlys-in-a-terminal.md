@@ -34,8 +34,10 @@ its attestation.
 
 **Keep `mimlys-worker` beside `mimlys`,** as they come in the archive.
 - A symbolic link to `mimlys` is fine: mimlys finds its worker from the real path.
-- **A copy of `mimlys` on its own still runs tasks, without its sandbox.** It says so only in its
-  status, where every clause is unavailable.
+- **A copy of `mimlys` on its own still runs tasks, with fewer tools.** mimlys runs scripts,
+  WebAssembly and host tools in its worker, so without it host tools are not offered, and a script
+  or a WebAssembly run ends as unavailable. **Its file tools are confined to the task's private copy
+  as always:** they never run in the worker. mimlys's status says `"tier": "core"`.
 
 After installing, check that `mimlys --json status` says `"tier": "full"`.
 

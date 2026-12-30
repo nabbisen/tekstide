@@ -75,8 +75,9 @@ not your terminal's, and you stop it and start it again from your terminal.
      and nothing further runs.
 4. **Type the goal,** from 1 to 32,000 characters. `Enter` starts, `Shift+Enter` adds a line, and
    `Escape` cancels.
-   - **When mimlys's tier is not `full`,** the dialog says so. Some of mimlys's sandbox is then
-     unavailable, and `mimlys status` says why.
+   - **When mimlys's tier is not `full`,** the dialog says so. Some of mimlys's tools are then
+     unavailable (without its worker: scripts, WebAssembly and host tools), and `mimlys status`
+     says why. Its file tools stay confined to the task's private copy either way.
    - mimlys works on a private copy of the project. Your files change only when you promote its
      work, with `mimlys promote`.
 
