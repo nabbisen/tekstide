@@ -102,3 +102,14 @@ release.
   the frozen commit.
 - **Title (2):** *"Themes and mimlys"*. It is the changelog heading, `## 0.45.0 - Themes and mimlys`;
   the GitHub release's label stays the version.
+
+## Decided 2026-12-31: the freeze waits for the notice inventory (D15)
+
+- **Review 774 landed U12, F15 and U11 in `7b4ef697`.** Checking F15 found a wider fault, F18:
+  refusal notices belong to the window, not to a project, and outlive their condition. So F15's own
+  sentence can still be drawn beside *Trusted* in another project.
+- **The owner chose to read before deciding.** A read-only inventory of every notice is ordered as
+  request 775 (`before-0-45-0-notice-inventory-work-order.md`). With it, the owner decides whether
+  F18's fix enters before the freeze.
+- **Until then the code is not frozen.** If F18 waits, `7b4ef697` is the frozen commit, and the
+  changelog says exactly what F15's fix covers and what it does not.
