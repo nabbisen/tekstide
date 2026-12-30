@@ -1,0 +1,96 @@
+---
+title: "0.45.0 scoping"
+status: "**Proposed 2026-12-30,** awaiting the owner's authorisation. The owner decided on 2026-12-30 that `main` is released next, through the full release process (F14 on the open list)."
+target_milestone: "M14"
+created: "2026-12-30"
+---
+
+# Scoping 0.45.0
+
+## The recommendation
+
+**Release `main` as `0.45.0`, after three small fixes, through the same process as `0.44.0`.**
+- `0.44.0` shipped on 2026-12-21. Since then, 76 commits have landed, and everything they started
+  is finished, reviewed, and written up in the `Unreleased` section of the changelog.
+- **The reason to release now is F14:** an AI CLI run's terminal could be neither seen nor typed
+  into, in every release with AI CLI runs. It is fixed on `main` (review 771). Until a release
+  ships it, Tekstide's central feature does not work for its users.
+- **A release of that fix alone is no longer possible from `main`** (decided 2026-12-30). It
+  ships with everything else in `Unreleased`.
+
+## What it contains
+
+| Work | Reviews | User-facing |
+|---|---|---|
+| **F14:** an AI CLI run's terminal can be seen and typed into; a hidden terminal can be brought back | 771 | Fixed |
+| **The terminal cursor,** and what a program asks the terminal to draw | 757 | Added |
+| **RFC-083 T0 to T4:** three built-in themes, the theme picker, `base = "system"`, the terminal's own palette, the scrollbar's color, the readable dark terminal colors (D8) | 758–769 | Added, Changed, Fixed |
+| **RFC-082 slice 0 and slice A:** mimlys tasks started, followed, shown and answered from Tekstide; the book page on mimlys in a terminal | 770, 772, 773 | Added |
+| **Audit store schema 5,** for mimlys's rows | 772 | Changed |
+| **One bounded runner** for Git and mimlys | 772 | Changed |
+
+**Version: `0.45.0`.** `tekstide-core` has breaking changes (the changelog names them, each marked
+**breaking**). Before 1.0, a breaking change takes the minor version.
+
+**Schema 5 is the one thing a user cannot undo.** Once `0.45.0` opens a store, an older Tekstide
+refuses it. The changelog says so, and the release notes must say it in their first lines.
+
+**mimlys:** Tekstide works with mimlys `0.16.0` up to, not including, `2.0.0`. CI runs `0.16.0` and
+`0.17.0` end to end.
+
+**Nothing moves to `done/`.** RFC-082 (slice B is not ordered) and RFC-083 (T5 and T6) stay in
+`accepted/`, each recording what this release implemented. RFC-069 stays in `accepted/`, as it has
+since its D1 was withdrawn.
+
+## Fixed before the freeze
+
+**These three items say something untrue, or do nothing without saying so,** and two of them are in
+released versions. The owner's rule is that a user cannot misunderstand. So I recommend fixing all
+three before the scope is frozen: one order, one review.
+
+| Item | Since | What it needs |
+|---|---|---|
+| **U12:** the Start dialog says a mimlys without its worker has lost *"some of its sandbox"*; it has lost tools, not confinement | unreleased | **Decided:** one string, word for word (the open list) |
+| **F15:** in Terminal mode, the pane can say *"This project isn't trusted yet"* while the status bar says *Trusted* | released (the string since `2026-08-16`) | Trace it first, then the fix and a test that grants trust and reads the notice |
+| **U11:** approving a command proposal does nothing, without a word, when its record cannot be written; with no audit store, a reject does nothing either | released (since RFC-022, `2026-07-30`) | The dialog says why, as mimlys's card already does in this release; a reject goes ahead without its record, as mimlys's does |
+
+**Why U11 belongs here:** this release brings mimlys's card, which says what happened in exactly
+this case and sends a reject anyway. Shipping both would answer the same failure two ways in one
+release.
+
+## The order, once authorised
+
+1. **The three fixes,** by the dev team, as one review request. The commit that lands them is the
+   frozen commit.
+2. **The scope is frozen** at that commit. After it, only text enters: the audit's fixes, the
+   changelog and the release record. A product defect found later goes to the owner, not into
+   this release by default.
+3. **The documentation audit, by the dev team:** a review request with nothing changed, read against
+   the frozen code. Its form is in [next-release-housekeeping.md](./next-release-housekeeping.md),
+   section 3. **The pages new or rewritten since `0.44.0` come first:** the two mimlys pages,
+   *Configuration*'s `[theme]` and `## mimlys`, *Local data and privacy*'s schema 5 and mimlys rows,
+   and the keyboard reference's new keys.
+4. **My text, in one commit:** the audit's fixes; the `0.45.0` section of `CHANGELOG.md` in Keep a
+   Changelog form; `ROADMAP.md`'s where we are.
+5. **The release checklist, by the dev team,** as for `0.44.0`
+   ([release-checklist.md](./release-checklist.md)): the required gates, the package smoke, a green
+   manual advisories run at the candidate, *The Book Against The Changelog* on the tidied text, the
+   standing watches, and the release artifacts. Then a candidate cut and its review.
+6. **Publishing and tagging,** as the checklist says. The release record names what RFC-082 and
+   RFC-083 implemented.
+
+## What it does not contain
+
+- **RFC-083 T5** (theme files) **and T6** (meaning never carried by color alone, with U10), and
+  **RFC-082 slice B.** Not needed for this release.
+- **U10, F11, F12, F16, F17, D3,** as the open list has them. None says something untrue to a user:
+  - F12 and F16 are layout faults at a narrow width and a large text size;
+  - F17 is defense in depth;
+  - U10 belongs to T6.
+- **Windows support** (D13): its RFC comes after this release.
+
+## What the owner decides
+
+1. **Authorise this scope,** with the three fixes before the freeze (recommended); or with U12
+   only, F15 and U11 after the release.
+2. **Choose the release's title.** For example: *"0.45.0 - Themes and mimlys"*.
