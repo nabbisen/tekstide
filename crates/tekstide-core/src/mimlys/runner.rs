@@ -24,6 +24,7 @@ use std::time::Duration;
 use crate::runtime::bounded_process::{self, Bounds, RunFailure};
 
 use super::MimlysId;
+use super::decision::{Decision, Note};
 
 /// `run`'s deadline: it may start a task and wait for the daemon's answer.
 pub const RUN_DEADLINE: Duration = Duration::from_secs(60);
@@ -76,6 +77,15 @@ pub enum Invocation {
     TaskShow(MimlysId),
     /// `events <task> --json`, or with `--since <position>`.
     Events { task: MimlysId, since: Option<u64> },
+    /// `--json approve|reject <task> --approval=<id> [--note=<text>] [--halt]`: **a decision**
+    /// (Part 2). The approval id is the full one of the request on screen; the note is one
+    /// argument, `--note=<text>`, so what it says can never be read as an option.
+    Decide {
+        task: MimlysId,
+        approval: MimlysId,
+        decision: Decision,
+        note: Option<Note>,
+    },
 }
 
 impl Invocation {
@@ -108,6 +118,27 @@ impl Invocation {
                 if let Some(since) = since {
                     args.push("--since".into());
                     args.push(since.to_string());
+                }
+                args
+            }
+            Invocation::Decide {
+                task,
+                approval,
+                decision,
+                note,
+            } => {
+                let mut args = vec![
+                    "--json".to_owned(),
+                    decision.verb().to_owned(),
+                    task.to_string(),
+                    format!("--approval={approval}"),
+                ];
+                if let Some(note) = note {
+                    // One argument, with the equals sign: a note of `--halt` is `--note=--halt`.
+                    args.push(format!("--note={}", note.as_str()));
+                }
+                if decision.halts() {
+                    args.push("--halt".to_owned());
                 }
                 args
             }

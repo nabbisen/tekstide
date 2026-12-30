@@ -13,6 +13,7 @@
 use serde_json::Value;
 
 use super::MimlysId;
+use super::decision::{Decision, Note};
 use super::documents::{
     self, DaemonState, MimlysError, TaskView, Unreadable, error_document, parse_json,
 };
@@ -286,6 +287,89 @@ pub fn poll(mimlys: &dyn Mimlys, task: &MimlysId, cursor: u64) -> Result<Polled,
             cursor: position.max(cursor),
             view: Some(read_task(mimlys, task)?),
         }),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Answering (Part 2)
+// ---------------------------------------------------------------------------------------------
+
+/// What mimlys said to a decision.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Sent {
+    /// It took the decision: exit 0 with a document it could read.
+    Applied,
+    /// mimlys answered `state`, in either of its forms (review 770, Q4: the request was asked again
+    /// under a new id; Q5: someone else decided first): **nothing was decided.**
+    DecidedElsewhere,
+    /// Any other refusal, in mimlys's words (untrusted: escaped when shown). Nothing was decided.
+    Refused(MimlysError),
+    /// The program could not be started: **nothing was sent**, and nothing was decided.
+    NotRun,
+    /// The deadline passed, the output could not be read, or the process could not be waited on:
+    /// **Tekstide does not know whether the decision was taken.**
+    Unknown(Failure),
+}
+
+/// What sending a decision came to, with what the shell needs to show next.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Decided {
+    pub sent: Sent,
+    /// `task show` read again, **only** after [`Sent::DecidedElsewhere`] and [`Sent::Unknown`]: the
+    /// card now shows what the task waits for. `None` for every other outcome.
+    pub task: Option<Result<TaskView, Failure>>,
+    /// A daemon with another pid ran after the command: mimlys started it in between.
+    pub daemon_replaced: Option<u64>,
+}
+
+/// Send one decision on `approval`, **the full id of the request on screen when the button was
+/// pressed**, to the daemon that answered (`daemon`, the pid [`require_daemon`] returned), and read
+/// what is needed next. Runs commands one at a time, to their end; the caller runs it on a thread
+/// of its own, **after** the `authorized` record is written.
+///
+/// - exit 0 with a readable document is [`Sent::Applied`];
+/// - an error document of kind `state` is [`Sent::DecidedElsewhere`], any other error document
+///   [`Sent::Refused`], whatever the exit code;
+/// - a deadline, a wait that failed, an output over its cap, or an answer that is not a document
+///   mimlys writes is [`Sent::Unknown`]: Tekstide cannot tell whether it was taken.
+pub fn send_decision(
+    mimlys: &dyn Mimlys,
+    daemon: u64,
+    task: &MimlysId,
+    approval: &MimlysId,
+    decision: Decision,
+    note: Option<Note>,
+) -> Decided {
+    let invocation = Invocation::Decide {
+        task: task.clone(),
+        approval: approval.clone(),
+        decision,
+        note,
+    };
+    let sent = match mimlys.invoke(&invocation) {
+        Err(RunError::CannotRun) => Sent::NotRun,
+        Err(other) => Sent::Unknown(other.into()),
+        Ok(done) => match parse_json(&done.stdout) {
+            Err(Unreadable) => Sent::Unknown(Failure::Unreadable),
+            Ok(document) => match error_document(&document) {
+                Some(error) if error.kind == "state" => Sent::DecidedElsewhere,
+                Some(error) => Sent::Refused(error),
+                None if done.exit_code == Some(0) => Sent::Applied,
+                None => Sent::Unknown(Failure::Unreadable),
+            },
+        },
+    };
+    let task_now =
+        matches!(sent, Sent::DecidedElsewhere | Sent::Unknown(_)).then(|| read_task(mimlys, task));
+    let daemon_replaced = match sent {
+        // Nothing ran, so no daemon can have been started by it.
+        Sent::NotRun => None,
+        _ => daemon_changed_under(mimlys, daemon),
+    };
+    Decided {
+        sent,
+        task: task_now,
+        daemon_replaced,
     }
 }
 

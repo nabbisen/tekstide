@@ -18,6 +18,7 @@
 //! [`Unreadable`]: documents::Unreadable
 
 pub mod card;
+pub mod decision;
 pub mod documents;
 pub mod id;
 pub mod program;

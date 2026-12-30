@@ -316,6 +316,211 @@ fn under_on_demand_a_daemon_started_in_between_is_said() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Part 2 (review 773): answering
+// ---------------------------------------------------------------------------------------------
+
+use tekstide_core::mimlys::decision::{Decision, Note};
+use tekstide_core::mimlys::documents::ApprovalCard;
+use tekstide_core::mimlys::steps::{Decided, Sent};
+
+/// A lab with a daemon, a task started and followed to its first request.
+fn lab_with_a_request(name: &str) -> (Lab, MimlysId, ApprovalCard) {
+    let lab = Lab::new(name, "manual", &approval_script("Hello, world!"));
+    lab.start_daemon();
+    let runner = lab.runner();
+    let Start::Made { task, follow, .. } =
+        steps::start_task(&runner, lab.root_str(), "fix the greeting")
+    else {
+        panic!("the task was not started");
+    };
+    let card = follow_to_approval(&runner, &task, follow.expect("followed"));
+    (lab, task, card)
+}
+
+fn decide(
+    runner: &dyn Mimlys,
+    task: &MimlysId,
+    approval: &MimlysId,
+    decision: Decision,
+    note: Option<&str>,
+) -> Decided {
+    let daemon = steps::require_daemon(runner).expect("a daemon answers");
+    steps::send_decision(
+        runner,
+        daemon,
+        task,
+        approval,
+        decision,
+        note.map(|text| Note::optional(text).unwrap().unwrap()),
+    )
+}
+
+/// `task show`'s state word, read by mimlys's own command.
+fn state_of(lab: &Lab, task: &MimlysId) -> String {
+    let shown = lab.own(&["task", "show", task.as_str(), "--json"]);
+    let document: serde_json::Value = serde_json::from_str(&shown).expect("task show is JSON");
+    document["task"]["state"]
+        .as_str()
+        .expect("a state")
+        .to_owned()
+}
+
+/// mimlys runs the action after the decision, on its own, and goes on to the model's next step: the
+/// fake backend's script holds the action twice, so the task then asks again, under a new id.
+/// True when the task has moved past `old` (a new request, or the end), up to 20 s.
+fn moved_past(lab: &Lab, task: &MimlysId, old: &MimlysId) -> bool {
+    let until = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < until {
+        let shown = lab.own(&["task", "show", task.as_str(), "--json"]);
+        let document: serde_json::Value = serde_json::from_str(&shown).expect("task show is JSON");
+        let state = document["task"]["state"].as_str().unwrap_or_default();
+        let pending = document["pending_approval"]["approval_id"].as_str();
+        if state == "completed" || pending.is_some_and(|id| id != old.as_str()) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+#[test]
+#[ignore = "needs the real mimlys: run by the mimlys-end-to-end CI job"]
+fn approve_completes_the_action() {
+    let (lab, task, card) = lab_with_a_request("d");
+    let runner = lab.runner();
+    let decided = decide(&runner, &task, &card.approval_id, Decision::Approve, None);
+    assert_eq!(decided.sent, Sent::Applied, "mimlys took the decision");
+    assert_eq!(decided.daemon_replaced, None);
+    // The action ran: the task went on to its next step. (The project's own file is the task's
+    // private copy's business until a promotion.)
+    assert!(
+        moved_past(&lab, &task, &card.approval_id),
+        "approving ran the action and the task went on: {}",
+        state_of(&lab, &task)
+    );
+}
+
+#[test]
+#[ignore = "needs the real mimlys: run by the mimlys-end-to-end CI job"]
+fn a_grant_from_a_second_process_then_approve_with_the_old_id_is_decided_elsewhere() {
+    let (lab, task, card) = lab_with_a_request("e");
+    let runner = lab.runner();
+    // A second shell grants a tool: mimlys asks the request again under a new id (review 770, Q4).
+    let granted = lab.own(&["--json", "grant", task.as_str(), "tool", "read_file"]);
+    assert!(
+        !granted.contains("\"error\""),
+        "the grant was made: {granted}"
+    );
+
+    let decided = decide(&runner, &task, &card.approval_id, Decision::Approve, None);
+    assert_eq!(
+        decided.sent,
+        Sent::DecidedElsewhere,
+        "the old id decides nothing"
+    );
+    // `task show` was read again: the new card is shown, under a new id.
+    let now = decided
+        .task
+        .expect("the task is read again")
+        .expect("and is readable");
+    match now.waiting {
+        Waiting::Approval(Some(new_card)) => {
+            assert_ne!(new_card.approval_id, card.approval_id, "a new request");
+        }
+        other => panic!("the task should wait for the new request: {other:?}"),
+    }
+    assert_eq!(
+        state_of(&lab, &task),
+        "waiting_user",
+        "the old id decided nothing: the task still waits, for the new request"
+    );
+}
+
+#[test]
+#[ignore = "needs the real mimlys: run by the mimlys-end-to-end CI job"]
+fn two_decisions_at_once_from_two_runners_decide_exactly_once() {
+    let (lab, task, card) = lab_with_a_request("f");
+    let barrier = std::sync::Barrier::new(2);
+    let outcomes: Vec<Sent> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    let runner = lab.runner();
+                    barrier.wait();
+                    decide(&runner, &task, &card.approval_id, Decision::Approve, None).sent
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("a runner"))
+            .collect()
+    });
+    let applied = outcomes
+        .iter()
+        .filter(|sent| **sent == Sent::Applied)
+        .count();
+    let elsewhere = outcomes
+        .iter()
+        .filter(|sent| **sent == Sent::DecidedElsewhere)
+        .count();
+    assert_eq!(
+        (applied, elsewhere),
+        (1, 1),
+        "one decision took, the other is decided elsewhere: {outcomes:?}"
+    );
+    let events = lab.own(&["events", task.as_str(), "--json"]);
+    assert_eq!(
+        events.matches("approval.decided").count(),
+        1,
+        "exactly one `approval.decided`: {events}"
+    );
+}
+
+#[test]
+#[ignore = "needs the real mimlys: run by the mimlys-end-to-end CI job"]
+fn a_note_of_dash_dash_halt_on_approve_is_the_note_and_the_task_is_not_halted() {
+    let (lab, task, card) = lab_with_a_request("g");
+    let runner = lab.runner();
+    let decided = decide(
+        &runner,
+        &task,
+        &card.approval_id,
+        Decision::Approve,
+        Some("--halt"),
+    );
+    // `approve` has no `--halt` option, so mimlys would refuse it were it passed as one: it took
+    // the decision, and the text was the note. (mimlys 0.16.0's `approval.decided` event names the
+    // approval and the decision only; the note is not shown back, review 770 q08.)
+    assert_eq!(
+        decided.sent,
+        Sent::Applied,
+        "the note was one argument: {decided:?}"
+    );
+    assert!(
+        moved_past(&lab, &task, &card.approval_id),
+        "approved with that note, the task went on; it was not halted: {}",
+        state_of(&lab, &task)
+    );
+}
+
+#[test]
+#[ignore = "needs the real mimlys: run by the mimlys-end-to-end CI job"]
+fn reject_and_halt_halts_the_task() {
+    let (lab, task, card) = lab_with_a_request("h");
+    let runner = lab.runner();
+    let decided = decide(
+        &runner,
+        &task,
+        &card.approval_id,
+        Decision::RejectAndHalt,
+        None,
+    );
+    assert_eq!(decided.sent, Sent::Applied);
+    assert_eq!(state_of(&lab, &task), "halted");
+}
+
+// ---------------------------------------------------------------------------------------------
 // The measured cost of following (review 772): printed, not asserted.
 // ---------------------------------------------------------------------------------------------
 

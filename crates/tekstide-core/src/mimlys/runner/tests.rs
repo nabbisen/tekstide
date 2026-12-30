@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
+use crate::mimlys::decision::{Decision, Note};
 
 const TASK: &str = "01a2b756-5613-7636-8968-716bcfddc544";
 
@@ -333,4 +334,80 @@ fn the_os_str_of_a_forwarded_value_is_passed_whole() {
             .and_then(|(_, v)| v),
         Some(OsStr::new("/h o m e"))
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Part 2: a decision's command
+// ---------------------------------------------------------------------------------------------
+
+const APPROVAL: &str = "01a2b756-5614-7a2c-8f5d-2f0c9a1b3c4d";
+
+fn decide(decision: Decision, note: Option<&str>) -> Invocation {
+    Invocation::Decide {
+        task: task(),
+        approval: MimlysId::parse(APPROVAL).unwrap(),
+        decision,
+        note: note.map(|text| Note::optional(text).unwrap().unwrap()),
+    }
+}
+
+#[test]
+fn the_argv_of_each_decision_names_the_task_and_the_full_approval_id() {
+    let approval = format!("--approval={APPROVAL}");
+    assert_eq!(
+        decide(Decision::Approve, None).args(),
+        ["--json", "approve", TASK, approval.as_str()]
+    );
+    assert_eq!(
+        decide(Decision::Reject, None).args(),
+        ["--json", "reject", TASK, approval.as_str()]
+    );
+    assert_eq!(
+        decide(Decision::RejectAndHalt, None).args(),
+        ["--json", "reject", TASK, approval.as_str(), "--halt"]
+    );
+    // With a note: one argument, `--note=<text>`, before `--halt`.
+    assert_eq!(
+        decide(Decision::RejectAndHalt, Some("too risky")).args(),
+        [
+            "--json",
+            "reject",
+            TASK,
+            approval.as_str(),
+            "--note=too risky",
+            "--halt"
+        ]
+    );
+}
+
+#[test]
+fn a_note_that_looks_like_an_option_is_still_one_note_argument() {
+    let approval = format!("--approval={APPROVAL}");
+    for text in ["--halt", "--approval=x", "-h", "--note=y", "--"] {
+        let args = decide(Decision::Approve, Some(text)).args();
+        assert_eq!(
+            args,
+            [
+                "--json".to_owned(),
+                "approve".to_owned(),
+                TASK.to_owned(),
+                approval.clone(),
+                format!("--note={text}")
+            ],
+            "{text:?}: one argument, joined with `=`, and `approve` is not halted"
+        );
+    }
+}
+
+#[test]
+fn a_decision_passes_the_configuration_runs_from_the_root_and_has_the_short_deadline() {
+    let invocation = decide(Decision::Approve, None);
+    let command = process(Some("/etc/m.toml"), &[]).command(&invocation);
+    assert_eq!(
+        argv(&command)[..2],
+        ["--config".to_owned(), "/etc/m.toml".to_owned()]
+    );
+    assert_eq!(command.get_current_dir(), Some(Path::new("/")));
+    assert_eq!(invocation.deadline(), OTHER_DEADLINE);
+    assert_eq!(invocation.cap(), OTHER_CAP);
 }

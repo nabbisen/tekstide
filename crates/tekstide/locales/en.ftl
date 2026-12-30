@@ -2008,6 +2008,25 @@ mimlys-plan-waits = Tekstide does not answer plans yet. To answer, run one of th
 mimlys-question-title = The model asks you a question
 mimlys-question-heading = The model's question. Neither mimlys nor Tekstide checked it.
 mimlys-question-waits = Tekstide does not answer questions yet. To answer, run this in a terminal of your own:
+mimlys-card-approve = Approve
+mimlys-card-reject = Reject
+mimlys-card-reject-halt = Reject and halt
+mimlys-card-note-label = Note for the model (optional)
+mimlys-card-note-count = { $count } of 500 characters
+mimlys-card-note-too-long = The note is longer than mimlys takes. Shorten it to 500 characters.
+mimlys-card-cancel = Cancel
+mimlys-card-hint = Tab/Shift+Tab moves focus; Enter activates; Escape always cancels.
+mimlys-card-terminal-heading = Or answer in a terminal of your own:
+mimlys-card-untrusted = This project isn't trusted, so Tekstide does not answer for it. To answer, run one of these in a terminal of your own:
+mimlys-decision-sending = Sending your answer to mimlys…
+mimlys-decision-done = { $decision ->
+    [approve] Approved.
+    [reject] Rejected.
+   *[reject-halt] Rejected, and the task halted.
+} mimlys has your answer.
+mimlys-decision-elsewhere = This request was answered elsewhere, or asked again, so your answer decided nothing. This is what the task waits for now.
+mimlys-decision-unknown = mimlys did not answer in time, so Tekstide does not know whether your answer was taken. This is what the task shows now.
+mimlys-decision-not-recorded = Tekstide could not write its record of your answer, so it sent nothing. mimlys still waits for your answer.
 project-board-mimlys-count = { $count ->
     [one] 1 mimlys task waiting for you
    *[other] { $count } mimlys tasks waiting for you

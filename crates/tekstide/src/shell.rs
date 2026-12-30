@@ -2230,6 +2230,11 @@ pub enum Message {
     MimlysStartSubmitPressed,
     /// A copy button of the open card, by command index.
     MimlysCopyPressed(usize),
+    /// **Part 2:** a decision button of the open card, with the id of the request it was drawn for.
+    MimlysDecisionPressed(
+        tekstide_core::mimlys::decision::Decision,
+        tekstide_core::mimlys::MimlysId,
+    ),
     /// A typed character (or a line break) into the *Start* field.
     MimlysText(String),
     MimlysBackspace,
@@ -2241,6 +2246,9 @@ pub enum Message {
     MimlysPreflightFinished(Option<mimlys::Preflighted>),
     MimlysStartFinished(Option<mimlys::StartDone>),
     MimlysPollFinished(Option<mimlys::PollDone>),
+    /// Part 2: a decision's two halves: the daemon read, then what mimlys said.
+    MimlysDecisionDaemonChecked(Option<mimlys::DaemonChecked>),
+    MimlysDecisionFinished(Option<mimlys::DecisionDone>),
     /// **RFC-083 T4:** the reply to the startup question `iced::system::theme()`: the system's answer.
     SystemThemeReply(iced::theme::Mode),
     /// **RFC-083 T4:** `iced::system::theme_changes()`: the system's setting changed (ignored until the
@@ -2817,6 +2825,7 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         | Message::MimlysConfirmRunPressed
         | Message::MimlysStartSubmitPressed
         | Message::MimlysCopyPressed(_)
+        | Message::MimlysDecisionPressed(_, _)
         | Message::FolderBrowserChooseCurrentDirectory
         // RFC-027 PR-027-C: a recovery-offer row, the same classification as a folder
         // browser row -- a real click committing a real decision against this modal.
@@ -2871,6 +2880,8 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
         | Message::MimlysPreflightFinished(_)
         | Message::MimlysStartFinished(_)
         | Message::MimlysPollFinished(_)
+        | Message::MimlysDecisionDaemonChecked(_)
+        | Message::MimlysDecisionFinished(_)
         // RFC-083 T4: the system's answers are not clicks.
         | Message::SystemThemeReply(_)
         | Message::SystemThemeChanged(_)
@@ -3745,6 +3756,9 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             return mimlys::activate(state);
         }
         Message::MimlysCopyPressed(index) => return mimlys::copy_pressed(state, index),
+        Message::MimlysDecisionPressed(decision, approval) => {
+            return mimlys::decision_pressed(state, decision, approval);
+        }
         Message::MimlysText(typed) => mimlys::push_text(state, &typed),
         Message::MimlysBackspace => mimlys::backspace(state),
         Message::MimlysPaste => {
@@ -3757,6 +3771,10 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
         Message::MimlysPreflightFinished(done) => return mimlys::preflight_finished(state, done),
         Message::MimlysStartFinished(done) => return mimlys::start_finished(state, done),
         Message::MimlysPollFinished(done) => mimlys::poll_finished(state, done),
+        Message::MimlysDecisionDaemonChecked(done) => {
+            return mimlys::decision_daemon_checked(state, done);
+        }
+        Message::MimlysDecisionFinished(done) => mimlys::decision_finished(state, done),
         Message::ThemePickerKeepPressed => {
             if matches!(state.modal, Some(ModalContent::ThemePicker(_))) {
                 activate_current_modal(state);

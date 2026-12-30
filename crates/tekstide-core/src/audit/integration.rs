@@ -1286,6 +1286,64 @@ impl<'a> AuditCoordinator<'a> {
         self.append_observation(&record)
     }
 
+    /// RFC-082 slice A, Part 2: authorizes a decision on a mimlys request. **Required**, as
+    /// [`Self::authorize_command_decision`] is: if this returns `Err`, the caller must not send the
+    /// decision. `request` is `<task id>:<approval id>`, the full ids. The row carries no risk
+    /// level (Tekstide did not rate mimlys's action) and no approval id (those are Tekstide's own).
+    pub fn authorize_mimlys_decision(
+        &mut self,
+        project_id: ProjectId,
+        kind: MimlysDecisionKind,
+        request: AuditReference,
+    ) -> Result<AuditOperationId, AuditIntegrationError> {
+        let operation_id = AuditOperationId::new_uuid();
+        let record = mimlys_decision_record(
+            project_id,
+            kind,
+            request,
+            AuditOutcome::Authorized,
+            None,
+            Some(operation_id.clone()),
+        );
+        self.append_required(&record)?;
+        Ok(operation_id)
+    }
+
+    /// The closing row of a decision [`Self::authorize_mimlys_decision`] authorized. Best-effort,
+    /// like [`Self::record_command_decision_outcome`]: the decision is already sent, and a record
+    /// that cannot be written must not undo it.
+    pub fn record_mimlys_decision_outcome(
+        &mut self,
+        project_id: ProjectId,
+        kind: MimlysDecisionKind,
+        request: AuditReference,
+        operation_id: AuditOperationId,
+        result: MimlysDecisionResult,
+    ) -> AuditObservationStatus {
+        let (outcome, reason) = match result {
+            MimlysDecisionResult::Applied => (AuditOutcome::Applied, None),
+            MimlysDecisionResult::DecidedElsewhere => (
+                AuditOutcome::Blocked,
+                Some(AuditReasonCode::DecidedElsewhere),
+            ),
+            MimlysDecisionResult::Refused => {
+                (AuditOutcome::Failed, Some(AuditReasonCode::RuntimeFailure))
+            }
+            MimlysDecisionResult::OutcomeUnknown => {
+                (AuditOutcome::Failed, Some(AuditReasonCode::OutcomeUnknown))
+            }
+        };
+        let record = mimlys_decision_record(
+            project_id,
+            kind,
+            request,
+            outcome,
+            reason,
+            Some(operation_id),
+        );
+        self.append_observation(&record)
+    }
+
     /// RFC-023 PR-023-D: `config_policy_increase`'s producer. Observes
     /// a change that has *already* been confirmed and applied by the
     /// time this is called -- there is no confirmation surface yet to
@@ -1725,6 +1783,60 @@ pub enum MimlysStartResult {
     Refused,
     /// The command was sent and its result is not known: a task may or may not exist.
     OutcomeUnknown,
+}
+
+/// Which decision a mimlys decision row is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MimlysDecisionKind {
+    Approve,
+    Reject,
+    RejectAndHalt,
+}
+
+impl From<MimlysDecisionKind> for AuditActionKind {
+    fn from(kind: MimlysDecisionKind) -> Self {
+        match kind {
+            MimlysDecisionKind::Approve => AuditActionKind::MimlysApprove,
+            MimlysDecisionKind::Reject => AuditActionKind::MimlysReject,
+            MimlysDecisionKind::RejectAndHalt => AuditActionKind::MimlysRejectAndHalt,
+        }
+    }
+}
+
+/// What a decision's closing row records. Only these shapes are values.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MimlysDecisionResult {
+    /// mimlys took the decision.
+    Applied,
+    /// mimlys answered `state`: nothing was decided (`blocked`, `decided_elsewhere`).
+    DecidedElsewhere,
+    /// Any other refusal, or the program could not be run: nothing was decided.
+    Refused,
+    /// The deadline passed, the output could not be read, or the wait failed.
+    OutcomeUnknown,
+}
+
+fn mimlys_decision_record(
+    project_id: ProjectId,
+    kind: MimlysDecisionKind,
+    request: AuditReference,
+    outcome: AuditOutcome,
+    reason: Option<AuditReasonCode>,
+    operation_id: Option<AuditOperationId>,
+) -> DurableAuditRecordV1 {
+    let mut record = DurableAuditRecordV1::new(
+        AuditEventFamily::Mimlys,
+        outcome,
+        kind.into(),
+        AuditActorKind::User,
+        AuditActionSource::TrustedUi,
+    );
+    record.project_id = Some(project_id);
+    record.operation_id = operation_id;
+    record.subject_kind = Some(AuditSubjectKind::MimlysRequest);
+    record.subject_ref = Some(request);
+    record.reason_code = reason;
+    record
 }
 
 fn mimlys_task_start_record(

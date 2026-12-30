@@ -840,6 +840,8 @@ fn generic_args() -> CatalogArgs<'static> {
         // selectors and the number the work order leaves unquoted.
         .trusted_symbol("known", "yes")
         .trusted_symbol("waits", "approval")
+        // Part 2: `mimlys-decision-done` selects on `$decision` (`approve`, `reject`, `reject-halt`).
+        .trusted_symbol("decision", "approve")
         .number("seconds", 10u32)
         .untrusted(
             "found",

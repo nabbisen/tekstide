@@ -56,6 +56,7 @@ fn kinds(seen: &[Invocation]) -> Vec<&'static str> {
             Invocation::TaskShow(_) => "show",
             Invocation::Events { since: None, .. } => "events",
             Invocation::Events { .. } => "events-since",
+            Invocation::Decide { .. } => "decide",
         })
         .collect()
 }
@@ -69,6 +70,7 @@ fn happy(invocation: &Invocation, _index: usize) -> Result<Completed, RunError> 
         Invocation::TaskShow(_) => done(0, TASK_SHOW_APPROVAL),
         Invocation::Status => done(0, STATUS),
         Invocation::Version => done(0, "mimlys 0.16.0\n"),
+        Invocation::Decide { .. } => done(0, TASK_SHOW_APPROVAL),
     }
 }
 
@@ -417,4 +419,150 @@ fn a_task_show_about_another_task_is_unreadable_and_gives_no_card() {
     // And the document of the task that was asked for is read as before.
     let right = fake(happy);
     assert!(read_task(&right, &task).unwrap().waiting.waits());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Part 2: answering
+// ---------------------------------------------------------------------------------------------
+
+const APPROVAL: &str = "01a2bf81-ade0-70ad-b665-72444871d385";
+
+fn answer(mimlys: &dyn Mimlys, decision: Decision, note: Option<&str>) -> Decided {
+    send_decision(
+        mimlys,
+        100,
+        &MimlysId::parse(FIXTURE_TASK).unwrap(),
+        &MimlysId::parse(APPROVAL).unwrap(),
+        decision,
+        note.map(|text| Note::optional(text).unwrap().unwrap()),
+    )
+}
+
+const ERROR_STATE_NO_ID: &str = r#"{"error":{"detail":{},"kind":"state","message":"input approve_action is not valid in state running"}}"#;
+const ERROR_INVALID: &str = r#"{"error":{"detail":{},"kind":"invalid_request","message":"invalid request: the note exceeds LIM-D2"}}"#;
+
+#[test]
+fn a_decision_that_mimlys_takes_is_applied_and_reads_nothing_more() {
+    let mimlys = fake(happy);
+    let decided = answer(&mimlys, Decision::Approve, None);
+    assert_eq!(decided.sent, Sent::Applied);
+    assert_eq!(decided.task, None, "the follow tick reads the card next");
+    assert_eq!(decided.daemon_replaced, None);
+    // The decision, then the daemon's pid again.
+    assert_eq!(kinds(&mimlys.seen.borrow()), ["decide", "daemon"]);
+}
+
+#[test]
+fn a_state_refusal_in_either_form_is_decided_elsewhere_and_the_task_is_read_again() {
+    // Q4 (a new id, `detail.approval_id`) and Q5 (empty detail, another wording).
+    for text in [ERROR_STATE, ERROR_STATE_NO_ID] {
+        let mimlys = fake(|invocation, _| match invocation {
+            Invocation::Decide { .. } => done(1, text),
+            other => happy(other, 0),
+        });
+        let decided = answer(&mimlys, Decision::Reject, None);
+        assert_eq!(decided.sent, Sent::DecidedElsewhere, "{text}");
+        assert!(
+            matches!(decided.task, Some(Ok(_))),
+            "task show is read again, to say what the task waits for now"
+        );
+        assert_eq!(kinds(&mimlys.seen.borrow()), ["decide", "show", "daemon"]);
+    }
+}
+
+#[test]
+fn any_other_refusal_is_mimlys_message_and_nothing_is_read_again() {
+    let mimlys = fake(|invocation, _| match invocation {
+        Invocation::Decide { .. } => done(1, ERROR_INVALID),
+        other => happy(other, 0),
+    });
+    let decided = answer(&mimlys, Decision::Approve, Some("x"));
+    assert_eq!(
+        decided.sent,
+        Sent::Refused(MimlysError {
+            kind: "invalid_request".to_owned(),
+            message: "invalid request: the note exceeds LIM-D2".to_owned()
+        })
+    );
+    assert_eq!(decided.task, None);
+}
+
+#[test]
+fn a_refusal_is_a_refusal_whatever_the_exit_code() {
+    let mimlys = fake(|invocation, _| match invocation {
+        Invocation::Decide { .. } => done(0, ERROR_STATE_NO_ID),
+        other => happy(other, 0),
+    });
+    assert_eq!(
+        answer(&mimlys, Decision::Approve, None).sent,
+        Sent::DecidedElsewhere
+    );
+}
+
+#[test]
+fn a_deadline_an_unreadable_answer_and_a_failed_wait_are_unknown_and_the_task_is_read_again() {
+    for run in [
+        Err(RunError::TimedOut { seconds: 10 }),
+        Err(RunError::Unwaitable),
+        Err(RunError::TooLarge),
+        done(0, "not json"),
+        done(1, "{}"),
+        done(0, ""),
+    ] {
+        let run = std::cell::RefCell::new(Some(run));
+        let mimlys = fake(|invocation, _| match invocation {
+            Invocation::Decide { .. } => run.borrow_mut().take().unwrap(),
+            other => happy(other, 0),
+        });
+        let decided = answer(&mimlys, Decision::Approve, None);
+        assert!(
+            matches!(decided.sent, Sent::Unknown(_)),
+            "{:?}",
+            decided.sent
+        );
+        assert!(decided.task.is_some(), "the task is read again");
+    }
+}
+
+#[test]
+fn a_program_that_cannot_start_sent_nothing_and_reads_nothing() {
+    let mimlys = fake(|invocation, _| match invocation {
+        Invocation::Decide { .. } => Err(RunError::CannotRun),
+        other => happy(other, 0),
+    });
+    let decided = answer(&mimlys, Decision::Approve, None);
+    assert_eq!(decided.sent, Sent::NotRun);
+    assert_eq!(decided.task, None);
+    assert_eq!(kinds(&mimlys.seen.borrow()), ["decide"]);
+}
+
+#[test]
+fn a_daemon_started_in_between_is_said_after_a_decision_too() {
+    let mimlys = fake(|invocation, _| match invocation {
+        Invocation::DaemonStatus => done(0, &daemon_with_pid(222)),
+        other => happy(other, 0),
+    });
+    let decided = answer(&mimlys, Decision::Approve, None);
+    assert_eq!(decided.sent, Sent::Applied);
+    assert_eq!(decided.daemon_replaced, Some(222));
+}
+
+#[test]
+fn the_decision_carries_the_ids_and_the_note_it_was_given() {
+    let mimlys = fake(happy);
+    let _ = answer(&mimlys, Decision::RejectAndHalt, Some("--halt"));
+    let seen = mimlys.seen.borrow();
+    let Invocation::Decide {
+        task,
+        approval,
+        decision,
+        note,
+    } = &seen[0]
+    else {
+        panic!("the first command is the decision: {seen:?}");
+    };
+    assert_eq!(task.as_str(), FIXTURE_TASK);
+    assert_eq!(approval.as_str(), APPROVAL);
+    assert_eq!(*decision, Decision::RejectAndHalt);
+    assert_eq!(note.as_ref().unwrap().as_str(), "--halt");
 }

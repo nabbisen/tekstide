@@ -2516,3 +2516,126 @@ impl AuditRecordWriter for RecordingWriter {
         Ok(())
     }
 }
+
+/// RFC-082 slice A, Part 2: a decision on a mimlys request writes an `authorized` row, then one
+/// closing row under the same operation, and each of the four closings is a row the table accepts
+/// (the store's own `CHECK` and its phase rule are what validate it): `applied`; `blocked` with
+/// `decided_elsewhere`; `failed` with `runtime_failure`; `failed` with `outcome_unknown`.
+#[test]
+fn a_mimlys_decision_writes_authorized_then_each_closing_row() {
+    use crate::audit::{
+        AuditActionSource, AuditActorKind, AuditReference, MimlysDecisionKind, MimlysDecisionResult,
+    };
+    let dirs = TestAuditDirs::new("mimlys-decision");
+    let mut store = AuditStore::open(dirs.storage_path.clone()).unwrap();
+    let mut health = AuditHealth::default();
+    let project_id = ProjectId::new_uuid();
+    let request = "01a2b756-5613-7636-8968-716bcfddc544:01a2b756-5614-7a2c-8f5d-2f0c9a1b3c4d";
+    let cases = [
+        (
+            MimlysDecisionKind::Approve,
+            AuditActionKind::MimlysApprove,
+            MimlysDecisionResult::Applied,
+            AuditOutcome::Applied,
+            None,
+        ),
+        (
+            MimlysDecisionKind::Reject,
+            AuditActionKind::MimlysReject,
+            MimlysDecisionResult::DecidedElsewhere,
+            AuditOutcome::Blocked,
+            Some(AuditReasonCode::DecidedElsewhere),
+        ),
+        (
+            MimlysDecisionKind::RejectAndHalt,
+            AuditActionKind::MimlysRejectAndHalt,
+            MimlysDecisionResult::Refused,
+            AuditOutcome::Failed,
+            Some(AuditReasonCode::RuntimeFailure),
+        ),
+        (
+            MimlysDecisionKind::Approve,
+            AuditActionKind::MimlysApprove,
+            MimlysDecisionResult::OutcomeUnknown,
+            AuditOutcome::Failed,
+            Some(AuditReasonCode::OutcomeUnknown),
+        ),
+    ];
+    let mut operations = Vec::new();
+    for (kind, action, result, outcome, reason) in cases {
+        let subject = AuditReference::new(request).unwrap();
+        let operation = AuditCoordinator::new(&mut store, &mut health)
+            .authorize_mimlys_decision(project_id.clone(), kind, subject.clone())
+            .expect("the authorizing row is written");
+        let status = AuditCoordinator::new(&mut store, &mut health).record_mimlys_decision_outcome(
+            project_id.clone(),
+            kind,
+            subject,
+            operation.clone(),
+            result,
+        );
+        assert_eq!(
+            status,
+            AuditObservationStatus::Persisted,
+            "{result:?}: the closing row is accepted"
+        );
+        operations.push((operation, action, outcome, reason));
+    }
+    let records: Vec<_> = store
+        .query(&AuditQuery::latest(20))
+        .unwrap()
+        .records
+        .into_iter()
+        .map(|r| r.record)
+        .collect();
+    assert_eq!(records.len(), 8, "two rows per decision");
+    for (operation, action, outcome, reason) in operations {
+        let mut mine: Vec<_> = records
+            .iter()
+            .filter(|r| r.operation_id.as_ref() == Some(&operation))
+            .collect();
+        mine.sort_by_key(|r| r.outcome != AuditOutcome::Authorized);
+        assert_eq!(mine.len(), 2);
+        assert_eq!(mine[0].outcome, AuditOutcome::Authorized);
+        assert_eq!(mine[1].outcome, outcome);
+        assert_eq!(mine[1].reason_code, reason);
+        for record in mine {
+            assert_eq!(record.family, AuditEventFamily::Mimlys);
+            assert_eq!(record.action_kind, action);
+            assert_eq!(record.actor_kind, AuditActorKind::User);
+            assert_eq!(record.action_source, AuditActionSource::TrustedUi);
+            assert_eq!(record.project_id, Some(project_id.clone()));
+            assert_eq!(record.subject_kind, Some(AuditSubjectKind::MimlysRequest));
+            assert_eq!(
+                record.subject_ref.as_ref().map(AuditReference::as_str),
+                Some(request)
+            );
+            assert_eq!(record.risk_level, None, "Tekstide did not rate it");
+            assert_eq!(record.approval_id, None, "Tekstide's own ids only");
+            assert_eq!(record.terminal_id, None);
+            assert_eq!(record.agent_run_id, None);
+            assert_eq!(record.adapter_profile_ref, None);
+        }
+    }
+}
+
+/// The `authorized` row of a mimlys decision is **required**, as command approval's is: when it
+/// cannot be written the caller gets the error and must send nothing; the closing row is not.
+#[test]
+fn a_mimlys_decision_whose_authorizing_row_cannot_be_written_is_refused() {
+    use crate::audit::{AuditReference, MimlysDecisionKind};
+    let mut health = AuditHealth::default();
+    let mut writer = RecordingWriter::fail_on(1);
+    let error = AuditCoordinator::with_writer(&mut writer, &mut health)
+        .authorize_mimlys_decision(
+            ProjectId::for_test(1),
+            MimlysDecisionKind::Approve,
+            AuditReference::new("a:b").unwrap(),
+        )
+        .unwrap_err();
+    assert_eq!(
+        error,
+        AuditIntegrationError::RequiredAuditUnavailable(AuditStoreErrorReason::StorageFull)
+    );
+    assert_eq!(health.failure_count(), 1);
+}

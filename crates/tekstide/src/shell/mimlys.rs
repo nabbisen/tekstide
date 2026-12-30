@@ -1,8 +1,11 @@
-//! **RFC-082 slice A, Part 1 (review 772): mimlys's questions in Tekstide, seen.**
+//! **RFC-082 slice A: mimlys's questions in Tekstide, seen (Part 1, review 772) and answered
+//! (Part 2, review 773).**
 //!
 //! Tekstide starts a mimlys task (served: the task belongs to mimlys's daemon and outlives
-//! Tekstide), follows it, and shows the question it waits on **read-only**, with the commands that
-//! answer it, each with a *Copy* button. Answering from Tekstide is Part 2.
+//! Tekstide), follows it, and shows the question it waits on, with the commands that answer it,
+//! each with a *Copy* button. **Part 2:** in a trusted project the card's own buttons answer an
+//! approval request (*Approve*, *Reject*, *Reject and halt*, with an optional note), and Tekstide
+//! records the decision. Plans and questions are not answered from Tekstide.
 //!
 //! What this module decides, and what it leaves to `tekstide_core::mimlys`:
 //! - **core** runs commands, parses mimlys's answers, escapes, and shapes the commands. It blocks;
@@ -21,13 +24,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tekstide_core::audit::{AuditReference, MimlysDecisionKind, MimlysDecisionResult};
 use tekstide_core::config::MimlysSettings;
+use tekstide_core::domain::AuditOperationId;
 use tekstide_core::mimlys::MimlysId;
 use tekstide_core::mimlys::card::{CommandPrefix, ShownCommand};
+use tekstide_core::mimlys::decision::{Decision, NOTE_MAX, Note, NoteProblem, code_points};
 use tekstide_core::mimlys::documents::{TaskView, Waiting, Word};
 use tekstide_core::mimlys::program::{ProgramError, ProgramRequest, resolve, utf8_path};
 use tekstide_core::mimlys::runner::{Mimlys, Process, process_environment};
-use tekstide_core::mimlys::steps::{self, Failure, FollowStop, Polled, Start};
+use tekstide_core::mimlys::steps::{self, Decided, Failure, FollowStop, Polled, Sent, Start};
 use tekstide_core::mimlys::text as mtext;
 use tekstide_core::mimlys::version::Version;
 use tekstide_core::project::{ProjectId, WorkspaceTrust};
@@ -99,6 +105,35 @@ pub(crate) struct TaskEntry {
     /// One-shot: the open card's focus goes back to its first control, once, when the request was
     /// replaced. (`asked_again` stays, to say so on the card, until the user opens it again.)
     pub(crate) focus_reset: bool,
+    /// What the card says about the last decision pressed on it (Part 2).
+    pub(crate) decision: Option<DecisionLine>,
+}
+
+/// What the card says about a decision: which request it was for, and how it went.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct DecisionLine {
+    /// The full id of the request the decision was **sent for**.
+    pub(crate) approval: MimlysId,
+    pub(crate) status: DecisionStatus,
+    /// mimlys started a daemon while the decision was sent (the pid of the new one).
+    pub(crate) daemon_replaced: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum DecisionStatus {
+    /// On a thread: the buttons are off.
+    Sending(Decision),
+    /// mimlys took it.
+    Done(Decision),
+    /// mimlys answered `state`: nothing was decided.
+    Elsewhere,
+    /// The deadline passed, or the answer could not be read: Tekstide does not know.
+    Unknown,
+    /// Tekstide's record of the decision could not be written, so **nothing was sent**.
+    NotRecorded,
+    /// Any other line the surface has (the daemon's, mimlys's refusal, no trust): nothing was
+    /// decided.
+    Said(Notice),
 }
 
 impl TaskEntry {
@@ -164,6 +199,9 @@ pub(crate) enum Notice {
     PathNotUtf8 {
         path: String,
     },
+    /// The task is not followed any more: the configuration changed (Part 2: said on the card, where
+    /// a decision was refused for it).
+    Unfollowed,
 }
 
 /// The session's mimlys state. **In memory only**: closing the project, or quitting, forgets it.
@@ -181,6 +219,9 @@ pub(crate) struct Shell {
     busy: bool,
     /// Tasks with a poll on a thread: one command at a time per task.
     polling: HashSet<(ProjectId, MimlysId)>,
+    /// **The one decision in flight** (Part 2): its project and task. While it is `Some`, every
+    /// decision button is off, whichever card it is on.
+    deciding: Option<(ProjectId, MimlysId)>,
     pub(crate) projects: HashMap<ProjectId, ProjectTasks>,
     pub(crate) factory: Factory,
 }
@@ -195,6 +236,7 @@ impl Default for Shell {
             runner: None,
             busy: false,
             polling: HashSet::new(),
+            deciding: None,
             projects: HashMap::new(),
             factory: Arc::new(real_factory),
         }
@@ -256,10 +298,22 @@ impl Shell {
         self.busy
     }
 
+    /// Whether a decision is on a thread.
+    pub(crate) fn deciding(&self) -> bool {
+        self.deciding.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn runner(&self) -> Option<Runner> {
+        self.runner.clone()
+    }
+
     /// A project was closed: what was followed for it is forgotten.
     pub(crate) fn forget_project(&mut self, project: &ProjectId) {
         self.projects.remove(project);
         self.polling.retain(|(id, _)| id != project);
+        // A decision already on a thread still ends in its closing row; what the card would have
+        // said is forgotten with the project.
     }
 
     #[cfg(test)]
@@ -316,15 +370,41 @@ pub(crate) enum MimlysModal {
         /// mimlys's `tier` when it is not `full`.
         tier: Option<String>,
     },
-    /// A followed task's question, read-only, with the commands that answer it. `focus` is a
-    /// control: the copy buttons in order, then *Close*.
-    Card { task: MimlysId, focus: usize },
+    /// A followed task's request, with the commands that answer it, and (Part 2, a trusted project)
+    /// a note field and the three decision buttons. `focus` is a control of the card as drawn now.
+    Card {
+        task: MimlysId,
+        focus: CardFocus,
+        /// The note being typed (Part 2). Never cut: over the limit, the buttons are off.
+        note: String,
+    },
+}
+
+/// A control of the card. The order they are reached in is [`card_controls`]'s.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CardFocus {
+    /// The note field. **Where focus starts**, and where it goes back to when the request is
+    /// replaced: never on a decision.
+    Note,
+    Decide(Decision),
+    /// A *Copy* button, by command index.
+    Copy(usize),
+    /// *Close* (*Cancel* when the card has decisions).
+    Close,
 }
 
 impl MimlysModal {
-    /// A dialog that takes typed text: the modal key map has a text path for it.
+    /// A dialog that takes typed text: the modal key map has a text path for it. A card takes text
+    /// only while focus is on its note field.
     pub(crate) fn takes_text(&self) -> bool {
-        matches!(self, MimlysModal::Start { .. })
+        matches!(
+            self,
+            MimlysModal::Start { .. }
+                | MimlysModal::Card {
+                    focus: CardFocus::Note,
+                    ..
+                }
+        )
     }
 }
 
@@ -353,6 +433,32 @@ pub(crate) struct StartDone {
     project: ProjectId,
     goal: String,
     start: Start,
+}
+
+/// The first half of sending a decision: the daemon, read before anything is written or sent.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DaemonChecked {
+    project: ProjectId,
+    task: MimlysId,
+    /// **The full id of the request on screen when the button was pressed.**
+    approval: MimlysId,
+    decision: Decision,
+    note: Option<Note>,
+    /// The `[mimlys]` this ran with: a result for settings no longer in force sends nothing.
+    settings: MimlysSettings,
+    daemon: Result<u64, Failure>,
+}
+
+/// The second half: what mimlys said, after the `authorized` row was written.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DecisionDone {
+    project: ProjectId,
+    task: MimlysId,
+    approval: MimlysId,
+    decision: Decision,
+    operation: AuditOperationId,
+    request: AuditReference,
+    decided: Decided,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -836,6 +942,7 @@ pub(super) fn start_finished(state: &mut State, done: Option<StartDone>) -> Task
                 last_failure: None,
                 asked_again: false,
                 focus_reset: false,
+                decision: None,
             };
             match follow {
                 Ok(following) => apply_view(&mut entry, following.view, following.cursor),
@@ -897,6 +1004,18 @@ fn apply_view(entry: &mut TaskEntry, view: TaskView, cursor: u64) {
     {
         entry.asked_again = true;
         entry.focus_reset = true;
+    }
+    // A different request is on screen now: what was said about a decision on the one before is
+    // not said any more. (*Elsewhere* and *Unknown* are the answer to "what does the task wait for
+    // now", and stay until the card is opened again.)
+    if let (Some(line), Some(shown)) = (&entry.decision, entry.approval_id())
+        && &line.approval != shown
+        && matches!(
+            line.status,
+            DecisionStatus::Done(_) | DecisionStatus::Said(_)
+        )
+    {
+        entry.decision = None;
     }
 }
 
@@ -1000,11 +1119,15 @@ fn refresh_asked_again(state: &mut State, project: &ProjectId, task: &MimlysId) 
     }
     // Once: the poll that follows must not move focus again.
     entry.focus_reset = false;
+    // Back to where focus starts (the note field, when there is one), never to a decision.
+    let start = initial_focus(state, project, task);
     if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
-        && let MimlysModal::Card { task: shown, focus } = modal.as_mut()
+        && let MimlysModal::Card {
+            task: shown, focus, ..
+        } = modal.as_mut()
         && shown == task
     {
-        *focus = 0;
+        *focus = start;
     }
 }
 
@@ -1022,6 +1145,12 @@ pub(crate) struct CardText {
     /// The commands that answer it, and the line that introduces them.
     pub(crate) answer_intro: Option<String>,
     pub(crate) commands: Vec<ShownCommand>,
+    /// Part 2: the card has its note field and the three buttons (a followed request, in a trusted
+    /// project, with a runner). Otherwise the commands and *Copy* are the only way to answer.
+    pub(crate) decidable: bool,
+    /// What was said about the last decision, above the buttons: *sending*, *done*, *elsewhere*,
+    /// *unknown*, or why nothing was sent.
+    pub(crate) decision_lines: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1058,6 +1187,7 @@ pub(crate) fn card_text(state: &State, project: &ProjectId, task: &MimlysId) -> 
     let mut body = Vec::new();
     let mut commands = Vec::new();
     let mut answer_intro = None;
+    let mut decidable = false;
 
     // A task Tekstide could not read: say so, with the command that reads it.
     let unreadable = |catalog: &Catalog, prefix: &CommandPrefix, task: &MimlysId| {
@@ -1128,7 +1258,15 @@ pub(crate) fn card_text(state: &State, project: &ProjectId, task: &MimlysId) -> 
                 None => body.push(CardLine::Text(catalog.get("mimlys-card-no-reason"))),
             }
             body.push(CardLine::Text(catalog.get("mimlys-card-not-rated")));
-            answer_intro = Some(catalog.get("mimlys-card-answer-in-terminal"));
+            decidable = answerable(state, project, task).is_some();
+            answer_intro = Some(catalog.get(if decidable {
+                // Part 2: the buttons answer; the terminal is for those who prefer it.
+                "mimlys-card-terminal-heading"
+            } else if !project_is_trusted(state, project) {
+                "mimlys-card-untrusted"
+            } else {
+                "mimlys-card-answer-in-terminal"
+            }));
             commands.push(prefix.approve(task, &card.approval_id));
             commands.push(prefix.reject(task, &card.approval_id));
         }
@@ -1172,17 +1310,121 @@ pub(crate) fn card_text(state: &State, project: &ProjectId, task: &MimlysId) -> 
             }
         }
     }
+    let decision_lines = entry
+        .decision
+        .as_ref()
+        .map(|line| decision_lines(state, line))
+        .unwrap_or_default();
     Some(CardText {
         title,
         body,
         answer_intro,
         commands,
+        decidable,
+        decision_lines,
     })
 }
 
-/// How many controls the open card has: one copy button per command, then *Close*.
-fn card_control_count(state: &State, project: &ProjectId, task: &MimlysId) -> usize {
-    card_text(state, project, task).map_or(1, |card| card.commands.len() + 1)
+/// The request the card of `task` can be answered for **from Tekstide**, or `None`.
+///
+/// All of these hold: the task is followed; it shows a readable approval request (a card too large
+/// to read shows none); the project is trusted; `[mimlys]` is set and a runner exists for it.
+/// (Whether a decision may be sent *now* is [`sendable`]'s: nothing else is in flight.)
+fn answerable(state: &State, project: &ProjectId, task: &MimlysId) -> Option<MimlysId> {
+    let entry = state
+        .mimlys
+        .tasks(project)
+        .iter()
+        .find(|entry| &entry.id == task)?;
+    if !entry.active()
+        || matches!(entry.last_failure, Some(Failure::TooLarge))
+        || !project_is_trusted(state, project)
+        || settings(state).is_none()
+        || state.mimlys.runner.is_none()
+    {
+        return None;
+    }
+    entry.approval_id().cloned()
+}
+
+/// Whether a decision may be sent for `approval` now: none is in flight, and this request was not
+/// answered already (the poll that shows what came next has not arrived).
+fn sendable(state: &State, project: &ProjectId, task: &MimlysId, approval: &MimlysId) -> bool {
+    if state.mimlys.deciding() {
+        return false;
+    }
+    !state
+        .mimlys
+        .tasks(project)
+        .iter()
+        .find(|entry| &entry.id == task)
+        .and_then(|entry| entry.decision.as_ref())
+        .is_some_and(|line| {
+            &line.approval == approval
+                && matches!(
+                    line.status,
+                    DecisionStatus::Sending(_) | DecisionStatus::Done(_)
+                )
+        })
+}
+
+/// The controls of a card, in the order `Tab` reaches them: the *Copy* buttons (in the scrolling
+/// body), then, when it has decisions, the note and the three buttons, then *Close*/*Cancel*.
+fn card_controls(card: &CardText) -> Vec<CardFocus> {
+    let mut controls: Vec<CardFocus> = (0..card.commands.len()).map(CardFocus::Copy).collect();
+    if card.decidable {
+        controls.push(CardFocus::Note);
+        controls.push(CardFocus::Decide(Decision::Approve));
+        controls.push(CardFocus::Decide(Decision::Reject));
+        controls.push(CardFocus::Decide(Decision::RejectAndHalt));
+    }
+    controls.push(CardFocus::Close);
+    controls
+}
+
+/// `focus` if the card has it, else the card's first control.
+fn valid_focus(controls: &[CardFocus], focus: CardFocus) -> CardFocus {
+    if controls.contains(&focus) {
+        focus
+    } else {
+        controls.first().copied().unwrap_or(CardFocus::Close)
+    }
+}
+
+/// Where focus starts on a card: **the note field** when it has one, never a decision.
+fn initial_focus(state: &State, project: &ProjectId, task: &MimlysId) -> CardFocus {
+    match card_text(state, project, task) {
+        Some(card) if card.decidable => CardFocus::Note,
+        Some(card) => card_controls(&card)[0],
+        None => CardFocus::Close,
+    }
+}
+
+/// The lines about a decision, above the buttons.
+fn decision_lines(state: &State, line: &DecisionLine) -> Vec<String> {
+    let catalog = &state.catalog;
+    let mut lines = vec![match &line.status {
+        DecisionStatus::Sending(_) => catalog.get("mimlys-decision-sending"),
+        DecisionStatus::Done(decision) => catalog.get_with_args(
+            "mimlys-decision-done",
+            &CatalogArgs::new().trusted_symbol(
+                "decision",
+                match decision {
+                    Decision::Approve => "approve",
+                    Decision::Reject => "reject",
+                    Decision::RejectAndHalt => "reject-halt",
+                },
+            ),
+        ),
+        DecisionStatus::Elsewhere => catalog.get("mimlys-decision-elsewhere"),
+        DecisionStatus::Unknown => catalog.get("mimlys-decision-unknown"),
+        DecisionStatus::NotRecorded => catalog.get("mimlys-decision-not-recorded"),
+        DecisionStatus::Said(notice) => notice_line(state, notice),
+    }];
+    if let Some(pid) = line.daemon_replaced {
+        lines.push(notice_line(state, &Notice::DaemonReplaced { pid }));
+    }
+    lines
 }
 
 fn open_card(state: &mut State, index: usize) {
@@ -1199,13 +1441,22 @@ fn open_card(state: &mut State, index: usize) {
     let Some(entry) = tasks.tasks.get_mut(index) else {
         return;
     };
-    // The user is looking at the request now: what was asked again is asked again from here.
+    // The user is looking at the request now: what was asked again is asked again from here, and
+    // what was said about an earlier decision is not said again (one on a thread still is).
     entry.asked_again = false;
     entry.focus_reset = false;
+    if !matches!(
+        entry.decision.as_ref().map(|line| &line.status),
+        Some(DecisionStatus::Sending(_))
+    ) {
+        entry.decision = None;
+    }
     let task = entry.id.clone();
+    let focus = initial_focus(state, &project, &task);
     state.modal = Some(ModalContent::Mimlys(Box::new(MimlysModal::Card {
         task,
-        focus: 0,
+        focus,
+        note: String::new(),
     })));
 }
 
@@ -1226,6 +1477,446 @@ fn copy_command(state: &State, index: usize) -> Task<Message> {
         Some(text) => iced::clipboard::write(text.to_owned()),
         None => Task::none(),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Answering (Part 2)
+// ---------------------------------------------------------------------------------------------
+
+/// Sets what the card says about a decision on `approval`.
+fn say_decision(
+    state: &mut State,
+    project: &ProjectId,
+    task: &MimlysId,
+    approval: &MimlysId,
+    status: DecisionStatus,
+    daemon_replaced: Option<u64>,
+) {
+    if let Some(entry) = state
+        .mimlys
+        .projects
+        .get_mut(project)
+        .and_then(|tasks| tasks.tasks.iter_mut().find(|entry| &entry.id == task))
+    {
+        entry.decision = Some(DecisionLine {
+            approval: approval.clone(),
+            status,
+            daemon_replaced,
+        });
+    }
+}
+
+/// The request the decision buttons of `task`'s card are on **now**, when they may be pressed: the
+/// card has them, nothing is in flight, this request was not answered already, and the note is one
+/// mimlys takes. The card draws its buttons from this, and nothing else turns them on.
+pub(crate) fn decision_enabled(
+    state: &State,
+    project: &ProjectId,
+    task: &MimlysId,
+    note: &str,
+) -> Option<MimlysId> {
+    let approval = answerable(state, project, task)?;
+    (sendable(state, project, task, &approval) && note_problem(note).is_none()).then_some(approval)
+}
+
+/// What the note field says is wrong with the note, if anything.
+pub(crate) fn note_problem(note: &str) -> Option<NoteProblem> {
+    Note::optional(note).err()
+}
+
+/// A clicked decision button: focus goes to it, and the decision begins with the id it was drawn for.
+pub(super) fn decision_pressed(
+    state: &mut State,
+    decision: Decision,
+    approval: MimlysId,
+) -> Task<Message> {
+    if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
+        && let MimlysModal::Card { focus, .. } = modal.as_mut()
+    {
+        *focus = CardFocus::Decide(decision);
+    }
+    begin_decision(state, decision, Some(approval))
+}
+
+/// A decision button, pressed (or `Enter` on it). The card stays open.
+///
+/// **The id sent is the full id of the request on screen now**, read here from the followed task,
+/// never one kept from when the card opened. `drawn` is the id a clicked button was drawn for: if
+/// the request was replaced since, the click is for a card the user did not read, and nothing is
+/// sent.
+///
+/// The sequence is the order's: read the daemon (a thread; nothing is written or sent unless it
+/// answers), write the `authorized` row (**required**: if it cannot be written, nothing is sent),
+/// send the decision (a thread), write the closing row.
+fn begin_decision(state: &mut State, decision: Decision, drawn: Option<MimlysId>) -> Task<Message> {
+    match plan_decision(state, decision, drawn) {
+        Some(plan) => on_a_thread(
+            move || run_decision_daemon_check(plan),
+            Message::MimlysDecisionDaemonChecked,
+        ),
+        None => Task::none(),
+    }
+}
+
+/// What the first thread of a decision needs. Built on the interface's thread, after every check.
+pub(crate) struct DaemonCheckPlan {
+    runner: Runner,
+    settings: MimlysSettings,
+    project: ProjectId,
+    task: MimlysId,
+    approval: MimlysId,
+    decision: Decision,
+    note: Option<Note>,
+}
+
+/// Every check of a pressed decision button, then the `Sending` line and the one-in-flight mark:
+/// `None` when nothing is to be sent (and the card says why when that is not already plain).
+pub(crate) fn plan_decision(
+    state: &mut State,
+    decision: Decision,
+    drawn: Option<MimlysId>,
+) -> Option<DaemonCheckPlan> {
+    let Some(ModalContent::Mimlys(modal)) = state.modal.as_ref() else {
+        return None;
+    };
+    let MimlysModal::Card { task, note, .. } = modal.as_ref() else {
+        return None;
+    };
+    let (task, note_text) = (task.clone(), note.clone());
+    let project = active_project_id(state)?;
+    sync_configuration(state);
+    // The request on screen now.
+    let approval = state
+        .mimlys
+        .tasks(&project)
+        .iter()
+        .find(|entry| entry.id == task)
+        .and_then(|entry| entry.approval_id().cloned())?;
+    if drawn.is_some_and(|drawn| drawn != approval) {
+        return None;
+    }
+    if !project_is_trusted(state, &project) {
+        say_decision(
+            state,
+            &project,
+            &task,
+            &approval,
+            DecisionStatus::Said(Notice::Untrusted),
+            None,
+        );
+        return None;
+    }
+    let settings = settings(state)?;
+    if answerable(state, &project, &task).as_ref() != Some(&approval)
+        || !sendable(state, &project, &task, &approval)
+    {
+        // Not followed any more, no runner, one in flight, or already answered: the buttons are off.
+        if let Some(entry) = state.mimlys.tasks(&project).iter().find(|e| e.id == task)
+            && !entry.active()
+            && matches!(entry.follow, Follow::Stopped(Stop::ConfigChanged))
+        {
+            say_decision(
+                state,
+                &project,
+                &task,
+                &approval,
+                DecisionStatus::Said(Notice::Unfollowed),
+                None,
+            );
+        }
+        return None;
+    }
+    // A note over the limit is never cut and never sent: the buttons are off, the line says why.
+    let note = Note::optional(&note_text).ok()?;
+    let runner = state.mimlys.runner.clone()?;
+    state.mimlys.deciding = Some((project.clone(), task.clone()));
+    say_decision(
+        state,
+        &project,
+        &task,
+        &approval,
+        DecisionStatus::Sending(decision),
+        None,
+    );
+    Some(DaemonCheckPlan {
+        runner,
+        settings,
+        project,
+        task,
+        approval,
+        decision,
+        note,
+    })
+}
+
+/// The first half, on whatever thread calls it: the daemon is read, and nothing else.
+pub(crate) fn run_decision_daemon_check(plan: DaemonCheckPlan) -> DaemonChecked {
+    DaemonChecked {
+        daemon: steps::require_daemon(&*plan.runner),
+        project: plan.project,
+        task: plan.task,
+        approval: plan.approval,
+        decision: plan.decision,
+        note: plan.note,
+        settings: plan.settings,
+    }
+}
+
+fn decision_kind(decision: Decision) -> MimlysDecisionKind {
+    match decision {
+        Decision::Approve => MimlysDecisionKind::Approve,
+        Decision::Reject => MimlysDecisionKind::Reject,
+        Decision::RejectAndHalt => MimlysDecisionKind::RejectAndHalt,
+    }
+}
+
+/// `<task id>:<approval id>`: the full ids, as the audit row's subject.
+fn request_reference(task: &MimlysId, approval: &MimlysId) -> Option<AuditReference> {
+    AuditReference::new(format!("{task}:{approval}"))
+}
+
+pub(super) fn decision_daemon_checked(
+    state: &mut State,
+    done: Option<DaemonChecked>,
+) -> Task<Message> {
+    match prepare_decision(state, done) {
+        Some(plan) => on_a_thread(move || run_decision(plan), Message::MimlysDecisionFinished),
+        None => Task::none(),
+    }
+}
+
+/// What the second thread of a decision needs: everything the `authorized` row was written for.
+pub(crate) struct DecisionPlan {
+    runner: Runner,
+    daemon: u64,
+    project: ProjectId,
+    task: MimlysId,
+    approval: MimlysId,
+    decision: Decision,
+    note: Option<Note>,
+    operation: AuditOperationId,
+    request: AuditReference,
+}
+
+/// The checks again, after the daemon was read, then **the `authorized` row** (required). `None`
+/// when nothing is to be sent: the card says why, and no row is written unless it was authorized.
+pub(crate) fn prepare_decision(
+    state: &mut State,
+    done: Option<DaemonChecked>,
+) -> Option<DecisionPlan> {
+    let Some(done) = done else {
+        // No thread could be made: nothing was sent, and nothing was written.
+        if let Some((project, task)) = state.mimlys.deciding.take()
+            && let Some(entry) = state
+                .mimlys
+                .projects
+                .get_mut(&project)
+                .and_then(|tasks| tasks.tasks.iter_mut().find(|entry| entry.id == task))
+        {
+            entry.decision = None;
+        }
+        return None;
+    };
+    let DaemonChecked {
+        project,
+        task,
+        approval,
+        decision,
+        note,
+        settings: ran_with,
+        daemon,
+    } = done;
+    state.mimlys.deciding = None;
+    sync_configuration(state);
+    let stop = |state: &mut State, status: DecisionStatus| {
+        say_decision(state, &project, &task, &approval, status, None);
+        None
+    };
+    state.app_shell.state().project(&project)?;
+    // Everything the button was pressed under is checked again: nothing is written or sent for
+    // settings no longer in force, a project no longer trusted, or a task no longer followed.
+    if settings(state).as_ref() != Some(&ran_with) {
+        return stop(state, DecisionStatus::Said(Notice::Unfollowed));
+    }
+    if !project_is_trusted(state, &project) {
+        return stop(state, DecisionStatus::Said(Notice::Untrusted));
+    }
+    let followed = state
+        .mimlys
+        .tasks(&project)
+        .iter()
+        .any(|entry| entry.id == task && entry.active());
+    let Some(runner) = state.mimlys.runner.clone().filter(|_| followed) else {
+        return stop(state, DecisionStatus::Said(Notice::Unfollowed));
+    };
+    let daemon = match daemon {
+        Ok(pid) => pid,
+        // No daemon (or one that does not answer): **send nothing, record nothing**, say so.
+        Err(failure) => {
+            let notice = notice_for(state, &failure);
+            return stop(state, DecisionStatus::Said(notice));
+        }
+    };
+    // The `authorized` row. **Required**, as command approval's is
+    // (`AuditCoordinator::authorize_command_decision`, `DecideOutcome::AuditBlocked`): if it cannot
+    // be written, nothing is sent and the request stays as it was.
+    let Some(request) = request_reference(&task, &approval) else {
+        return stop(state, DecisionStatus::NotRecorded);
+    };
+    let Some(mut store) =
+        open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
+    else {
+        return stop(state, DecisionStatus::NotRecorded);
+    };
+    let operation =
+        tekstide_core::audit::AuditCoordinator::new(&mut store, &mut state.audit_health)
+            .authorize_mimlys_decision(project.clone(), decision_kind(decision), request.clone());
+    let Ok(operation) = operation else {
+        return stop(state, DecisionStatus::NotRecorded);
+    };
+    state.mimlys.deciding = Some((project.clone(), task.clone()));
+    Some(DecisionPlan {
+        runner,
+        daemon,
+        project,
+        task,
+        approval,
+        decision,
+        note,
+        operation,
+        request,
+    })
+}
+
+/// The second half, on whatever thread calls it: the decision is sent and what follows is read.
+pub(crate) fn run_decision(plan: DecisionPlan) -> DecisionDone {
+    DecisionDone {
+        decided: steps::send_decision(
+            &*plan.runner,
+            plan.daemon,
+            &plan.task,
+            &plan.approval,
+            plan.decision,
+            plan.note,
+        ),
+        project: plan.project,
+        task: plan.task,
+        approval: plan.approval,
+        decision: plan.decision,
+        operation: plan.operation,
+        request: plan.request,
+    }
+}
+
+pub(super) fn decision_finished(state: &mut State, done: Option<DecisionDone>) {
+    state.mimlys.deciding = None;
+    let Some(done) = done else {
+        // The thread was lost: the `authorized` row stands without a closing one, and the card
+        // says Tekstide does not know. (`deciding` told which request; it is gone, so the entry is
+        // found by its `Sending` line.)
+        for tasks in state.mimlys.projects.values_mut() {
+            for entry in &mut tasks.tasks {
+                if let Some(line) = &mut entry.decision
+                    && matches!(line.status, DecisionStatus::Sending(_))
+                {
+                    line.status = DecisionStatus::Unknown;
+                }
+            }
+        }
+        return;
+    };
+    let DecisionDone {
+        project,
+        task,
+        approval,
+        decision,
+        operation,
+        request,
+        decided,
+    } = done;
+    sync_configuration(state);
+    let Decided {
+        sent,
+        task: task_now,
+        daemon_replaced,
+    } = decided;
+    // What it came to, as the closing row and as the line.
+    let (result, status) = match sent {
+        Sent::Applied => (
+            MimlysDecisionResult::Applied,
+            DecisionStatus::Done(decision),
+        ),
+        Sent::DecidedElsewhere => (
+            MimlysDecisionResult::DecidedElsewhere,
+            DecisionStatus::Elsewhere,
+        ),
+        Sent::Refused(error) => (
+            MimlysDecisionResult::Refused,
+            DecisionStatus::Said(Notice::Refused {
+                message: error.message,
+            }),
+        ),
+        Sent::NotRun => (
+            MimlysDecisionResult::Refused,
+            DecisionStatus::Said(notice_for(state, &Failure::CannotRun)),
+        ),
+        Sent::Unknown(_) => (
+            MimlysDecisionResult::OutcomeUnknown,
+            DecisionStatus::Unknown,
+        ),
+    };
+    // The closing row (best-effort: the decision is sent, and a record that cannot be written must
+    // not undo it). Written even if the project has been closed meanwhile: the `authorized` row
+    // is already in the store.
+    if let Some(mut store) =
+        open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
+    {
+        tekstide_core::audit::AuditCoordinator::new(&mut store, &mut state.audit_health)
+            .record_mimlys_decision_outcome(
+                project.clone(),
+                decision_kind(decision),
+                request,
+                operation,
+                result,
+            );
+    }
+    if state.app_shell.state().project(&project).is_none() {
+        return;
+    }
+    // After `blocked` and `unknown`: `task show` was read again, and the card shows what the task
+    // waits for now (through the same checks a poll's read goes through).
+    if let Some(read) = task_now {
+        let root = canonical_root(state, &project);
+        if let Some(entry) = state
+            .mimlys
+            .projects
+            .get_mut(&project)
+            .and_then(|tasks| tasks.tasks.iter_mut().find(|entry| entry.id == task))
+            && entry.active()
+        {
+            match read {
+                Err(failure) => entry.last_failure = Some(failure),
+                Ok(view) => {
+                    let mismatch = root
+                        .as_deref()
+                        .and_then(|root| root.to_str())
+                        .is_some_and(|root| view.scope_root != root);
+                    if mismatch {
+                        entry.follow = Follow::Stopped(Stop::ScopeMismatch(view.scope_root));
+                    } else {
+                        let cursor = entry.cursor;
+                        apply_view(entry, view, cursor);
+                    }
+                }
+            }
+        }
+    }
+    say_decision(state, &project, &task, &approval, status, daemon_replaced);
+    if let Some(pid) = daemon_replaced {
+        set_notice(state, &project, Some(Notice::DaemonReplaced { pid }));
+    }
+    refresh_asked_again(state, &project, &task);
+    refresh_counts(state, &project);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1294,45 +1985,39 @@ pub(super) fn copy_pressed(state: &mut State, index: usize) -> Task<Message> {
     if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
         && let MimlysModal::Card { focus, .. } = modal.as_mut()
     {
-        *focus = index;
+        *focus = CardFocus::Copy(index);
     }
     copy_command(state, index)
 }
 
 pub(super) fn focus_next(state: &mut State) {
-    let Some(project) = active_project_id(state) else {
-        return;
-    };
-    let controls = match state.modal.as_ref() {
-        Some(ModalContent::Mimlys(modal)) => match modal.as_ref() {
-            MimlysModal::Card { task, .. } => Some(card_control_count(state, &project, task)),
-            _ => None,
-        },
-        _ => return,
-    };
-    if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut() {
-        match modal.as_mut() {
-            MimlysModal::Confirm { focus } => {
-                *focus = match focus {
-                    ConfirmFocus::Run => ConfirmFocus::Cancel,
-                    ConfirmFocus::Cancel => ConfirmFocus::Run,
-                }
-            }
-            MimlysModal::Start { focus, .. } => *focus = focus.next(),
-            MimlysModal::Card { focus, .. } => {
-                *focus = (*focus + 1) % controls.unwrap_or(1).max(1);
-            }
-        }
-    }
+    step_focus(state, true);
 }
 
 pub(super) fn focus_previous(state: &mut State) {
-    let Some(project) = active_project_id(state) else {
-        return;
-    };
-    let controls = match state.modal.as_ref() {
+    step_focus(state, false);
+}
+
+fn step_focus(state: &mut State, forward: bool) {
+    // A card's controls depend on what is on screen now: read them before the modal is borrowed.
+    let card_step = match state.modal.as_ref() {
         Some(ModalContent::Mimlys(modal)) => match modal.as_ref() {
-            MimlysModal::Card { task, .. } => Some(card_control_count(state, &project, task)),
+            MimlysModal::Card { task, focus, .. } => {
+                let controls = active_project_id(state)
+                    .and_then(|project| card_text(state, &project, task))
+                    .map(|card| card_controls(&card))
+                    .unwrap_or_else(|| vec![CardFocus::Close]);
+                let at = controls
+                    .iter()
+                    .position(|control| *control == valid_focus(&controls, *focus))
+                    .unwrap_or(0);
+                let next = if forward {
+                    (at + 1) % controls.len()
+                } else {
+                    (at + controls.len() - 1) % controls.len()
+                };
+                Some(controls[next])
+            }
             _ => None,
         },
         _ => return,
@@ -1345,10 +2030,17 @@ pub(super) fn focus_previous(state: &mut State) {
                     ConfirmFocus::Cancel => ConfirmFocus::Run,
                 }
             }
-            MimlysModal::Start { focus, .. } => *focus = focus.previous(),
+            MimlysModal::Start { focus, .. } => {
+                *focus = if forward {
+                    focus.next()
+                } else {
+                    focus.previous()
+                }
+            }
             MimlysModal::Card { focus, .. } => {
-                let count = controls.unwrap_or(1).max(1);
-                *focus = (*focus + count - 1) % count;
+                if let Some(next) = card_step {
+                    *focus = next;
+                }
             }
         }
     }
@@ -1381,48 +2073,68 @@ pub(super) fn activate(state: &mut State) -> Task<Message> {
                 }
             }
         },
-        MimlysModal::Card { task, focus } => {
-            let project = active_project_id(state);
-            let count = project
-                .as_ref()
-                .map_or(1, |project| card_control_count(state, project, &task));
-            if focus + 1 >= count {
-                // *Close*.
+        MimlysModal::Card { task, focus, note } => {
+            let controls = active_project_id(state)
+                .and_then(|project| card_text(state, &project, &task))
+                .map(|card| card_controls(&card))
+                .unwrap_or_else(|| vec![CardFocus::Close]);
+            let focus = valid_focus(&controls, focus);
+            if focus == CardFocus::Close {
+                // *Close*, or *Cancel*: nothing is decided.
                 return Task::none();
             }
-            // A copy button: the dialog stays open.
+            // Everything else leaves the card open.
             state.modal = Some(ModalContent::Mimlys(Box::new(MimlysModal::Card {
-                task: task.clone(),
+                task,
                 focus,
+                note,
             })));
-            copy_command(state, focus)
+            match focus {
+                // `Enter` in the note field decides nothing: a decision is only ever a button.
+                CardFocus::Note | CardFocus::Close => Task::none(),
+                CardFocus::Copy(index) => copy_command(state, index),
+                CardFocus::Decide(decision) => begin_decision(state, decision, None),
+            }
         }
     }
 }
 
-/// A typed character, or a paste, into the *Start* field.
+/// What the note field holds at most: a little past the limit, so that *too long* can be said.
+const NOTE_FIELD_CAP: usize = NOTE_MAX + 1_000;
+
+/// A typed character, or a paste, into the *Start* field or a card's note field.
 pub(super) fn push_text(state: &mut State, text: &str) {
     let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut() else {
         return;
     };
-    let MimlysModal::Start { goal, focus, .. } = modal.as_mut() else {
-        return;
-    };
-    if *focus != StartFocus::Goal {
-        return;
-    }
-    let remaining = GOAL_FIELD_CAP.saturating_sub(goal.chars().count());
     let normalised = text.replace("\r\n", "\n").replace('\r', "\n");
-    // A NUL is refused where it would be typed: mimlys cannot be given one.
-    goal.extend(normalised.chars().filter(|c| *c != '\0').take(remaining));
+    match modal.as_mut() {
+        MimlysModal::Start { goal, focus, .. } if *focus == StartFocus::Goal => {
+            let remaining = GOAL_FIELD_CAP.saturating_sub(goal.chars().count());
+            // A NUL is refused where it would be typed: mimlys cannot be given one.
+            goal.extend(normalised.chars().filter(|c| *c != '\0').take(remaining));
+        }
+        MimlysModal::Card { note, focus, .. } if *focus == CardFocus::Note => {
+            // The same rule as the goal. Nothing is cut at 500: the field takes a little more, so
+            // that *too long* can be said and the buttons stay off.
+            let remaining = NOTE_FIELD_CAP.saturating_sub(note.chars().count());
+            note.extend(normalised.chars().filter(|c| *c != '\0').take(remaining));
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn backspace(state: &mut State) {
-    if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
-        && let MimlysModal::Start { goal, focus, .. } = modal.as_mut()
-        && *focus == StartFocus::Goal
-    {
-        goal.pop();
+    if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut() {
+        match modal.as_mut() {
+            MimlysModal::Start { goal, focus, .. } if *focus == StartFocus::Goal => {
+                goal.pop();
+            }
+            MimlysModal::Card { note, focus, .. } if *focus == CardFocus::Note => {
+                note.pop();
+            }
+            _ => {}
+        }
     }
 }
 
@@ -1454,6 +2166,20 @@ pub(super) fn text_modal_key_message(event: keyboard::Event) -> Option<Message> 
     };
     match key {
         keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::ModalDismiss),
+        // The card's body scrolls with the same keys every scrolling modal has; there is no caret
+        // in a field, so they have no other meaning here.
+        keyboard::Key::Named(keyboard::key::Named::PageUp) => {
+            Some(Message::ModalScroll(ModalScrollKey::PageUp))
+        }
+        keyboard::Key::Named(keyboard::key::Named::PageDown) => {
+            Some(Message::ModalScroll(ModalScrollKey::PageDown))
+        }
+        keyboard::Key::Named(keyboard::key::Named::Home) => {
+            Some(Message::ModalScroll(ModalScrollKey::Home))
+        }
+        keyboard::Key::Named(keyboard::key::Named::End) => {
+            Some(Message::ModalScroll(ModalScrollKey::End))
+        }
         keyboard::Key::Named(keyboard::key::Named::Tab) if modifiers.shift() => {
             Some(Message::ModalFocusPrevious)
         }
@@ -1517,6 +2243,7 @@ pub(super) fn notice_line(state: &State, notice: &Notice) -> String {
             "mimlys-path-not-utf8",
             &CatalogArgs::new().untrusted("path", &q(path)),
         ),
+        Notice::Unfollowed => catalog.get("mimlys-task-unfollowed-config"),
         Notice::DaemonNotRunning => catalog.get("mimlys-daemon-not-running"),
         Notice::DaemonBusy => catalog.get("mimlys-daemon-busy"),
         Notice::DaemonReplaced { pid } => catalog.get_with_args(
@@ -1757,7 +2484,7 @@ pub(super) fn modal_view<'a>(state: &'a State, modal: &'a MimlysModal) -> Elemen
         MimlysModal::Start { goal, focus, tier } => {
             start_view(state, goal, *focus, tier.as_deref())
         }
-        MimlysModal::Card { task, focus } => card_view(state, task, *focus),
+        MimlysModal::Card { task, focus, note } => card_view(state, task, *focus, note),
     }
 }
 
@@ -1879,12 +2606,15 @@ fn start_view<'a>(
     modal_dialog_box_split(state, lines, 2)
 }
 
-fn card_view<'a>(state: &'a State, task: &'a MimlysId, focus: usize) -> Element<'a, Message> {
-    let Some(project) = active_project_id(state) else {
-        return text(state.catalog.get("mimlys-card-close")).into();
-    };
-    let Some(card) = card_text(state, &project, task) else {
-        return modal_dialog_box_split(
+fn card_view<'a>(
+    state: &'a State,
+    task: &'a MimlysId,
+    focus: CardFocus,
+    note: &'a str,
+) -> Element<'a, Message> {
+    let catalog = &state.catalog;
+    let close_only = |state: &'a State| {
+        modal_dialog_box_split(
             state,
             vec![button_line(
                 state,
@@ -1893,9 +2623,20 @@ fn card_view<'a>(state: &'a State, task: &'a MimlysId, focus: usize) -> Element<
                 Some(Message::ModalDismiss),
             )],
             1,
-        );
+        )
     };
+    let Some(project) = active_project_id(state) else {
+        return close_only(state);
+    };
+    let Some(card) = card_text(state, &project, task) else {
+        return close_only(state);
+    };
+    let controls = card_controls(&card);
+    let focus = valid_focus(&controls, focus);
     let body_size = state.theme.font_size_body();
+    let status_size = state.theme.font_size_status();
+
+    // The body scrolls: the card as mimlys wrote it, then the commands for a terminal of one's own.
     let mut lines: Vec<Element<'_, Message>> = vec![
         text(card.title.clone())
             .size(state.theme.font_size_heading())
@@ -1919,24 +2660,94 @@ fn card_view<'a>(state: &'a State, task: &'a MimlysId, focus: usize) -> Element<
         );
         lines.push(button_line(
             state,
-            focus == index,
-            state.catalog.get("mimlys-card-copy"),
+            focus == CardFocus::Copy(index),
+            catalog.get("mimlys-card-copy"),
             command
                 .copy()
                 .is_some()
                 .then_some(Message::MimlysCopyPressed(index)),
         ));
     }
-    lines.push(
-        text(state.catalog.get("mimlys-card-hint-read-only"))
-            .size(state.theme.font_size_status())
+
+    // The footer is pinned: the note, what was said about the last decision, the three buttons, the
+    // hint and *Cancel*/*Close* stay in view however far the body is scrolled.
+    let mut footer: Vec<Element<'_, Message>> = Vec::new();
+    if card.decidable {
+        let problem = note_problem(note);
+        footer.push(
+            text(format!(
+                "{}{}",
+                focus_marker(focus == CardFocus::Note),
+                catalog.get("mimlys-card-note-label")
+            ))
+            .size(body_size)
             .into(),
+        );
+        let mut field = goal_field_lines(note);
+        if focus != CardFocus::Note
+            && let Some(last) = field.last_mut()
+        {
+            // No caret where the next character does not go.
+            last.pop();
+        }
+        footer.push(text(field.join("\n")).size(body_size).into());
+        footer.push(
+            text(catalog.get_with_args(
+                "mimlys-card-note-count",
+                &CatalogArgs::new().number("count", code_points(note) as u64),
+            ))
+            .size(status_size)
+            .into(),
+        );
+        if problem == Some(NoteProblem::TooLong) {
+            footer.push(
+                text(catalog.get("mimlys-card-note-too-long"))
+                    .size(body_size)
+                    .into(),
+            );
+        }
+    }
+    for line in &card.decision_lines {
+        footer.push(text(line.clone()).size(body_size).into());
+    }
+    if card.decidable {
+        let approval = decision_enabled(state, &project, task, note);
+        for (decision, label) in [
+            (Decision::Approve, "mimlys-card-approve"),
+            (Decision::Reject, "mimlys-card-reject"),
+            (Decision::RejectAndHalt, "mimlys-card-reject-halt"),
+        ] {
+            footer.push(button_line(
+                state,
+                focus == CardFocus::Decide(decision),
+                catalog.get(label),
+                // The id the button is drawn for travels with the click.
+                approval
+                    .clone()
+                    .map(|approval| Message::MimlysDecisionPressed(decision, approval)),
+            ));
+        }
+    }
+    footer.push(
+        text(catalog.get(if card.decidable {
+            "mimlys-card-hint"
+        } else {
+            "mimlys-card-hint-read-only"
+        }))
+        .size(status_size)
+        .into(),
     );
-    lines.push(button_line(
+    footer.push(button_line(
         state,
-        focus >= card.commands.len(),
-        state.catalog.get("mimlys-card-close"),
+        focus == CardFocus::Close,
+        catalog.get(if card.decidable {
+            "mimlys-card-cancel"
+        } else {
+            "mimlys-card-close"
+        }),
         Some(Message::ModalDismiss),
     ));
-    modal_dialog_box_split(state, lines, 2)
+    let footer_len = footer.len();
+    lines.extend(footer);
+    modal_dialog_box_split(state, lines, footer_len)
 }

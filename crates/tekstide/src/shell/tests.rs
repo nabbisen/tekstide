@@ -29078,6 +29078,8 @@ struct MimlysFake {
     daemon: std::sync::Mutex<String>,
     status: std::sync::Mutex<String>,
     show: std::sync::Mutex<String>,
+    /// What a decision is answered with: an exit code and a body, or a failure to run.
+    decide: std::sync::Mutex<Result<(i32, String), tekstide_core::mimlys::runner::RunError>>,
     root: String,
 }
 
@@ -29096,6 +29098,17 @@ impl tekstide_core::mimlys::runner::Mimlys for MimlysFake {
             Invocation::RunDetached { .. } => MIMLYS_RUN.replace(MIMLYS_FIXTURES_ROOT, &self.root),
             Invocation::Events { .. } => MIMLYS_EVENTS.to_owned(),
             Invocation::TaskShow(_) => self.show.lock().unwrap().clone(),
+            Invocation::Decide { .. } => {
+                return self
+                    .decide
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .map(|(exit_code, body)| Completed {
+                        exit_code: Some(exit_code),
+                        stdout: body.into_bytes(),
+                    });
+            }
         };
         Ok(Completed {
             exit_code: Some(0),
@@ -29159,6 +29172,7 @@ fn mimlys_state_at(
         show: std::sync::Mutex::new(
             MIMLYS_TASK_SHOW.replace(MIMLYS_FIXTURES_ROOT, &root.display().to_string()),
         ),
+        decide: std::sync::Mutex::new(Ok((0, MIMLYS_TASK_SHOW.to_owned()))),
         root: root.display().to_string(),
     });
     let given = fake.clone();
@@ -29394,7 +29408,10 @@ fn a_started_task_is_listed_followed_and_its_card_opens_only_from_the_surface() 
     let _ = super::update(&mut state, Message::MimlysRowPressed(0));
     assert!(matches!(
         mimlys_modal(&state),
-        super::mimlys::MimlysModal::Card { focus: 0, .. }
+        super::mimlys::MimlysModal::Card {
+            focus: super::mimlys::CardFocus::Note,
+            ..
+        }
     ));
     let card = super::mimlys::card_text(&state, &project, &tasks_id(&state, &project)).unwrap();
     let all: String = card
@@ -29435,7 +29452,7 @@ fn a_request_asked_again_replaces_the_card_and_moves_focus_to_its_first_control(
     if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
         && let super::mimlys::MimlysModal::Card { focus, .. } = modal.as_mut()
     {
-        *focus = 1;
+        *focus = super::mimlys::CardFocus::Copy(1);
     }
     // mimlys asks again, with a new approval id.
     let again = fake
@@ -29454,7 +29471,10 @@ fn a_request_asked_again_replaces_the_card_and_moves_focus_to_its_first_control(
     assert!(
         matches!(
             mimlys_modal(&state),
-            super::mimlys::MimlysModal::Card { focus: 0, .. }
+            super::mimlys::MimlysModal::Card {
+                focus: super::mimlys::CardFocus::Copy(0),
+                ..
+            }
         ),
         "focus is back on the first control"
     );
@@ -29472,14 +29492,17 @@ fn a_request_asked_again_replaces_the_card_and_moves_focus_to_its_first_control(
     if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
         && let super::mimlys::MimlysModal::Card { focus, .. } = modal.as_mut()
     {
-        *focus = 1;
+        *focus = super::mimlys::CardFocus::Copy(1);
     }
     let done = super::mimlys::run_poll(&*runner, project.clone(), tasks_id(&state, &project), 0);
     super::mimlys::poll_finished(&mut state, Some(done));
     assert!(
         matches!(
             mimlys_modal(&state),
-            super::mimlys::MimlysModal::Card { focus: 1, .. }
+            super::mimlys::MimlysModal::Card {
+                focus: super::mimlys::CardFocus::Copy(1),
+                ..
+            }
         ),
         "a later poll must not move focus again"
     );
@@ -29885,4 +29908,706 @@ fn a_task_row_gives_its_goal_its_state_and_its_wait_a_line_each() {
         "waiting_user"
     );
     assert_eq!(lines[2], "waits for your approval");
+}
+
+// ---------------------------------------------------------------------------------------------
+// RFC-082 slice A, Part 2 (review 773): answering from the card
+// ---------------------------------------------------------------------------------------------
+
+use super::mimlys::CardFocus;
+use tekstide_core::mimlys::decision::Decision;
+
+const MIMLYS_ERROR_STATE: &str =
+    include_str!("../../../tekstide-core/src/mimlys/fixtures/error-state.json");
+
+/// A trusted project whose started task waits for approval, with its card open: focus on the note.
+fn mimlys_card_open(
+    label: &str,
+) -> (
+    State,
+    tekstide_core::project::ProjectId,
+    std::sync::Arc<MimlysFake>,
+    PathBuf,
+) {
+    let (mut state, project, fake, config) = mimlys_state(label, true);
+    mimlys_open_start_dialog(&mut state, &project);
+    let _ = super::update(&mut state, Message::ModalDismiss);
+    mimlys_start_a_task(&mut state, &project, &fake);
+    let _ = super::update(&mut state, Message::MimlysRowPressed(0));
+    (state, project, fake, config)
+}
+
+/// Presses a decision button the way the keyboard does (focus on it, `Enter`), with every thread of
+/// it run here: the daemon read, the `authorized` row, the decision, the closing row. `false` when
+/// nothing was sent.
+fn mimlys_decide(state: &mut State, decision: Decision) -> bool {
+    set_card_focus(state, CardFocus::Decide(decision));
+    let Some(plan) = super::mimlys::plan_decision(state, decision, None) else {
+        return false;
+    };
+    let checked = super::mimlys::run_decision_daemon_check(plan);
+    let Some(plan) = super::mimlys::prepare_decision(state, Some(checked)) else {
+        return false;
+    };
+    let done = super::mimlys::run_decision(plan);
+    super::mimlys::decision_finished(state, Some(done));
+    true
+}
+
+fn set_card_focus(state: &mut State, to: CardFocus) {
+    if let Some(ModalContent::Mimlys(modal)) = state.modal.as_mut()
+        && let super::mimlys::MimlysModal::Card { focus, .. } = modal.as_mut()
+    {
+        *focus = to;
+    }
+}
+
+fn type_note(state: &mut State, text: &str) {
+    set_card_focus(state, CardFocus::Note);
+    let _ = super::update(state, Message::MimlysText(text.to_owned()));
+}
+
+fn card_note(state: &State) -> String {
+    match mimlys_modal(state) {
+        super::mimlys::MimlysModal::Card { note, .. } => note.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn card_focus(state: &State) -> CardFocus {
+    match mimlys_modal(state) {
+        super::mimlys::MimlysModal::Card { focus, .. } => *focus,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The decision commands the fake was given, as `argv` text.
+fn decisions_sent(fake: &MimlysFake) -> Vec<String> {
+    fake.seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|seen| seen.starts_with("--json approve") || seen.starts_with("--json reject"))
+        .cloned()
+        .collect()
+}
+
+/// The mimlys decision rows of the real audit store, oldest first.
+fn mimlys_decision_rows(state: &State) -> Vec<tekstide_core::audit::DurableAuditRecordV1> {
+    let store = open_real_audit_store(&state.app_shell).expect("the real audit store must open");
+    let mut rows: Vec<_> = store
+        .query(&tekstide_core::audit::AuditQuery::latest(50))
+        .expect("the store is read")
+        .records
+        .into_iter()
+        .map(|sequenced| sequenced.record)
+        .filter(|record| {
+            record.family == tekstide_core::audit::AuditEventFamily::Mimlys
+                && record.action_kind != tekstide_core::audit::AuditActionKind::MimlysTaskStart
+        })
+        .collect();
+    rows.reverse();
+    rows
+}
+
+fn card_lines(state: &State, project: &tekstide_core::project::ProjectId) -> Vec<String> {
+    let card = super::mimlys::card_text(state, project, &tasks_id(state, project)).unwrap();
+    let mut lines: Vec<String> = card
+        .body
+        .iter()
+        .map(|line| line.text().to_owned())
+        .collect();
+    lines.extend(card.decision_lines);
+    // Untrusted spans are wrapped in bidi isolates; the tests read the words.
+    lines
+        .into_iter()
+        .map(|line| line.replace(['\u{2068}', '\u{2069}'], ""))
+        .collect()
+}
+
+#[test]
+fn a_trusted_card_has_the_note_and_three_buttons_and_focus_starts_on_the_note() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (state, project, _fake, _c) = mimlys_card_open("mimlys-p2-open");
+    assert_eq!(card_focus(&state), CardFocus::Note, "never on a decision");
+    let task = tasks_id(&state, &project);
+    let card = super::mimlys::card_text(&state, &project, &task).unwrap();
+    assert!(card.decidable);
+    // Part 1's commands stay, under the terminal heading.
+    assert_eq!(card.commands.len(), 2);
+    assert_eq!(
+        card.answer_intro.as_deref(),
+        Some(state.catalog.get("mimlys-card-terminal-heading").as_str())
+    );
+    // The buttons are on for this request, with an empty note.
+    assert_eq!(
+        super::mimlys::decision_enabled(&state, &project, &task, ""),
+        Some(tekstide_core::mimlys::MimlysId::parse(MIMLYS_FIXTURE_APPROVAL).unwrap())
+    );
+}
+
+#[test]
+fn tab_reaches_every_control_in_the_order_they_are_drawn() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, _project, _fake, _c) = mimlys_card_open("mimlys-p2-tab");
+    let mut seen = vec![card_focus(&state)];
+    for _ in 0..7 {
+        let _ = super::update(&mut state, Message::ModalFocusNext);
+        seen.push(card_focus(&state));
+    }
+    assert_eq!(
+        seen,
+        vec![
+            CardFocus::Note,
+            CardFocus::Decide(Decision::Approve),
+            CardFocus::Decide(Decision::Reject),
+            CardFocus::Decide(Decision::RejectAndHalt),
+            CardFocus::Close,
+            CardFocus::Copy(0),
+            CardFocus::Copy(1),
+            CardFocus::Note,
+        ]
+    );
+    let _ = super::update(&mut state, Message::ModalFocusPrevious);
+    assert_eq!(card_focus(&state), CardFocus::Copy(1));
+}
+
+#[test]
+fn a_note_over_500_code_points_turns_every_button_off_and_is_never_cut() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-note-limit");
+    let task = tasks_id(&state, &project);
+    // 500 four-byte code points are accepted.
+    type_note(&mut state, &"\u{1F600}".repeat(500));
+    assert!(super::mimlys::decision_enabled(&state, &project, &task, &card_note(&state)).is_some());
+    // One more, and every button is off; nothing is cut.
+    type_note(&mut state, "\u{1F600}");
+    assert_eq!(card_note(&state).chars().count(), 501);
+    assert_eq!(
+        super::mimlys::decision_enabled(&state, &project, &task, &card_note(&state)),
+        None
+    );
+    for decision in [Decision::Approve, Decision::Reject, Decision::RejectAndHalt] {
+        assert!(!mimlys_decide(&mut state, decision), "{decision:?}");
+    }
+    assert!(decisions_sent(&fake).is_empty());
+    assert!(mimlys_decision_rows(&state).is_empty(), "nothing recorded");
+    // 250 pairs of `e` + U+0301, and one `e` more: 501 code points though 251 clusters.
+    let _ = super::update(&mut state, Message::ModalDismiss);
+    let _ = super::update(&mut state, Message::MimlysRowPressed(0));
+    type_note(&mut state, &format!("{}e", "e\u{301}".repeat(250)));
+    assert_eq!(
+        super::mimlys::decision_enabled(&state, &project, &task, &card_note(&state)),
+        None
+    );
+    // Backspace removes one code point: back to 500, on again.
+    let _ = super::update(&mut state, Message::MimlysBackspace);
+    assert!(super::mimlys::decision_enabled(&state, &project, &task, &card_note(&state)).is_some());
+}
+
+#[test]
+fn typing_in_the_note_drops_a_nul_and_keeps_line_breaks_and_enter_decides_nothing() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, _project, fake, _c) = mimlys_card_open("mimlys-p2-typing");
+    let _ = super::update(&mut state, Message::MimlysText("a\0b\r\nc".to_owned()));
+    assert_eq!(card_note(&state), "ab\nc");
+    // Enter with focus on the note: nothing is sent, and the card stays.
+    let task = super::update(&mut state, Message::ModalActivate);
+    assert_eq!(task.units(), 0);
+    assert!(decisions_sent(&fake).is_empty());
+    assert_eq!(card_focus(&state), CardFocus::Note);
+    // Text typed while focus is on a button goes nowhere.
+    set_card_focus(&mut state, CardFocus::Decide(Decision::Approve));
+    let _ = super::update(&mut state, Message::MimlysText("zzz".to_owned()));
+    assert_eq!(card_note(&state), "ab\nc");
+}
+
+#[test]
+fn the_key_map_takes_text_only_while_focus_is_on_the_note() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, _project, _fake, _c) = mimlys_card_open("mimlys-p2-keymap");
+    assert!(super::mimlys::modal_takes_text(&state));
+    set_card_focus(&mut state, CardFocus::Decide(Decision::Approve));
+    assert!(
+        !super::mimlys::modal_takes_text(&state),
+        "on a button the ordinary modal map applies"
+    );
+}
+
+#[test]
+fn escape_cancels_and_decides_nothing_whatever_was_typed() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, _project, fake, _c) = mimlys_card_open("mimlys-p2-escape");
+    type_note(&mut state, "I would approve this");
+    let _ = super::update(&mut state, Message::ModalDismiss);
+    assert!(state.modal.is_none());
+    assert!(decisions_sent(&fake).is_empty());
+    assert!(mimlys_decision_rows(&state).is_empty());
+}
+
+#[test]
+fn approve_sends_the_decision_and_writes_authorized_then_applied() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-approve");
+    assert!(mimlys_decide(&mut state, Decision::Approve));
+    assert_eq!(
+        decisions_sent(&fake),
+        vec![format!(
+            "--json approve {MIMLYS_FIXTURE_TASK} --approval={MIMLYS_FIXTURE_APPROVAL}"
+        )]
+    );
+    let lines = card_lines(&state, &project);
+    assert!(
+        lines.iter().any(|line| line.starts_with("Approved.")),
+        "{lines:?}"
+    );
+    let rows = mimlys_decision_rows(&state);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0].outcome,
+        tekstide_core::audit::AuditOutcome::Authorized
+    );
+    assert_eq!(rows[1].outcome, tekstide_core::audit::AuditOutcome::Applied);
+    for row in &rows {
+        assert_eq!(
+            row.action_kind,
+            tekstide_core::audit::AuditActionKind::MimlysApprove
+        );
+        assert_eq!(row.operation_id, rows[0].operation_id);
+        assert_eq!(
+            row.subject_ref.as_ref().map(|r| r.as_str().to_owned()),
+            Some(format!("{MIMLYS_FIXTURE_TASK}:{MIMLYS_FIXTURE_APPROVAL}"))
+        );
+        assert_eq!(row.risk_level, None);
+    }
+    assert!(!state.mimlys.deciding());
+}
+
+#[test]
+fn the_argv_of_each_button_and_a_note_that_looks_like_an_option() {
+    let ids = format!("{MIMLYS_FIXTURE_TASK} --approval={MIMLYS_FIXTURE_APPROVAL}");
+    // One request is answered once: each case is a card of its own.
+    let cases = [
+        (Decision::Approve, None, format!("--json approve {ids}")),
+        (Decision::Reject, None, format!("--json reject {ids}")),
+        (
+            Decision::RejectAndHalt,
+            None,
+            format!("--json reject {ids} --halt"),
+        ),
+        // A note of `--halt` on approve is `--note=--halt`: one argument, and nothing halts.
+        (
+            Decision::Approve,
+            Some("--halt"),
+            format!("--json approve {ids} --note=--halt"),
+        ),
+        (
+            Decision::Reject,
+            Some("not now\nlater"),
+            format!("--json reject {ids} --note=not now\nlater"),
+        ),
+    ];
+    for (index, (decision, note, argv)) in cases.into_iter().enumerate() {
+        let _state_dir = temp_audit_state_dir("mimlys-audit");
+        let _audit_dir = test_audit_state_dir(&_state_dir);
+        let (mut state, _project, fake, _c) = mimlys_card_open(&format!("mimlys-p2-argv-{index}"));
+        if let Some(note) = note {
+            type_note(&mut state, note);
+        }
+        assert!(mimlys_decide(&mut state, decision), "{decision:?}");
+        assert_eq!(decisions_sent(&fake), vec![argv]);
+        let rows = mimlys_decision_rows(&state);
+        assert_eq!(rows.len(), 2);
+        let expected = match decision {
+            Decision::Approve => tekstide_core::audit::AuditActionKind::MimlysApprove,
+            Decision::Reject => tekstide_core::audit::AuditActionKind::MimlysReject,
+            Decision::RejectAndHalt => tekstide_core::audit::AuditActionKind::MimlysRejectAndHalt,
+        };
+        assert!(rows.iter().all(|row| row.action_kind == expected));
+    }
+}
+
+#[test]
+fn every_closing_outcome_writes_its_row_and_shows_its_line() {
+    use tekstide_core::audit::{AuditOutcome, AuditReasonCode};
+    use tekstide_core::mimlys::runner::RunError;
+    struct Case {
+        label: &'static str,
+        answer: Result<(i32, String), RunError>,
+        outcome: AuditOutcome,
+        reason: Option<AuditReasonCode>,
+        line: &'static str,
+    }
+    let cases = [
+        Case {
+            label: "applied",
+            answer: Ok((0, MIMLYS_TASK_SHOW.to_owned())),
+            outcome: AuditOutcome::Applied,
+            reason: None,
+            line: "Approved. mimlys has your answer.",
+        },
+        Case {
+            label: "elsewhere",
+            answer: Ok((1, MIMLYS_ERROR_STATE.to_owned())),
+            outcome: AuditOutcome::Blocked,
+            reason: Some(AuditReasonCode::DecidedElsewhere),
+            line: "This request was answered elsewhere",
+        },
+        Case {
+            label: "refused",
+            answer: Ok((
+                1,
+                r#"{"error":{"detail":{},"kind":"denied","message":"denied: not today"}}"#
+                    .to_owned(),
+            )),
+            outcome: AuditOutcome::Failed,
+            reason: Some(AuditReasonCode::RuntimeFailure),
+            line: "mimlys refused:",
+        },
+        Case {
+            label: "deadline",
+            answer: Err(RunError::TimedOut { seconds: 10 }),
+            outcome: AuditOutcome::Failed,
+            reason: Some(AuditReasonCode::OutcomeUnknown),
+            line: "mimlys did not answer in time",
+        },
+        Case {
+            label: "unreadable",
+            answer: Ok((0, "not json".to_owned())),
+            outcome: AuditOutcome::Failed,
+            reason: Some(AuditReasonCode::OutcomeUnknown),
+            line: "mimlys did not answer in time",
+        },
+        Case {
+            label: "unwaitable",
+            answer: Err(RunError::Unwaitable),
+            outcome: AuditOutcome::Failed,
+            reason: Some(AuditReasonCode::OutcomeUnknown),
+            line: "mimlys did not answer in time",
+        },
+        Case {
+            label: "cannot-run",
+            answer: Err(RunError::CannotRun),
+            outcome: AuditOutcome::Failed,
+            reason: Some(AuditReasonCode::RuntimeFailure),
+            line: "Couldn't run mimlys",
+        },
+    ];
+    for case in cases {
+        let _state_dir = temp_audit_state_dir("mimlys-audit");
+        let _audit_dir = test_audit_state_dir(&_state_dir);
+        let (mut state, project, fake, _c) =
+            mimlys_card_open(&format!("mimlys-p2-outcome-{}", case.label));
+        *fake.decide.lock().unwrap() = case.answer;
+        assert!(
+            mimlys_decide(&mut state, Decision::Approve),
+            "{}",
+            case.label
+        );
+        let rows = mimlys_decision_rows(&state);
+        assert_eq!(
+            rows.len(),
+            2,
+            "{}: authorized, then one closing row",
+            case.label
+        );
+        assert_eq!(rows[0].outcome, AuditOutcome::Authorized);
+        assert_eq!(rows[1].outcome, case.outcome, "{}", case.label);
+        assert_eq!(rows[1].reason_code, case.reason, "{}", case.label);
+        let lines = card_lines(&state, &project).join("\n");
+        assert!(lines.contains(case.line), "{}: {lines}", case.label);
+        assert!(!state.mimlys.deciding(), "{}", case.label);
+    }
+}
+
+#[test]
+fn decided_elsewhere_reads_the_task_again_and_shows_the_new_card_with_focus_on_the_note() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-elsewhere");
+    // A grant from a second process: mimlys asks again, under a new id, and refuses the old one.
+    let replaced = fake
+        .show
+        .lock()
+        .unwrap()
+        .replace(MIMLYS_FIXTURE_APPROVAL, MIMLYS_ASKED_AGAIN_APPROVAL);
+    *fake.show.lock().unwrap() = replaced;
+    *fake.decide.lock().unwrap() = Ok((1, MIMLYS_ERROR_STATE.to_owned()));
+    type_note(&mut state, "go ahead");
+    assert!(mimlys_decide(&mut state, Decision::Approve));
+    // The OLD id was sent: it is the one on screen when the button was pressed.
+    assert!(decisions_sent(&fake)[0].contains(MIMLYS_FIXTURE_APPROVAL));
+    let lines = card_lines(&state, &project).join("\n");
+    assert!(
+        lines.contains("answered elsewhere, or asked again"),
+        "{lines}"
+    );
+    assert!(
+        lines.contains(MIMLYS_ASKED_AGAIN_APPROVAL),
+        "the new card is shown: {lines}"
+    );
+    assert_eq!(card_focus(&state), CardFocus::Note);
+    // The buttons are on again, for the NEW request.
+    let task = tasks_id(&state, &project);
+    assert_eq!(
+        super::mimlys::decision_enabled(&state, &project, &task, ""),
+        Some(tekstide_core::mimlys::MimlysId::parse(MIMLYS_ASKED_AGAIN_APPROVAL).unwrap())
+    );
+}
+
+#[test]
+fn a_request_replaced_after_the_card_opened_is_answered_with_the_id_on_screen_and_a_stale_click_is_refused()
+ {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-stale");
+    // mimlys asks again while the card is open.
+    let replaced = fake
+        .show
+        .lock()
+        .unwrap()
+        .replace(MIMLYS_FIXTURE_APPROVAL, MIMLYS_ASKED_AGAIN_APPROVAL);
+    *fake.show.lock().unwrap() = replaced;
+    let runner = state.mimlys.runner().expect("a runner");
+    let done = super::mimlys::run_poll(&*runner, project.clone(), tasks_id(&state, &project), 0);
+    super::mimlys::poll_finished(&mut state, Some(done));
+    assert_eq!(
+        card_focus(&state),
+        CardFocus::Note,
+        "focus went back to the note"
+    );
+
+    // A click drawn for the OLD card lands on the new one: nothing is sent.
+    let old = tekstide_core::mimlys::MimlysId::parse(MIMLYS_FIXTURE_APPROVAL).unwrap();
+    let task = super::update(
+        &mut state,
+        Message::MimlysDecisionPressed(Decision::Approve, old),
+    );
+    assert_eq!(task.units(), 0);
+    assert!(
+        decisions_sent(&fake).is_empty(),
+        "a stale click sends nothing"
+    );
+
+    // The keyboard decision is for the request on screen now, not the one the dialog opened on.
+    assert!(mimlys_decide(&mut state, Decision::Approve));
+    let sent = decisions_sent(&fake);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains(MIMLYS_ASKED_AGAIN_APPROVAL), "{sent:?}");
+    assert!(!sent[0].contains(MIMLYS_FIXTURE_APPROVAL), "{sent:?}");
+}
+
+#[test]
+fn only_one_decision_is_in_flight_and_the_buttons_are_off_while_it_is() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-one");
+    let task = tasks_id(&state, &project);
+    set_card_focus(&mut state, CardFocus::Decide(Decision::Approve));
+    // Enter on the focused button starts a thread.
+    let started = super::update(&mut state, Message::ModalActivate);
+    assert_eq!(started.units(), 1, "the daemon is read on a thread");
+    assert!(state.mimlys.deciding());
+    let lines = card_lines(&state, &project).join("\n");
+    assert!(lines.contains("Sending your answer to mimlys"), "{lines}");
+    assert_eq!(
+        super::mimlys::decision_enabled(&state, &project, &task, ""),
+        None,
+        "every button is off while one is sent"
+    );
+    // A second press, by keyboard or click, starts nothing.
+    set_card_focus(&mut state, CardFocus::Decide(Decision::Reject));
+    let again = super::update(&mut state, Message::ModalActivate);
+    assert_eq!(again.units(), 0);
+    let click = super::update(
+        &mut state,
+        Message::MimlysDecisionPressed(
+            Decision::RejectAndHalt,
+            tekstide_core::mimlys::MimlysId::parse(MIMLYS_FIXTURE_APPROVAL).unwrap(),
+        ),
+    );
+    assert_eq!(click.units(), 0);
+    assert!(
+        decisions_sent(&fake).is_empty(),
+        "nothing was sent by those"
+    );
+}
+
+#[test]
+fn an_approved_request_is_not_answered_twice_while_the_poll_has_not_shown_what_came_next() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-twice");
+    assert!(mimlys_decide(&mut state, Decision::Approve));
+    assert!(!mimlys_decide(&mut state, Decision::Approve));
+    assert_eq!(decisions_sent(&fake).len(), 1);
+    assert_eq!(mimlys_decision_rows(&state).len(), 2);
+    let task = tasks_id(&state, &project);
+    assert_eq!(
+        super::mimlys::decision_enabled(&state, &project, &task, ""),
+        None
+    );
+}
+
+#[test]
+fn no_daemon_sends_nothing_records_nothing_and_says_so_on_the_card() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-no-daemon");
+    *fake.daemon.lock().unwrap() = "{\"daemon\":{\"running\":false}}".to_owned();
+    assert!(!mimlys_decide(&mut state, Decision::Approve));
+    assert!(decisions_sent(&fake).is_empty());
+    assert!(mimlys_decision_rows(&state).is_empty(), "nothing recorded");
+    let lines = card_lines(&state, &project).join("\n");
+    assert!(lines.contains("daemon is not running"), "{lines}");
+    assert!(!state.mimlys.deciding());
+}
+
+#[test]
+fn a_daemon_started_in_between_is_said_after_a_decision() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-replaced");
+    // `daemon status` answers pid 100 before the decision and 200 after it.
+    set_card_focus(&mut state, CardFocus::Decide(Decision::Approve));
+    let plan = super::mimlys::plan_decision(&mut state, Decision::Approve, None).unwrap();
+    let checked = super::mimlys::run_decision_daemon_check(plan);
+    let plan = super::mimlys::prepare_decision(&mut state, Some(checked)).unwrap();
+    *fake.daemon.lock().unwrap() = "{\"daemon\":{\"running\":true,\"pid\":200}}".to_owned();
+    let done = super::mimlys::run_decision(plan);
+    super::mimlys::decision_finished(&mut state, Some(done));
+    let lines = card_lines(&state, &project).join("\n");
+    assert!(lines.contains("started a new daemon (process"), "{lines}");
+    assert!(lines.contains("200"), "{lines}");
+}
+
+#[test]
+fn an_authorized_row_that_cannot_be_written_sends_nothing_as_command_approval_does() {
+    let state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-unrecorded");
+    // The store cannot be opened: the state directory is replaced by a plain file.
+    let _ = std::fs::remove_dir_all(&state_dir);
+    std::fs::write(&state_dir, b"not a directory").unwrap();
+    assert!(!mimlys_decide(&mut state, Decision::Approve));
+    assert!(decisions_sent(&fake).is_empty(), "nothing was sent");
+    let lines = card_lines(&state, &project).join("\n");
+    assert!(lines.contains("could not write its record"), "{lines}");
+    assert!(!state.mimlys.deciding());
+    // The request is as it was: still waiting, and the buttons are on again.
+    let task = tasks_id(&state, &project);
+    assert!(super::mimlys::decision_enabled(&state, &project, &task, "").is_some());
+}
+
+#[test]
+fn a_restricted_project_has_no_buttons_and_says_why() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-restricted");
+    // Trust is withdrawn while the card is open.
+    tekstide_core::audit::revoke_project_trust_without_a_store(
+        state.app_shell.state_mut().project_mut(&project).unwrap(),
+    );
+    let task = tasks_id(&state, &project);
+    let card = super::mimlys::card_text(&state, &project, &task).unwrap();
+    assert!(!card.decidable, "no buttons");
+    assert_eq!(
+        card.answer_intro.as_deref(),
+        Some(state.catalog.get("mimlys-card-untrusted").as_str()),
+        "the untrusted line and the commands show instead"
+    );
+    assert_eq!(card.commands.len(), 2);
+    assert_eq!(
+        super::mimlys::decision_enabled(&state, &project, &task, ""),
+        None
+    );
+    // Pressing what is no longer there sends nothing and says so.
+    assert!(!mimlys_decide(&mut state, Decision::Approve));
+    assert!(decisions_sent(&fake).is_empty());
+    assert!(mimlys_decision_rows(&state).is_empty());
+}
+
+#[test]
+fn trust_withdrawn_between_the_two_halves_sends_nothing_and_writes_nothing() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-recheck-trust");
+    set_card_focus(&mut state, CardFocus::Decide(Decision::Approve));
+    let plan = super::mimlys::plan_decision(&mut state, Decision::Approve, None).unwrap();
+    let checked = super::mimlys::run_decision_daemon_check(plan);
+    tekstide_core::audit::revoke_project_trust_without_a_store(
+        state.app_shell.state_mut().project_mut(&project).unwrap(),
+    );
+    assert!(super::mimlys::prepare_decision(&mut state, Some(checked)).is_none());
+    assert!(decisions_sent(&fake).is_empty());
+    assert!(mimlys_decision_rows(&state).is_empty());
+    let lines = card_lines(&state, &project).join("\n");
+    assert!(lines.contains("isn't trusted"), "{lines}");
+    assert!(!state.mimlys.deciding());
+}
+
+#[test]
+fn a_configuration_changed_between_the_two_halves_sends_nothing_and_writes_nothing() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, config_home) = mimlys_card_open("mimlys-p2-recheck-cfg");
+    set_card_focus(&mut state, CardFocus::Decide(Decision::Approve));
+    let plan = super::mimlys::plan_decision(&mut state, Decision::Approve, None).unwrap();
+    let checked = super::mimlys::run_decision_daemon_check(plan);
+    // A reload cannot be pressed under a dialog: the dialog is put aside and back.
+    let modal = state.modal.take();
+    rewrite_config(&config_home, "");
+    press_reload_configuration(&mut state);
+    state.modal = modal;
+    assert!(super::mimlys::prepare_decision(&mut state, Some(checked)).is_none());
+    assert!(decisions_sent(&fake).is_empty());
+    assert!(mimlys_decision_rows(&state).is_empty());
+    let _ = project;
+    assert!(!state.mimlys.deciding());
+}
+
+#[test]
+fn a_decision_on_a_thread_when_the_card_is_closed_still_closes_its_row() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, _project, fake, _c) = mimlys_card_open("mimlys-p2-closed-meanwhile");
+    set_card_focus(&mut state, CardFocus::Decide(Decision::Reject));
+    let plan = super::mimlys::plan_decision(&mut state, Decision::Reject, None).unwrap();
+    let checked = super::mimlys::run_decision_daemon_check(plan);
+    let plan = super::mimlys::prepare_decision(&mut state, Some(checked)).unwrap();
+    // Escape: the dialog closes, the decision goes on.
+    let _ = super::update(&mut state, Message::ModalDismiss);
+    let done = super::mimlys::run_decision(plan);
+    super::mimlys::decision_finished(&mut state, Some(done));
+    assert_eq!(decisions_sent(&fake).len(), 1);
+    let rows = mimlys_decision_rows(&state);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].outcome, tekstide_core::audit::AuditOutcome::Applied);
+}
+
+#[test]
+fn a_plan_and_a_question_have_no_decision_buttons() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, fake, _c) = mimlys_state("mimlys-p2-plan", true);
+    mimlys_open_start_dialog(&mut state, &project);
+    let _ = super::update(&mut state, Message::ModalDismiss);
+    // A plan waits instead of a request.
+    let replaced = fake
+        .show
+        .lock()
+        .unwrap()
+        .replace("\"wait_kind\":\"approval\"", "\"wait_kind\":\"plan\"");
+    *fake.show.lock().unwrap() = replaced;
+    mimlys_start_a_task(&mut state, &project, &fake);
+    let task = tasks_id(&state, &project);
+    let card = super::mimlys::card_text(&state, &project, &task).unwrap();
+    assert!(!card.decidable);
 }
