@@ -73,7 +73,9 @@ pastes; while a field is open the number and letter keys are text, not shortcuts
 On the mimlys surface (`Ctrl+Alt+I`), `Tab` reaches every button, `Up`/`Down` move between the
 tasks, `Enter` opens the highlighted one, and `Escape` leaves the surface. In its *Start a task…*
 dialog, `Enter` starts, `Shift+Enter` adds a line to the goal, `Ctrl+V` pastes, `Tab`/`Shift+Tab`
-move focus, and `Escape` always cancels. A task's card takes the keys every dialog takes, below. See
+move focus, and `Escape` always cancels. On a task's card, `Tab`/`Shift+Tab` move through the
+*Copy* buttons, the note, **Approve**, **Reject**, **Reject and halt** and *Cancel*; focus starts on
+the note, where `Enter` decides nothing and `Shift+Enter` adds a line; `Escape` always cancels. See
 [mimlys tasks from Tekstide](./mimlys-tasks.md).
 
 With focus on the main area, typing edits the active document at the real cursor position;

@@ -447,8 +447,8 @@ decision does and does not record.
 
 ## mimlys
 
-`[mimlys]` names the [mimlys](./mimlys-tasks.md) program Tekstide runs to start, follow and show
-mimlys tasks. **Without the section, nothing of mimlys runs,** and the mimlys surface
+`[mimlys]` names the [mimlys](./mimlys-tasks.md) program Tekstide runs to start, follow, show and
+answer mimlys tasks. **Without the section, nothing of mimlys runs,** and the mimlys surface
 (`Ctrl+Alt+I`) says it is not set up.
 
 - **`command`** is required. An absolute path, or a bare name looked for only in

@@ -168,10 +168,19 @@ What it records, and what its schema makes impossible:
   count.
 - **mimlys tasks.** Each start of a [mimlys task](./mimlys-tasks.md) that reaches mimlys records
   the project, the task's id when a task was made, and the outcome: started, refused by mimlys, or
-  not known (the deadline passed, or the answer could not be read). **Never the goal, mimlys's
-  card, or anything mimlys printed.** **No risk level is recorded, and the table refuses one:**
-  Tekstide does not rate mimlys's actions. A start refused before anything was sent (no trust, no
-  daemon, an unsupported version) records nothing. mimlys keeps its own record of the task.
+  not known (the deadline passed, or the answer could not be read).
+- **Answers to mimlys.** Approving, rejecting, or rejecting and halting a mimlys request records a
+  row *Authorized* before the answer is sent, naming the project, the task and the request by their
+  ids, and which answer. A closing row follows: *Applied*; *Blocked*, decided elsewhere (someone
+  answered first, or mimlys asked again); or *Failed*, either refused or with the outcome not known.
+  - **An approval is never sent without its *Authorized* row.** A reject is: if that row cannot be
+    written, the reject is sent and no row exists for it.
+  - **An *Authorized* row with no closing row** means the answer was sent and its outcome was never
+    seen, for example because Tekstide ended in between.
+- For both: **never the goal, the note, mimlys's card, or anything mimlys printed.** **No risk
+  level is recorded, and the table refuses one:** Tekstide does not rate mimlys's actions.
+  Something refused before anything was sent (no trust, no daemon, an unsupported version) records
+  nothing. mimlys keeps its own record of the task.
 - **Configuration changes.** Confirming a configuration-defined AI CLI profile's first use, or a
   reload that weakens a security-relevant setting, records that a sensitive setting changed and
   in which direction — **never which setting or what value, and there is no field that could.**

@@ -4,23 +4,25 @@
 step against what you granted, runs the agent's code in a sandbox, and changes your files only
 when you approve a promotion.
 
-**Tekstide can start a mimlys task in a project, follow it, and show what it asks.** In this
-release it does not answer: each card shows the mimlys commands that answer it, with a *Copy*
-button, for you to run in a terminal of your own. Approving and rejecting from Tekstide is planned
-(RFC-082), and not built.
+**Tekstide can start a mimlys task in a project, follow it, show what it asks, and answer it:**
+approve, reject, or reject and halt, with a note for the model if you want one. A task that waits
+for a plan or a question is shown, with the mimlys commands that answer it; Tekstide does not
+answer those yet.
 
 This is one of two ways to use mimlys with Tekstide. The other runs mimlys's own prompt in a
 Tekstide terminal: see [mimlys in a Tekstide terminal](./mimlys-in-a-terminal.md).
 
-Everything on this page was measured with mimlys 0.16.0 on Linux. **On macOS it is not tested,**
-neither by hand nor in CI.
+Everything on this page was measured with mimlys 0.16.0 on Linux. CI runs Tekstide's mimlys tests
+against the real mimlys 0.16.0 and 0.17.0, on Linux. **On macOS, Tekstide has not been tried with a
+real mimlys,** neither by hand nor in CI.
 
 ## What Tekstide does, and what it does not
 
 **Tekstide does:**
 - start a task in a trusted project, after asking you once per session;
 - follow the tasks it started, and count those that wait for you;
-- show a request in full: mimlys's own card, every argument, and the model's reason.
+- show a request in full: mimlys's own card, every argument, and the model's reason;
+- send your answer to that request, in a trusted project, after recording it.
 
 **Tekstide does not:**
 - **start mimlys's daemon.** You start it, from a terminal of your own (see below).
@@ -120,7 +122,7 @@ The card shows, in order:
 3. **every argument, in full.** mimlys's card cuts a long value; this list does not;
 4. **the model's reason,** under its own heading. Neither mimlys nor Tekstide checked it;
 5. the line that Tekstide does not rate mimlys's actions;
-6. **the commands that answer it,** each with a *Copy* button:
+6. **the commands that answer it in a terminal of your own,** each with a *Copy* button:
 
    ```sh
    /home/you/.local/bin/mimlys approve <task> --approval <id>
@@ -131,14 +133,55 @@ The card shows, in order:
    character is quoted. **A command that holds a control character has no *Copy* button,** so the
    clipboard never holds two commands.
 
+Below the card, in a trusted project, are the note field and three buttons: **Approve**,
+**Reject** and **Reject and halt** (see *Answering*, next).
+
 **When mimlys asks again** (after a grant, for example), the card shows the new request with the
-line *mimlys asked again*, and focus goes back to its first control.
+line *mimlys asked again*, and focus goes back to the note field.
 
 A task that waits for **a plan** or **a question** is shown the same way, with the commands that
-answer it. Tekstide does not answer plans or questions yet.
+answer it. It has no buttons: Tekstide does not answer plans or questions yet.
 
-**Keys on the card:** `Tab`/`Shift+Tab` move focus, `Enter` activates, `Escape` closes, and
-`Page Up`/`Page Down` and `Home`/`End` scroll.
+**Keys on the card:** `Tab`/`Shift+Tab` move focus through the *Copy* buttons, the note, the three
+answers and *Cancel*; `Enter` activates the focused button; `Escape` always cancels, deciding
+nothing; `Page Up`/`Page Down` and `Home`/`End` scroll. In the note, `Enter` decides nothing,
+`Shift+Enter` adds a line, and `Ctrl+V` pastes.
+
+## Answering
+
+**Focus starts on the note field, never on an answer,** so a key already on its way cannot decide
+for you.
+
+- **The note** is optional, and goes to the model with your answer. It holds at most 500
+  characters as mimlys counts them: each code point is one, so a letter with a separate combining
+  accent counts as two. A counter shows how many. **Tekstide never shortens a note:** over 500, the
+  buttons do nothing, and a line says to shorten it.
+- **Approve** lets the action run, on mimlys's private copy. **Reject** refuses it, and the model
+  proposes again. **Reject and halt** refuses it and halts the task.
+
+**When you press one, Tekstide:**
+1. checks that mimlys's daemon is running. Without one, it sends nothing, records nothing, and says
+   so;
+2. **records your answer first,** in its audit store. **An approval is never sent unless that
+   record is written:** if it cannot be, the card says so and mimlys still waits. A reject is sent
+   even then, because refusing an action must never depend on a record;
+3. sends your answer **for the request on the card when you pressed.** One answer is sent at a
+   time, and while it is, a line says so and the buttons do nothing;
+4. says what came of it:
+   - *Approved.*, *Rejected.* or *Rejected, and the task halted.*, then *mimlys has your answer*;
+   - **answered elsewhere, or asked again:** your answer decided nothing, and the card shows what
+     the task waits for now. This happens when someone answered from a terminal first, or a grant
+     made mimlys ask again under a new id;
+   - **mimlys refused,** in its own words;
+   - **mimlys did not answer in time:** Tekstide does not know whether your answer was taken, and
+     the card shows what the task shows now. `mimlys task show` tells you more;
+5. checks the daemon again, and says so if a new one was started in between.
+
+**In a project that is not trusted, the card has no buttons.** It says why, and shows the commands
+to run in a terminal of your own, as above. Following goes on whatever the trust.
+
+**mimlys 0.16.0 does not show a note back,** in a task's events or in `task show`, and 0.17.0's
+notes add no field for it. So Tekstide cannot show you a note you sent.
 
 ## What Tekstide runs
 
@@ -163,9 +206,12 @@ records as having decided. **No `MIMLYS_` variable is passed,** and nothing else
 | `mimlys daemon status --json` | before and after each command that changes anything; it never starts a daemon |
 | `mimlys --json run --detach --scope <project> -- <goal>` | *Start* |
 | `mimlys events <task> --json --since <position>` | every 2 seconds, per followed task |
-| `mimlys task show <task> --json` | when a task has news |
+| `mimlys task show <task> --json` | when a task has news, and after an answer that decided nothing or whose outcome is not known |
+| `mimlys --json approve <task> --approval=<id> [--note=<text>]` | *Approve* |
+| `mimlys --json reject <task> --approval=<id> [--note=<text>] [--halt]` | *Reject*, and *Reject and halt* with `--halt` |
 
-- **The goal is one argument after `--`,** so whatever it says is never read as an option.
+- **The goal is one argument after `--`, and a note is one argument, `--note=<text>`,** so
+  whatever they say is never read as an option. A note of `--halt` is a note, not a halt.
 - `run` runs in the project's folder; the others run in `/`.
 - **Each command has a deadline,** 60 seconds for `run` and 10 for the others, and is stopped after
   it. Each answer is capped: 8 MiB for `task show`, 1 MiB for the others.
@@ -180,8 +226,14 @@ started from Tekstide go on, and that mimlys's own commands answer them.
 
 ## What the audit records
 
-Each start that reaches mimlys records one row in Tekstide's audit store: the project, the task id
+**A start** that reaches mimlys records one row in Tekstide's audit store: the project, the task id
 when a task was made, and the outcome: started, refused by mimlys, or not known (the deadline passed,
-or the answer could not be read). A start refused before anything was sent records nothing. It records **no goal, no card, and nothing mimlys printed,** and **no risk level**,
-because Tekstide did not rate the task. See
-[Local data and privacy](./local-data-and-privacy.md#the-audit-store).
+or the answer could not be read).
+
+**An answer** records a row before it is sent, naming the task, the request and which answer, and
+a closing row after: taken, decided elsewhere, refused, or not known. A reject whose first row
+could not be written is sent with no row at all.
+
+Nothing is recorded for what was refused before anything was sent. **No goal, no note, no card,
+and nothing mimlys printed** is ever recorded, and **no risk level**, because Tekstide did not rate
+mimlys's actions. See [Local data and privacy](./local-data-and-privacy.md#the-audit-store).

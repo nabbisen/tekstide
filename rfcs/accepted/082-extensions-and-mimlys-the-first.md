@@ -565,3 +565,24 @@ review 772 settled beyond the order:
    pid check.
 
 Found on the way, and on the open list: F15, F16, F17. Part 2 (review 773) is next.
+
+## Slice A, part 2 accepted 2026-12-30 (review 773)
+
+Built in `8277859c`, completed in round 2 by `4e72fac9`. From a trusted project's card, Tekstide
+approves, rejects, or rejects and halts a mimlys request, with an optional note. **Slice A is
+complete.** What review 773 settled beyond the order:
+
+1. **A reject is sent even when its `authorized` row cannot be written;** no closing row is then
+   attempted. **An approval is never sent without its row.** This is command approval's rule: a
+   record must never stop someone from refusing an action, and an unanswered request may expire
+   into a rejection anyway.
+2. **When an approval's row cannot be written, the card says so** (`mimlys-decision-not-recorded`).
+   Command approval says nothing in that case; that is U11 on the open list.
+3. **mimlys's `approval.decided` does not carry the note.** The order assumed it did; it does not
+   in 0.16.0, and 0.17.0 adds no field. The end-to-end test pins what is observable instead: a note
+   of `--halt` is one `--note=` argument, the approval is applied, and the task is not halted.
+4. **An exit 0 with an unreadable answer is `outcome_unknown`,** not `applied`.
+5. **mimlys 0.17.0** (2026-12-29) changes nothing its contract covers. CI's end-to-end job runs
+   both 0.16.0, the floor, and 0.17.0, each pinned by its SHA-256 and checked by its attestation.
+   Its two changes Tekstide meets, a panic's exit 101 with no error document and a client refusing
+   a daemon of another release, are already read honestly: as not known, and as mimlys's refusal.
