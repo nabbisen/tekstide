@@ -1,6 +1,6 @@
 ---
 title: "0.45.0 scoping"
-status: "**Proposed 2026-12-30,** awaiting the owner's authorisation. The owner decided on 2026-12-30 that `main` is released next, through the full release process (F14 on the open list)."
+status: "**Authorised by the owner on 2026-12-30 (D14),** with U12, F15 and U11 fixed before the freeze; titled *Themes and mimlys*. The three fixes are ordered as request 774 (`before-0-45-0-three-fixes-work-order.md`)."
 target_milestone: "M14"
 created: "2026-12-30"
 ---
@@ -94,3 +94,11 @@ release.
 1. **Authorise this scope,** with the three fixes before the freeze (recommended); or with U12
    only, F15 and U11 after the release.
 2. **Choose the release's title.** For example: *"0.45.0 - Themes and mimlys"*.
+
+## Decided 2026-12-30 (D14)
+
+- **Scope (1):** authorised, with all three fixes before the freeze: U12, F15 and U11. They are
+  ordered as request 774 (`before-0-45-0-three-fixes-work-order.md`). The commit that lands them is
+  the frozen commit.
+- **Title (2):** *"Themes and mimlys"*. It is the changelog heading, `## 0.45.0 - Themes and mimlys`;
+  the GitHub release's label stays the version.
