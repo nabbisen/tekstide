@@ -1286,16 +1286,23 @@ impl<'a> AuditCoordinator<'a> {
         self.append_observation(&record)
     }
 
-    /// RFC-082 slice A, Part 2: authorizes a decision on a mimlys request. **Required**, as
-    /// [`Self::authorize_command_decision`] is: if this returns `Err`, the caller must not send the
-    /// decision. `request` is `<task id>:<approval id>`, the full ids. The row carries no risk
-    /// level (Tekstide did not rate mimlys's action) and no approval id (those are Tekstide's own).
+    /// RFC-082 slice A, Part 2: authorizes a decision on a mimlys request. `request` is
+    /// `<task id>:<approval id>`, the full ids. The row carries no risk level (Tekstide did not
+    /// rate mimlys's action) and no approval id (those are Tekstide's own).
+    ///
+    /// **An approval is held to its row, as command approval's is**
+    /// ([`Self::authorize_command_decision`]): `Err` means the row could not be written and the
+    /// caller must not send the decision. **A reject, or a reject and halt, is not**, as command
+    /// approval's reject is not ([`Self::record_command_reject`]): a record that cannot be written
+    /// must never stop someone from refusing an action. Its row is best-effort, and `Ok(None)` says
+    /// none was written: the caller sends the decision and attempts no closing row, which would
+    /// have no `authorized` row to close. (Review 773, round 2, item 1.)
     pub fn authorize_mimlys_decision(
         &mut self,
         project_id: ProjectId,
         kind: MimlysDecisionKind,
         request: AuditReference,
-    ) -> Result<AuditOperationId, AuditIntegrationError> {
+    ) -> Result<Option<AuditOperationId>, AuditIntegrationError> {
         let operation_id = AuditOperationId::new_uuid();
         let record = mimlys_decision_record(
             project_id,
@@ -1305,8 +1312,16 @@ impl<'a> AuditCoordinator<'a> {
             None,
             Some(operation_id.clone()),
         );
-        self.append_required(&record)?;
-        Ok(operation_id)
+        match kind {
+            MimlysDecisionKind::Approve => {
+                self.append_required(&record)?;
+                Ok(Some(operation_id))
+            }
+            MimlysDecisionKind::Reject | MimlysDecisionKind::RejectAndHalt => Ok((self
+                .append_observation(&record)
+                == AuditObservationStatus::Persisted)
+                .then_some(operation_id)),
+        }
     }
 
     /// The closing row of a decision [`Self::authorize_mimlys_decision`] authorized. Best-effort,

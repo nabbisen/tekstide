@@ -30489,21 +30489,57 @@ fn a_daemon_started_in_between_is_said_after_a_decision() {
 }
 
 #[test]
-fn an_authorized_row_that_cannot_be_written_sends_nothing_as_command_approval_does() {
-    let state_dir = temp_audit_state_dir("mimlys-audit");
-    let _audit_dir = test_audit_state_dir(&state_dir);
-    let (mut state, project, fake, _c) = mimlys_card_open("mimlys-p2-unrecorded");
-    // The store cannot be opened: the state directory is replaced by a plain file.
-    let _ = std::fs::remove_dir_all(&state_dir);
-    std::fs::write(&state_dir, b"not a directory").unwrap();
-    assert!(!mimlys_decide(&mut state, Decision::Approve));
-    assert!(decisions_sent(&fake).is_empty(), "nothing was sent");
-    let lines = card_lines(&state, &project).join("\n");
-    assert!(lines.contains("could not write its record"), "{lines}");
-    assert!(!state.mimlys.deciding());
-    // The request is as it was: still waiting, and the buttons are on again.
-    let task = tasks_id(&state, &project);
-    assert!(super::mimlys::decision_enabled(&state, &project, &task, "").is_some());
+fn an_authorized_row_that_cannot_be_written_stops_an_approval_but_not_a_reject() {
+    let ids = format!("{MIMLYS_FIXTURE_TASK} --approval={MIMLYS_FIXTURE_APPROVAL}");
+    for (index, decision) in [Decision::Approve, Decision::Reject, Decision::RejectAndHalt]
+        .into_iter()
+        .enumerate()
+    {
+        let state_dir = temp_audit_state_dir("mimlys-audit");
+        let _audit_dir = test_audit_state_dir(&state_dir);
+        let (mut state, project, fake, _c) =
+            mimlys_card_open(&format!("mimlys-p2-unrecorded-{index}"));
+        // The store cannot be opened: the state directory is replaced by a plain file.
+        let _ = std::fs::remove_dir_all(&state_dir);
+        std::fs::write(&state_dir, b"not a directory").unwrap();
+        let sent = mimlys_decide(&mut state, decision);
+        let lines = card_lines(&state, &project).join("\n");
+        assert!(!state.mimlys.deciding(), "{decision:?}");
+        let task = tasks_id(&state, &project);
+        match decision {
+            // As command approval's approval: no row, nothing sent, and a word about it.
+            Decision::Approve => {
+                assert!(!sent);
+                assert!(decisions_sent(&fake).is_empty(), "nothing was sent");
+                assert!(lines.contains("could not write its record"), "{lines}");
+                // The request is as it was: still waiting, and the buttons are on again.
+                assert!(super::mimlys::decision_enabled(&state, &project, &task, "").is_some());
+            }
+            // As command approval's reject (review 773, round 2): sent all the same, no closing
+            // row attempted, the outcome's own line, and no word about a record.
+            Decision::Reject | Decision::RejectAndHalt => {
+                assert!(sent, "{decision:?}");
+                let halt = if decision == Decision::RejectAndHalt {
+                    " --halt"
+                } else {
+                    ""
+                };
+                assert_eq!(
+                    decisions_sent(&fake),
+                    vec![format!("--json reject {ids}{halt}")]
+                );
+                assert!(lines.contains("Rejected"), "{decision:?}: {lines}");
+                assert!(!lines.contains("could not write its record"), "{lines}");
+            }
+        }
+        // Nothing was written whatever the button: the directory is made again and the store read.
+        std::fs::remove_file(&state_dir).unwrap();
+        std::fs::create_dir_all(&state_dir).unwrap();
+        assert!(
+            mimlys_decision_rows(&state).is_empty(),
+            "{decision:?}: no row"
+        );
+    }
 }
 
 #[test]

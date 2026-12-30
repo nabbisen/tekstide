@@ -236,7 +236,7 @@ jobs:
       - name: cargo deny check licenses bans sources
         run: cargo deny --locked check licenses bans sources
 
-  # RFC-082 slice A (review 772): Tekstide's runner against the **real** mimlys 0.16.0.
+  # RFC-082 slice A (review 772): Tekstide's runner against the **real** mimlys, 0.16.0 and 0.17.0.
   #
   # mimlys is not a Cargo dependency, so `dependencies` above does not see it, and Tekstide
   # distributes nothing of it (RFC-082, V2). This job downloads one release archive, **checks it
@@ -253,10 +253,22 @@ jobs:
     permissions:
       contents: read
       attestations: read
+    # Review 773, round 2: **two legs, each with its own pinned SHA-256**. 0.16.0 is the floor of
+    # the supported window (>=0.16.0 <2.0.0); 0.17.0 is the release the contract was checked
+    # against next (its notes: no error kind, field or event added or removed). One failing leg
+    # must not hide the other, so `fail-fast` is off.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 0.16.0
+            sha256: 413cedd1ef896f309416e5ca97e269ee8681ee919064a57e28c6bb3f92528e25
+          - version: 0.17.0
+            sha256: 477156db731794b124a918549adbf4e9c143c25aa89c9e674315b54be2f0edcf
     env:
-      MIMLYS_VERSION: 0.16.0
-      MIMLYS_ARCHIVE: mimlys-0.16.0-x86_64-unknown-linux-gnu.tar.gz
-      MIMLYS_SHA256: 413cedd1ef896f309416e5ca97e269ee8681ee919064a57e28c6bb3f92528e25
+      MIMLYS_VERSION: ${{ matrix.version }}
+      MIMLYS_ARCHIVE: mimlys-${{ matrix.version }}-x86_64-unknown-linux-gnu.tar.gz
+      MIMLYS_SHA256: ${{ matrix.sha256 }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

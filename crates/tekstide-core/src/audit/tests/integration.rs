@@ -2566,7 +2566,8 @@ fn a_mimlys_decision_writes_authorized_then_each_closing_row() {
         let subject = AuditReference::new(request).unwrap();
         let operation = AuditCoordinator::new(&mut store, &mut health)
             .authorize_mimlys_decision(project_id.clone(), kind, subject.clone())
-            .expect("the authorizing row is written");
+            .expect("the authorizing row is written")
+            .expect("and its operation is returned");
         let status = AuditCoordinator::new(&mut store, &mut health).record_mimlys_decision_outcome(
             project_id.clone(),
             kind,
@@ -2619,10 +2620,11 @@ fn a_mimlys_decision_writes_authorized_then_each_closing_row() {
     }
 }
 
-/// The `authorized` row of a mimlys decision is **required**, as command approval's is: when it
-/// cannot be written the caller gets the error and must send nothing; the closing row is not.
+/// The `authorized` row of a mimlys **approval** is required, as command approval's is: when it
+/// cannot be written the caller gets the error and must send nothing. **A reject's is not** (review
+/// 773, round 2): `Ok(None)`, so the caller sends the decision and attempts no closing row.
 #[test]
-fn a_mimlys_decision_whose_authorizing_row_cannot_be_written_is_refused() {
+fn a_mimlys_approval_whose_authorizing_row_cannot_be_written_is_refused_and_a_reject_is_not() {
     use crate::audit::{AuditReference, MimlysDecisionKind};
     let mut health = AuditHealth::default();
     let mut writer = RecordingWriter::fail_on(1);
@@ -2638,4 +2640,28 @@ fn a_mimlys_decision_whose_authorizing_row_cannot_be_written_is_refused() {
         AuditIntegrationError::RequiredAuditUnavailable(AuditStoreErrorReason::StorageFull)
     );
     assert_eq!(health.failure_count(), 1);
+
+    for kind in [
+        MimlysDecisionKind::Reject,
+        MimlysDecisionKind::RejectAndHalt,
+    ] {
+        let mut health = AuditHealth::default();
+        let mut writer = RecordingWriter::fail_on(1);
+        let operation = AuditCoordinator::with_writer(&mut writer, &mut health)
+            .authorize_mimlys_decision(
+                ProjectId::for_test(1),
+                kind,
+                AuditReference::new("a:b").unwrap(),
+            )
+            .expect("a reject is never refused for its record");
+        assert_eq!(
+            operation, None,
+            "{kind:?}: no row was written, so no operation"
+        );
+        assert_eq!(
+            health.failure_count(),
+            1,
+            "{kind:?}: the failure is counted"
+        );
+    }
 }

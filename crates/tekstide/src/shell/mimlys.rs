@@ -456,8 +456,9 @@ pub(crate) struct DecisionDone {
     task: MimlysId,
     approval: MimlysId,
     decision: Decision,
-    operation: AuditOperationId,
-    request: AuditReference,
+    /// The `authorized` row's operation and the request it names; `None` for a reject whose row
+    /// could not be written (it was sent all the same, and no closing row is attempted).
+    operation: Option<(AuditOperationId, AuditReference)>,
     decided: Decided,
 }
 
@@ -1694,8 +1695,7 @@ pub(crate) struct DecisionPlan {
     approval: MimlysId,
     decision: Decision,
     note: Option<Note>,
-    operation: AuditOperationId,
-    request: AuditReference,
+    operation: Option<(AuditOperationId, AuditReference)>,
 }
 
 /// The checks again, after the daemon was read, then **the `authorized` row** (required). `None`
@@ -1757,23 +1757,39 @@ pub(crate) fn prepare_decision(
             return stop(state, DecisionStatus::Said(notice));
         }
     };
-    // The `authorized` row. **Required**, as command approval's is
+    // The `authorized` row. **An approval is held to it**, as command approval's is
     // (`AuditCoordinator::authorize_command_decision`, `DecideOutcome::AuditBlocked`): if it cannot
-    // be written, nothing is sent and the request stays as it was.
-    let Some(request) = request_reference(&task, &approval) else {
-        return stop(state, DecisionStatus::NotRecorded);
+    // be written, nothing is sent and the request stays as it was. **A reject is not** (review 773,
+    // round 2, item 1), as command approval's reject is not: it is sent, and with no row written no
+    // closing row is attempted.
+    let approving = decision == Decision::Approve;
+    let operation = match request_reference(&task, &approval) {
+        None => None,
+        Some(request) => {
+            let store =
+                open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health);
+            match store {
+                None => None,
+                Some(mut store) => {
+                    match tekstide_core::audit::AuditCoordinator::new(
+                        &mut store,
+                        &mut state.audit_health,
+                    )
+                    .authorize_mimlys_decision(
+                        project.clone(),
+                        decision_kind(decision),
+                        request.clone(),
+                    ) {
+                        Ok(operation) => operation.map(|operation| (operation, request)),
+                        Err(_) => None,
+                    }
+                }
+            }
+        }
     };
-    let Some(mut store) =
-        open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
-    else {
+    if operation.is_none() && approving {
         return stop(state, DecisionStatus::NotRecorded);
-    };
-    let operation =
-        tekstide_core::audit::AuditCoordinator::new(&mut store, &mut state.audit_health)
-            .authorize_mimlys_decision(project.clone(), decision_kind(decision), request.clone());
-    let Ok(operation) = operation else {
-        return stop(state, DecisionStatus::NotRecorded);
-    };
+    }
     state.mimlys.deciding = Some((project.clone(), task.clone()));
     Some(DecisionPlan {
         runner,
@@ -1784,7 +1800,6 @@ pub(crate) fn prepare_decision(
         decision,
         note,
         operation,
-        request,
     })
 }
 
@@ -1804,7 +1819,6 @@ pub(crate) fn run_decision(plan: DecisionPlan) -> DecisionDone {
         approval: plan.approval,
         decision: plan.decision,
         operation: plan.operation,
-        request: plan.request,
     }
 }
 
@@ -1831,7 +1845,6 @@ pub(super) fn decision_finished(state: &mut State, done: Option<DecisionDone>) {
         approval,
         decision,
         operation,
-        request,
         decided,
     } = done;
     sync_configuration(state);
@@ -1868,8 +1881,9 @@ pub(super) fn decision_finished(state: &mut State, done: Option<DecisionDone>) {
     // The closing row (best-effort: the decision is sent, and a record that cannot be written must
     // not undo it). Written even if the project has been closed meanwhile: the `authorized` row
     // is already in the store.
-    if let Some(mut store) =
-        open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
+    if let Some((operation, request)) = operation
+        && let Some(mut store) =
+            open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
     {
         tekstide_core::audit::AuditCoordinator::new(&mut store, &mut state.audit_health)
             .record_mimlys_decision_outcome(
