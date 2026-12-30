@@ -113,3 +113,16 @@ release.
   F18's fix enters before the freeze.
 - **Until then the code is not frozen.** If F18 waits, `7b4ef697` is the frozen commit, and the
   changelog says exactly what F15's fix covers and what it does not.
+
+## Decided 2026-12-31: Group A and F20 enter (D16)
+
+- **The notice inventory (review 775)** found eight notices that can say something untrue, by
+  project or by time. Two faults are new in `0.45.0`: mimlys's *"isn't trusted yet"*, which no grant
+  clears, and 774's clearing for the wrong project. It also found F20, a report field's text saved
+  to another run.
+- **The owner decided:** Group A (the three terminal-pane refusals and mimlys's *"isn't trusted
+  yet"*, with the rule) and F20 are fixed before the freeze, as request 776
+  (`before-0-45-0-notices-and-report-field-work-order.md`). **The commit that lands them is the
+  frozen commit.**
+- **Group B** (save-all, recovery refusals, the *"already open"* line, the report notice) **is the
+  first order after `0.45.0`.** It is older than this release and not changed by it.
