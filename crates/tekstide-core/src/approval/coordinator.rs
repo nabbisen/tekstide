@@ -159,6 +159,72 @@ impl AuditIntegrationFailure {
     }
 }
 
+/// Review 774, U11: the recorder for a decision made when **there is no audit store to record in**
+/// (it could not be opened). It is the honest "nothing can be written" of [`CommandAuditRecorder`]:
+/// an **approval's** authorization is refused (`authorize_command_decision` is `Err`, so `decide`
+/// returns [`DecideOutcome::AuditBlocked`] and nothing is sent: an approval is never sent without
+/// its record), and every best-effort record, **a reject's included**, reports
+/// [`AuditObservationStatus::Degraded`] and writes nothing. So a reject still reaches the AI CLI:
+/// a record that cannot be written must never stop someone from refusing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NoAuditStore;
+
+impl CommandAuditRecorder for NoAuditStore {
+    fn record_command_request(
+        &mut self,
+        _project_id: ProjectId,
+        _agent_run_id: Option<AgentRunId>,
+        _approval_id: ApprovalId,
+        _risk_level: RiskLevel,
+    ) -> AuditObservationStatus {
+        AuditObservationStatus::Degraded
+    }
+
+    fn record_cwd_mismatch_anomaly(
+        &mut self,
+        _project_id: ProjectId,
+        _agent_run_id: Option<AgentRunId>,
+        _approval_id: ApprovalId,
+        _risk_level: RiskLevel,
+    ) -> AuditObservationStatus {
+        AuditObservationStatus::Degraded
+    }
+
+    fn authorize_command_decision(
+        &mut self,
+        _project_id: ProjectId,
+        _agent_run_id: Option<AgentRunId>,
+        _approval_id: ApprovalId,
+        _risk_level: RiskLevel,
+        _action_kind: CommandDecisionActionKind,
+    ) -> Result<AuditOperationId, AuditIntegrationFailure> {
+        Err(AuditIntegrationFailure::new("there is no audit store"))
+    }
+
+    fn record_command_decision_outcome(
+        &mut self,
+        _project_id: ProjectId,
+        _agent_run_id: Option<AgentRunId>,
+        _approval_id: ApprovalId,
+        _risk_level: RiskLevel,
+        _action_kind: CommandDecisionActionKind,
+        _operation_id: AuditOperationId,
+        _delivered: bool,
+    ) -> AuditObservationStatus {
+        AuditObservationStatus::Degraded
+    }
+
+    fn record_command_reject(
+        &mut self,
+        _project_id: ProjectId,
+        _agent_run_id: Option<AgentRunId>,
+        _approval_id: ApprovalId,
+        _risk_level: RiskLevel,
+    ) -> AuditObservationStatus {
+        AuditObservationStatus::Degraded
+    }
+}
+
 /// The `requested_action_kind` recorded on every `ApprovalRequest` this
 /// coordinator creates. RFC-021 defines exactly one proposal kind (a
 /// command execution request); kept as a named constant rather than an

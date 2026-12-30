@@ -30,7 +30,7 @@ pub use channel::{
 };
 pub use coordinator::{
     ApprovalCoordinator, ApprovalQueueLimitScope, ApprovalQueueLimits, AuditIntegrationFailure,
-    CommandAuditRecorder, DecideOutcome, ReceiveOutcome, SimpleDecision,
+    CommandAuditRecorder, DecideOutcome, NoAuditStore, ReceiveOutcome, SimpleDecision,
 };
 pub use protocol::{
     CommandDecision, CommandProposal, DecisionOutcome, DecisionValidationError,

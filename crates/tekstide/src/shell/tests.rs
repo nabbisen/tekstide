@@ -29356,6 +29356,20 @@ fn a_tier_that_is_not_full_is_a_line_in_the_start_dialog() {
         }
         other => panic!("{other:?}"),
     }
+    // Review 774, U12: a mimlys without its worker has fewer tools, **not less confinement** (the
+    // mimlys team, 2026-12-30), so the line says tools, and never *sandbox*.
+    let line = state.catalog.get_with_args(
+        "mimlys-tier",
+        &crate::i18n::CatalogArgs::new().untrusted(
+            "tier",
+            &tekstide_core::text_safety::quote_untrusted("degraded"),
+        ),
+    );
+    assert!(
+        line.contains("not full, so some of its tools are unavailable. mimlys status says why."),
+        "{line}"
+    );
+    assert!(!line.to_lowercase().contains("sandbox"), "{line}");
 }
 
 #[test]
@@ -30646,4 +30660,364 @@ fn a_plan_and_a_question_have_no_decision_buttons() {
     let task = tasks_id(&state, &project);
     let card = super::mimlys::card_text(&state, &project, &task).unwrap();
     assert!(!card.decidable);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review 774, F15: a refusal notice says what is true now
+// ---------------------------------------------------------------------------------------------
+
+/// Which mode the project is in when the launch is refused: Content Mode (a fresh project's) or
+/// Terminal Mode, where the pane draws the notice.
+fn f15_state(label: &str, terminal_mode: bool) -> (State, tekstide_core::project::ProjectId) {
+    let (mut state, project_id) = state_with_a_real_project(label);
+    if terminal_mode {
+        let shell_input = crate::input::shell_input_for_test(
+            tekstide_core::navigation::NavigationAction::ToggleProjectMode,
+        );
+        let _ = super::update(
+            &mut state,
+            Message::Input(crate::input::RoutedInput::Shell(shell_input)),
+        );
+        assert_eq!(
+            state
+                .app_shell
+                .state()
+                .active_project()
+                .map(tekstide_core::project::ProjectSession::mode),
+            Some(tekstide_core::project::ProjectMode::TerminalImmersion),
+            "precondition: Terminal Mode"
+        );
+    }
+    (state, project_id)
+}
+
+/// The words the notice has on screen now (`terminal_launch_notice_rows` draws exactly this).
+fn agent_run_notice_text(state: &State) -> Option<String> {
+    state
+        .agent_run_launch_notice
+        .as_ref()
+        .map(|refusal| super::agent_run_launch_refusal_text(&state.catalog, refusal))
+}
+
+#[test]
+fn a_not_trusted_refusal_goes_when_trust_is_granted_in_either_mode() {
+    for (terminal_mode, label) in [(false, "f15-content"), (true, "f15-terminal")] {
+        let _audit_dir = test_audit_state_dir(&temp_audit_state_dir(label));
+        let (mut state, project_id) = f15_state(label, terminal_mode);
+        assert_eq!(
+            state
+                .app_shell
+                .state()
+                .project(&project_id)
+                .unwrap()
+                .trust_state()
+                .label(),
+            "Restricted",
+            "precondition: not trusted"
+        );
+        super::launch_agent_run_in_active_project(&mut state);
+        let words = agent_run_notice_text(&state).expect("the refusal is shown");
+        assert!(words.contains("isn't trusted yet"), "{label}: {words}");
+
+        // While the project stays Restricted the notice stays: another press of the same refusal
+        // is the same line, and nothing else removes it.
+        assert_eq!(
+            agent_run_notice_text(&state).as_deref(),
+            Some(words.as_str())
+        );
+
+        // Grant trust through the real route: Trust Settings, the dialog, *Grant Trust*.
+        press_trust_settings_action(&mut state);
+        assert!(
+            matches!(state.modal, Some(ModalContent::TrustGrant(_))),
+            "{label}: the grant dialog is open"
+        );
+        let _ = super::update(&mut state, Message::TrustGrantGrantPressed);
+        assert_eq!(
+            state
+                .app_shell
+                .state()
+                .project(&project_id)
+                .unwrap()
+                .trust_state()
+                .label(),
+            "Trusted",
+            "{label}: the grant took effect"
+        );
+        assert_eq!(
+            agent_run_notice_text(&state),
+            None,
+            "{label}: the line that says the project is not trusted is gone once it is"
+        );
+    }
+}
+
+#[test]
+fn granting_trust_leaves_a_refusal_that_is_not_about_trust() {
+    // The clearing is for the condition the notice names: a notice about something else (the
+    // run limit here) is not what a grant changes, and stays until its own launch replaces it.
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("f15-limit"));
+    let (mut state, _project_id) = f15_state("f15-limit", false);
+    state.agent_run_launch_notice = Some(AgentRunLaunchRefusal::RunLimitExceeded { limit: 2 });
+    press_trust_settings_action(&mut state);
+    let _ = super::update(&mut state, Message::TrustGrantGrantPressed);
+    let words = agent_run_notice_text(&state).expect("a notice about the limit stays");
+    assert!(words.contains("limit"), "{words}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review 774, U11: a command approval that cannot be recorded
+// ---------------------------------------------------------------------------------------------
+
+/// A real managed run whose adapter has proposed a command, in a trusted project: the request,
+/// and the proposal id the coordinator holds for it. `state_dir` is the audit state directory the
+/// test controls.
+fn u11_request_waiting(
+    label: &str,
+) -> (
+    State,
+    tekstide_core::domain::ApprovalRequest,
+    tekstide_core::approval::ProposalId,
+) {
+    let mut app_shell = ApplicationShell::new();
+    let project_dir = fresh_project_dir(label);
+    app_shell
+        .add_project_from_path(&project_dir)
+        .expect("a freshly created directory is a valid project root");
+    let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
+    launch_real_managed_agent_run(&mut state);
+    assert!(
+        poll_approval_channels_until(&mut state, |state| {
+            state
+                .app_shell
+                .state()
+                .active_project()
+                .is_some_and(|project| !project.approval_requests().is_empty())
+        }),
+        "the reference adapter should send its proposal within the poll window"
+    );
+    let request = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .approval_requests()[0]
+        .clone();
+    let proposal_id = state.approval_proposal_ids[&request.id].clone();
+    (state, request, proposal_id)
+}
+
+fn u11_open_dialog(
+    state: &mut State,
+    request: &tekstide_core::domain::ApprovalRequest,
+    proposal_id: &tekstide_core::approval::ProposalId,
+    focus: ApprovalDialogButton,
+) {
+    state.modal = Some(ModalContent::Approval(Box::new(ApprovalDialog::for_test(
+        request.clone(),
+        proposal_id.clone(),
+        focus,
+    ))));
+}
+
+fn u11_stored_decision(state: &State) -> tekstide_core::domain::ApprovalDecision {
+    state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .approval_requests()[0]
+        .decision
+}
+
+/// There is no audit store: the audit state directory is replaced by a plain file.
+fn u11_break_the_store(state_dir: &std::path::Path) {
+    let _ = std::fs::remove_dir_all(state_dir);
+    std::fs::write(state_dir, b"not a directory").unwrap();
+}
+
+fn u11_repair_the_store(state_dir: &std::path::Path) {
+    std::fs::remove_file(state_dir).unwrap();
+    std::fs::create_dir_all(state_dir).unwrap();
+}
+
+/// The dialog is open, still on *Approve Once*, and says why nothing was sent.
+fn u11_assert_the_dialog_says_nothing_was_sent(state: &State) {
+    match state.modal {
+        Some(ModalContent::Approval(ref dialog)) => {
+            assert!(dialog.not_recorded, "the dialog carries the line");
+            assert_eq!(
+                dialog.focus,
+                ApprovalDialogButton::ApproveOnce,
+                "focused as before"
+            );
+        }
+        ref other => panic!("the dialog must stay open: {other:?}"),
+    }
+    let line = state.catalog.get("approval-dialog-not-recorded");
+    assert_eq!(
+        line,
+        "Tekstide could not write its record of your approval, so it sent nothing. The request \
+         is still waiting: you can reject it, or try again."
+    );
+}
+
+#[test]
+fn an_approval_with_no_audit_store_sends_nothing_and_the_dialog_says_so() {
+    let state_dir = temp_audit_state_dir("u11-no-store-approve");
+    let _audit_dir = test_audit_state_dir(&state_dir);
+    let (mut state, request, proposal_id) = u11_request_waiting("u11-no-store-approve");
+    u11_break_the_store(&state_dir);
+    u11_open_dialog(
+        &mut state,
+        &request,
+        &proposal_id,
+        ApprovalDialogButton::ApproveOnce,
+    );
+
+    let _ = super::update(&mut state, Message::ModalActivate);
+
+    u11_assert_the_dialog_says_nothing_was_sent(&state);
+    assert_eq!(
+        u11_stored_decision(&state),
+        tekstide_core::domain::ApprovalDecision::Pending,
+        "the request is still waiting"
+    );
+    assert!(
+        state.approval_proposal_ids.contains_key(&request.id),
+        "the request can still be answered: its proposal is still known"
+    );
+    // Nothing reached the AI CLI: had the approval been sent, the request would now be decided and
+    // this reject would be an inert replay (`AlreadyDecided`). With the store back, it is decided.
+    u11_repair_the_store(&state_dir);
+    if let Some(ModalContent::Approval(dialog)) = state.modal.as_mut() {
+        dialog.focus = ApprovalDialogButton::Reject;
+    }
+    let _ = super::update(&mut state, Message::ModalActivate);
+    assert!(state.modal.is_none());
+    assert_eq!(
+        u11_stored_decision(&state),
+        tekstide_core::domain::ApprovalDecision::Rejected,
+        "the request was still open to be rejected: the approval had not been sent"
+    );
+}
+
+#[test]
+fn an_approval_whose_record_cannot_be_written_sends_nothing_and_the_dialog_says_so() {
+    let state_dir = temp_audit_state_dir("u11-blocked-approve");
+    let _audit_dir = test_audit_state_dir(&state_dir);
+    let (mut state, request, proposal_id) = u11_request_waiting("u11-blocked-approve");
+    // The store opens, but the authorizing record cannot be written: `NoAuditStore` refuses an
+    // approval's authorization exactly as a full disk does, and `decide` answers `AuditBlocked`.
+    let agent_run_id = request.agent_run_id.clone().unwrap();
+    let outcome = state.approval_coordinator.decide(
+        &agent_run_id,
+        &proposal_id,
+        tekstide_core::approval::SimpleDecision::ApprovedOnce,
+        &mut tekstide_core::approval::NoAuditStore,
+    );
+    assert!(
+        matches!(
+            outcome,
+            tekstide_core::approval::DecideOutcome::AuditBlocked(_)
+        ),
+        "{outcome:?}"
+    );
+    let dialog = ApprovalDialog::for_test(
+        request.clone(),
+        proposal_id.clone(),
+        ApprovalDialogButton::ApproveOnce,
+    );
+    super::finish_approval_decision(&mut state, dialog, outcome);
+
+    u11_assert_the_dialog_says_nothing_was_sent(&state);
+    assert_eq!(
+        u11_stored_decision(&state),
+        tekstide_core::domain::ApprovalDecision::Pending
+    );
+    // The request is still open: the real route can reject it.
+    if let Some(ModalContent::Approval(dialog)) = state.modal.as_mut() {
+        dialog.focus = ApprovalDialogButton::Reject;
+    }
+    let _ = super::update(&mut state, Message::ModalActivate);
+    assert_eq!(
+        u11_stored_decision(&state),
+        tekstide_core::domain::ApprovalDecision::Rejected
+    );
+}
+
+#[test]
+fn a_reject_with_no_audit_store_is_sent_without_its_record() {
+    let state_dir = temp_audit_state_dir("u11-no-store-reject");
+    let _audit_dir = test_audit_state_dir(&state_dir);
+    let (mut state, request, proposal_id) = u11_request_waiting("u11-no-store-reject");
+    u11_break_the_store(&state_dir);
+    u11_open_dialog(
+        &mut state,
+        &request,
+        &proposal_id,
+        ApprovalDialogButton::Reject,
+    );
+
+    let _ = super::update(&mut state, Message::ModalActivate);
+
+    assert!(
+        state.modal.is_none(),
+        "the dialog closes, as for any reject"
+    );
+    assert_eq!(
+        u11_stored_decision(&state),
+        tekstide_core::domain::ApprovalDecision::Rejected,
+        "the request shows Rejected"
+    );
+    assert!(
+        !state.approval_proposal_ids.contains_key(&request.id),
+        "a real decision: the bridge entry is pruned"
+    );
+    // And nothing was recorded: the store, made again, holds no reject row.
+    u11_repair_the_store(&state_dir);
+    let store = open_real_audit_store(&state.app_shell).expect("the store opens again");
+    let rows = store
+        .query(&tekstide_core::audit::AuditQuery::latest(50))
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| r.record.action_kind == tekstide_core::audit::AuditActionKind::CommandReject)
+        .count();
+    assert_eq!(rows, 0, "no record of the reject exists");
+}
+
+#[test]
+fn a_reject_with_a_store_and_an_approval_with_its_record_are_as_before() {
+    let state_dir = temp_audit_state_dir("u11-unchanged");
+    let _audit_dir = test_audit_state_dir(&state_dir);
+    let (mut state, request, proposal_id) = u11_request_waiting("u11-unchanged");
+    u11_open_dialog(
+        &mut state,
+        &request,
+        &proposal_id,
+        ApprovalDialogButton::ApproveOnce,
+    );
+    let _ = super::update(&mut state, Message::ModalActivate);
+    assert!(state.modal.is_none());
+    assert_eq!(
+        u11_stored_decision(&state),
+        tekstide_core::domain::ApprovalDecision::ApprovedOnce
+    );
+    let store = open_real_audit_store(&state.app_shell).expect("the store opens");
+    let kinds: Vec<_> = store
+        .query(&tekstide_core::audit::AuditQuery::latest(50))
+        .unwrap()
+        .records
+        .into_iter()
+        .map(|r| (r.record.action_kind, r.record.outcome))
+        .filter(|(kind, _)| *kind == tekstide_core::audit::AuditActionKind::CommandApprove)
+        .collect();
+    assert!(
+        kinds
+            .iter()
+            .any(|(_, outcome)| *outcome == tekstide_core::audit::AuditOutcome::Authorized),
+        "the authorizing record was written first: {kinds:?}"
+    );
 }

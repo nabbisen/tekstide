@@ -963,6 +963,9 @@ approval-dialog-body = An AI CLI is asking to run:
 approval-dialog-cooperative-notice = This choice is advisory, not a safeguard: Tekstide sends it to the AI CLI, but the AI CLI decides whether to actually run the command. Approving does not make the command safe, and rejecting cannot stop the AI CLI from running it anyway. This is also only one request -- the AI CLI may make others, with or without asking.
 approval-dialog-approve = Approve Once
 approval-dialog-reject = Reject
+# Review 774, U11: an approval whose record could not be written is not sent; the dialog says so and
+# stays open (the rule mimlys's card follows, `mimlys-decision-not-recorded`).
+approval-dialog-not-recorded = Tekstide could not write its record of your approval, so it sent nothing. The request is still waiting: you can reject it, or try again.
 # Response 222: matches RFC-018's paste dialog ("Escape always cancels"),
 # not `external-change-dialog-hint`'s "dismisses" -- and deliberately
 # does not say what Escape leaves behind. The previous wording ("leaves
@@ -1954,7 +1957,7 @@ mimlys-not-found-in-directories = Tekstide looked for { $command } in { $searche
 mimlys-not-found-at-path = Couldn't run mimlys at { $command }: it is missing or is not an executable file.
 mimlys-version-refused = Tekstide works with mimlys from 0.16.0, up to but not including 2.0.0. { $command } says it is { $found }.
 mimlys-version-unreadable = { $command } did not say its version in a form Tekstide reads: { $output }
-mimlys-tier = mimlys says its tier is { $tier }, not full: some of its sandbox is unavailable. mimlys status says why.
+mimlys-tier = mimlys says its tier is { $tier }, not full, so some of its tools are unavailable. mimlys status says why.
 mimlys-daemon-not-running = mimlys's daemon is not running. Start it in a terminal of your own, with mimlys daemon start. Tekstide does not start it: a daemon takes the environment of whatever starts it, and the secrets your model needs are in yours.
 mimlys-daemon-busy = mimlys's daemon is starting or ending. Try again in a moment.
 mimlys-daemon-replaced = mimlys started a new daemon (process { $pid }) while Tekstide was talking to it. That daemon has Tekstide's small environment, not your terminal's. If your model needs a secret from your terminal, stop that daemon and start it again from there.

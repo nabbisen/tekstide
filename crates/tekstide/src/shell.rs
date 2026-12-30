@@ -879,6 +879,9 @@ pub(crate) struct ApprovalDialog {
     proposal_id: tekstide_core::approval::ProposalId,
     focus: ApprovalDialogButton,
     ignore_input_until: Option<std::time::Instant>,
+    /// Review 774, U11: an **approval** could not be recorded, so nothing was sent and the request
+    /// is still waiting. The dialog stays open and says so (`approval-dialog-not-recorded`).
+    not_recorded: bool,
 }
 
 #[cfg(test)]
@@ -899,6 +902,7 @@ impl ApprovalDialog {
             proposal_id,
             focus,
             ignore_input_until: None,
+            not_recorded: false,
         }
     }
 }
@@ -13398,6 +13402,7 @@ fn evaluate_promotion(state: &mut State) {
         proposal_id,
         focus: ApprovalDialogButton::Reject,
         ignore_input_until: Some(std::time::Instant::now() + APPROVAL_DIALOG_INPUT_IGNORE_WINDOW),
+        not_recorded: false,
     })));
 }
 
@@ -13458,6 +13463,7 @@ fn open_approval_history_entry(state: &mut State, approval_id: &tekstide_core::d
         proposal_id,
         focus: ApprovalDialogButton::Reject,
         ignore_input_until: Some(std::time::Instant::now() + APPROVAL_DIALOG_INPUT_IGNORE_WINDOW),
+        not_recorded: false,
     })));
 }
 
@@ -13476,28 +13482,58 @@ fn decide_approval(
     let Some(agent_run_id) = dialog.request.agent_run_id.clone() else {
         return;
     };
-    let Some(mut audit_store) =
-        open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health)
-    else {
-        // RFC-022 PR-022-E: `decide` requires a real `AuditCoordinator`
-        // to call at all -- `ApprovedOnce`'s own fail-closed authorization
-        // needs one to fail closed *against*. Without a real store, this
-        // decision cannot be recorded either way, so it is left exactly
-        // as it was: `Pending`. Rare (state-dir-unavailable) and already
-        // an accepted degraded mode elsewhere in this crate.
-        return;
+    let approving = decision == tekstide_core::approval::SimpleDecision::ApprovedOnce;
+    let store = open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health);
+    // Review 774, U11. **An approval is never sent without its record**; **a reject never waits for
+    // one**, as mimlys's card does (review 773): a record that cannot be written must never stop
+    // someone from refusing. With no store, an approval is not even attempted (`decide` would
+    // refuse it as `AuditBlocked`); a reject goes through `NoAuditStore`, which writes nothing.
+    let outcome = match store {
+        Some(mut audit_store) => {
+            let mut audit = tekstide_core::audit::AuditCoordinator::new(
+                &mut audit_store,
+                &mut state.audit_health,
+            );
+            state.approval_coordinator.decide(
+                &agent_run_id,
+                &dialog.proposal_id,
+                decision,
+                &mut audit,
+            )
+        }
+        None if approving => {
+            keep_approval_dialog_open_unrecorded(state, dialog);
+            return;
+        }
+        None => state.approval_coordinator.decide(
+            &agent_run_id,
+            &dialog.proposal_id,
+            decision,
+            &mut tekstide_core::approval::NoAuditStore,
+        ),
     };
-    let mut audit =
-        tekstide_core::audit::AuditCoordinator::new(&mut audit_store, &mut state.audit_health);
-    let outcome =
-        state
-            .approval_coordinator
-            .decide(&agent_run_id, &dialog.proposal_id, decision, &mut audit);
-    let tekstide_core::approval::DecideOutcome::Decided { request, .. } = outcome else {
-        // `Undeliverable`/`AlreadyDecided`/`NotFound`/`AuditBlocked`:
-        // the stored request's own decision (still `Pending`) is
-        // already the honest state for all four -- nothing to mirror.
-        return;
+    finish_approval_decision(state, dialog, outcome);
+}
+
+/// What a `decide` outcome does to the shell: mirrors a real decision into the project, and keeps
+/// the dialog open, with its line, when an approval could not be recorded.
+fn finish_approval_decision(
+    state: &mut State,
+    dialog: ApprovalDialog,
+    outcome: tekstide_core::approval::DecideOutcome,
+) {
+    let request = match outcome {
+        tekstide_core::approval::DecideOutcome::Decided { request, .. } => request,
+        // The record of an approval could not be written: nothing was sent, the request is still
+        // `Pending`, and the dialog stays so the user is told and can reject or try again.
+        tekstide_core::approval::DecideOutcome::AuditBlocked(_) => {
+            keep_approval_dialog_open_unrecorded(state, dialog);
+            return;
+        }
+        // `Undeliverable`/`AlreadyDecided`/`NotFound`: the stored request's own decision (still
+        // `Pending`, or already final) is the honest state for each -- nothing to mirror.
+        // (Review 774 reports what the user sees for the first and the last; it changes nothing.)
+        _ => return,
     };
     let project_id = dialog.request.project_id.clone();
     // Response 228 Required 2: a `Decided` outcome is always a real,
@@ -13511,6 +13547,16 @@ fn decide_approval(
     if let Some(project) = state.app_shell.state_mut().project_mut(&project_id) {
         let _ = project.replace_approval_request(request);
     }
+}
+
+/// Review 774, U11: puts the approval dialog back, focused as it was, with the line that says an
+/// approval was **not sent because it could not be recorded**. The request is still waiting.
+fn keep_approval_dialog_open_unrecorded(state: &mut State, mut dialog: ApprovalDialog) {
+    dialog.not_recorded = true;
+    // Whatever the user presses next is meant: the window that guards a *new* dialog against a
+    // keystroke already in flight does not apply to one they have just answered.
+    dialog.ignore_input_until = None;
+    state.modal = Some(ModalContent::Approval(Box::new(dialog)));
 }
 
 /// RFC-032: manual open from the `TrustSettings` surface --
@@ -13863,6 +13909,18 @@ fn apply_workspace_trust_grant(state: &mut State, modal: &TrustGrantModal) {
             .insert(modal.project_id.clone(), trust_before);
     }
     persist_recent_project_entry(state, &modal.project_id, UnsavedProjectChange::GrantTrust);
+    // Review 774, F15: **a refusal notice says what is true now.** A launch refused because the
+    // project was not trusted left its line on screen until the next launch attempt (the only
+    // place `agent_run_launch_notice` was cleared), so the pane said *"This project isn't trusted
+    // yet"* beside a status bar that said *Trusted*. The condition the line names has stopped
+    // holding: the line goes, in either mode (the notice is not part of a mode).
+    if state
+        .agent_run_launch_notice
+        .as_ref()
+        .is_some_and(|refusal| agent_run_launch_refusal_symbol(refusal) == "workspace-blocked")
+    {
+        state.agent_run_launch_notice = None;
+    }
 }
 
 /// RFC-081 work order, 742 round 2: the four changes to a project's saved
@@ -14992,8 +15050,20 @@ fn approval_dialog_view<'a>(state: &'a State, dialog: &'a ApprovalDialog) -> Ele
             .size(state.theme.font_size_status())
             .into(),
     ];
+    let mut lines = lines;
+    let mut footer = 3;
+    if dialog.not_recorded {
+        // Review 774, U11: above the buttons, pinned with them, so it cannot scroll out of sight.
+        lines.insert(
+            lines.len() - 3,
+            text(state.catalog.get("approval-dialog-not-recorded"))
+                .size(state.theme.font_size_body())
+                .into(),
+        );
+        footer = 4;
+    }
 
-    modal_dialog_box_split(state, lines, 3)
+    modal_dialog_box_split(state, lines, footer)
 }
 
 /// Response 233: `ProjectOpenSurface::ApprovalHistory`'s real content --
