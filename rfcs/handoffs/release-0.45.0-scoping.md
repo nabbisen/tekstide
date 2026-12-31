@@ -126,3 +126,14 @@ release.
   frozen commit.**
 - **Group B** (save-all, recovery refusals, the *"already open"* line, the report notice) **is the
   first order after `0.45.0`.** It is older than this release and not changed by it.
+
+## Decided 2026-12-31: F21 and F22 enter (D17)
+
+- **Review 776 landed F18's Group A and F20 in `1155e009`.** Its round 2 makes a blocked paste
+  visible in the terminal the user is looking at.
+- **The owner decided that two findings join that round:**
+  - **F21:** the terminal limit counts only live terminals. It counted every terminal ever opened in
+    the project, 6 by default, and said *"close one"*.
+  - **F22:** `zbus` 5.19.1, for `RUSTSEC-2026-0724`, with a green advisories run. `0.44.0` shipped
+    5.19.0.
+- **The commit that lands round 2 is the frozen commit.**
