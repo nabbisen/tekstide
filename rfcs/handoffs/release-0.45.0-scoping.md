@@ -149,3 +149,10 @@ release.
   (review 776's round 3). **The commit that lands them is the frozen commit.**
 - **F23 and F24 come after `0.45.0`:** an ended terminal's pane is never dropped, and a run starts past
   the terminal limit.
+
+## Frozen 2027-01-01
+
+**Review 776's round 3 landed the two limit lines in `336e061d`. The code is frozen there.** After it,
+only text enters: the audit's fixes, the changelog and the release record. A product defect found
+later goes to the owner, not into this release by default. **The documentation audit is ordered as
+request 777** (`next-release-housekeeping.md`, *Ordered 2027-01-01*).

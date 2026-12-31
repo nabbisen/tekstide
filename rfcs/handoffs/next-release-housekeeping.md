@@ -129,3 +129,39 @@ applies: the docs need no build except the `rfc_docs_invariants` test, which alr
   either way: each sweep takes at least 10 ms longer. RFC-080 has the measurements.
 
 **The audit's fixes** come after your request.
+
+## Ordered 2027-01-01, for `0.45.0`
+
+**The dev team: section 3's audit pass, as a review request with nothing changed.** Number it 777:
+`.git-exclude/review-request/777-documentation-audit-0-45-0.md`.
+- **The code is `336e061d`,** frozen for `0.45.0` (`release-0.45.0-scoping.md`).
+- **The text is `main` as you find it.** Section 3's scope: `docs/src/users/` (eight pages now),
+  `introduction.md`, `contributors/security-decisions.md`, `README.md`, `CONTRIBUTING.md`,
+  `ARCHITECTURE.md`; about 3,100 lines.
+- **Section 3's form applies:** *true* (spot-checks), *stale or wrong*, *duplicated*, *missing*, each
+  with its evidence.
+- **First, the text new or changed since `0.44.0`** (`git diff --stat 0.44.0 336e061d -- docs/src`:
+  about 640 lines added):
+  - *mimlys tasks* and *mimlys in a Tekstide terminal*, whole: every command, key, string, state and
+    outcome line against the code;
+  - *Configuration*: `[theme]` (the three bases, `"system"`, the picker's writing, the colors and
+    their measured pairs, `scrollbar_handle`) and `## mimlys`;
+  - *Local data and privacy*: schema 5 and its no-way-back, the `mimlys` audit family and its rows,
+    `system-theme.json`, and the command-approval line written in review 774;
+  - *Keyboard reference*: `Ctrl+Alt+E`, the session bar's terminal keys, the mimlys surface and card
+    keys;
+  - *What works today*: the terminal cursor and what the terminal draws, the themes, mimlys, *Not
+    built*, and command approval.
+- **Then the rest,** as for `0.44.0`. **Pay attention to what this release's fixes changed:**
+  - the terminal limit (now live terminals, 6 a project, AI CLI runs included);
+  - the two limit lines;
+  - refusal lines kept per project;
+  - a report field kept with its run;
+  - an approval not sent without its record;
+  - the tier line.
+
+  Report any page line that now says otherwise.
+- **Already known and on the open list, so not to be reported again:** F23, F24, F25, F26, F18's Group
+  B and F19. Report anything else you find on the same pages.
+- **The changelog is mine,** written after the audit. Don't audit `## Unreleased`.
+- **No builds.** Reading only; `rfc_docs_invariants` only if you change something, and you should not.
