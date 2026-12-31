@@ -156,3 +156,15 @@ release.
 only text enters: the audit's fixes, the changelog and the release record. A product defect found
 later goes to the owner, not into this release by default. **The documentation audit is ordered as
 request 777** (`next-release-housekeeping.md`, *Ordered 2027-01-01*).
+
+## Decided 2027-01-01: undo, and two lines (D19)
+
+- **The documentation audit (review 777) found three product items.** The owner decided to fix them
+  before the tag:
+  - `Ctrl+Z` in Terminal mode undid the hidden document's last edit (F27);
+  - the chord-key error did not name `PageUp` and `PageDown`, which this release added;
+  - the board's Restricted line did not name mimlys tasks.
+- **The freeze is lifted for those only** (request 778,
+  `before-0-45-0-undo-and-two-lines-work-order.md`). The commit that lands them is the frozen commit.
+- **F28** (terminal history cannot be scrolled) **and F29** (`Tab` and the global chords never reach a
+  terminal) **come after `0.45.0`.** The book says both now.
