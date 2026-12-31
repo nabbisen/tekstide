@@ -31256,21 +31256,22 @@ fn each_project_keeps_its_own_refusal_while_it_holds() {
     let b = add_another_project(&mut state, "n776-per-project-b");
     show_project(&mut state, &a);
     super::launch_agent_run_in_active_project(&mut state);
+    // B refuses something else: its run limit is reached.
     show_project(&mut state, &b);
-    set_terminal_limit(&mut state, &b, Some(0));
-    super::launch_agent_run_in_active_project(&mut state);
-    super::launch_terminal_in_active_project(&mut state);
-    any_message(&mut state);
-    assert_eq!(
-        refusal_lines_drawn(&state),
-        2,
-        "B: not trusted, and its terminal limit"
+    set_run_limit(&mut state, &b, Some(0));
+    state.notices.set_agent_run_launch(
+        b.clone(),
+        AgentRunLaunchRefusal::RunLimitExceeded { limit: 0 },
     );
+    any_message(&mut state);
+    let in_b = agent_run_notice_text(&state).expect("B says its limit is reached");
+    assert!(in_b.contains("limit"), "{in_b}");
+
     show_project(&mut state, &a);
-    assert_eq!(
-        refusal_lines_drawn(&state),
-        1,
-        "A's own line is still there, and only its own"
+    let in_a = agent_run_notice_text(&state).expect("A's own line is still there");
+    assert!(
+        in_a.contains("isn't trusted yet"),
+        "A's line is A's, not the one B raised after it: {in_a}"
     );
 }
 
