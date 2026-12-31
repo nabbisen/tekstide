@@ -3499,9 +3499,22 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                         )
                         .record_paste_blocked(project_id, target.clone());
                     }
+                    // Review 776, round 2: a refusal for a **changed target** is answered where the
+                    // user is looking, the terminal shown when the paste resolves: the person to
+                    // answer is whoever pressed paste, and the terminal they pasted into has just
+                    // stopped being the one in front of them. With none shown, it is the one the
+                    // paste was addressed to. Every other reason is about the addressed terminal.
+                    let belongs_to = if matches!(
+                        reason,
+                        tekstide_core::runtime::terminal::TerminalInputDecisionReason::WrongTerminal
+                    ) {
+                        notices::shown_terminal(state).unwrap_or_else(|| target.clone())
+                    } else {
+                        target.clone()
+                    };
                     state
                         .notices
-                        .set_terminal_paste(target.clone(), TerminalPasteRefusal::Blocked(reason));
+                        .set_terminal_paste(belongs_to, TerminalPasteRefusal::Blocked(reason));
                 }
             }
         }

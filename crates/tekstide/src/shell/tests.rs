@@ -12602,12 +12602,16 @@ fn a_paste_targeting_a_different_terminal_than_the_one_focused_now_is_blocked() 
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(!rendered_demo_pane_text(&state).contains("should-not-appear"));
+    // Review 776, round 2: the refusal is drawn in the terminal now shown, where the user is
+    // looking, and not stored for the one the paste was addressed to.
     assert_eq!(
-        state.notices.terminal_paste(&stale_target),
-        Some(&TerminalPasteRefusal::Blocked(
+        shown_paste_notice(&state),
+        Some(TerminalPasteRefusal::Blocked(
             tekstide_core::runtime::terminal::TerminalInputDecisionReason::WrongTerminal
         ))
     );
+    assert!(state.notices.terminal_paste(&stale_target).is_none());
+    assert_eq!(refusal_lines_drawn(&state), 1, "and it is seen");
 }
 
 #[test]
@@ -31133,22 +31137,40 @@ fn a_terminal_limit_refusal_is_not_drawn_in_another_project() {
 }
 
 #[test]
-fn a_terminal_limit_refusal_goes_when_the_limit_no_longer_holds() {
-    // No production path lowers a project's terminal count (an exited session stays listed, and
-    // counts), so the condition ends here the one way it can: the limit rises above the count.
+fn a_terminal_limit_refusal_goes_when_a_terminal_ends() {
+    // Review 776, F21: the limit counts live terminals, so ending one frees a slot and the line goes.
     let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-term-ends"));
     let (mut state, a) = state_with_a_real_project("n776-term-ends");
-    set_terminal_limit(&mut state, &a, Some(0));
+    set_terminal_limit(&mut state, &a, Some(1));
+    super::launch_terminal_in_active_project(&mut state);
+    assert_eq!(refusal_lines_drawn(&state), 0, "the first terminal opens");
     super::launch_terminal_in_active_project(&mut state);
     any_message(&mut state);
-    assert_eq!(refusal_lines_drawn(&state), 1);
+    assert_eq!(refusal_lines_drawn(&state), 1, "the second is refused");
 
-    set_terminal_limit(&mut state, &a, Some(5));
+    let first = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .terminal_sessions()[0]
+        .id
+        .clone();
+    super::record_terminal_exit(
+        &mut state,
+        first,
+        tekstide_core::runtime::terminal::TerminationOutcome::Exited { exit_status: 0 },
+    );
     any_message(&mut state);
-    assert_eq!(refusal_lines_drawn(&state), 0, "the limit no longer holds");
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        0,
+        "the first ended: the line is gone"
+    );
 
-    // It does not come back with the limit: a new attempt makes a new line.
-    set_terminal_limit(&mut state, &a, Some(0));
+    // It does not come back with the limit: a terminal opens (one live again), and nothing is said
+    // until an attempt is refused again.
+    super::launch_terminal_in_active_project(&mut state);
     any_message(&mut state);
     assert_eq!(
         refusal_lines_drawn(&state),
@@ -31157,7 +31179,55 @@ fn a_terminal_limit_refusal_goes_when_the_limit_no_longer_holds() {
     );
     super::launch_terminal_in_active_project(&mut state);
     any_message(&mut state);
-    assert_eq!(refusal_lines_drawn(&state), 1);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        1,
+        "a new attempt makes a new one"
+    );
+}
+
+#[test]
+fn a_terminal_opens_once_the_first_has_exited_and_an_agent_runs_live_terminal_counts() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-term-run"));
+    let mut app_shell = ApplicationShell::new();
+    app_shell
+        .add_project_from_path(fresh_project_dir("n776-term-run"))
+        .expect("a freshly created directory is a valid project root");
+    let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project_id()
+        .cloned()
+        .unwrap();
+    set_terminal_limit(&mut state, &project_id, Some(1));
+    attempt_agent_run_launch_with_profile(&mut state, marker_script_profile())
+        .expect("a run's launch does not ask the terminal limit");
+    let run_terminal = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .agent_runs()[0]
+        .terminal_id
+        .clone()
+        .unwrap();
+
+    // The run's live terminal holds the one slot.
+    super::launch_terminal_in_active_project(&mut state);
+    assert_eq!(state.terminal_panes.len(), 1, "no second pane");
+    assert!(active_terminal_launch_notice(&state).is_some());
+
+    // The run ends: its terminal has exited, and the slot is free.
+    super::record_terminal_exit(
+        &mut state,
+        run_terminal,
+        tekstide_core::runtime::terminal::TerminationOutcome::Exited { exit_status: 0 },
+    );
+    super::launch_terminal_in_active_project(&mut state);
+    assert_eq!(state.terminal_panes.len(), 2, "a terminal opens");
+    assert!(active_terminal_launch_notice(&state).is_none());
 }
 
 #[test]

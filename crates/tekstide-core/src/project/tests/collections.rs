@@ -655,3 +655,66 @@ fn terminal_session_limit_is_enforced_with_a_typed_refusal() {
         "a refused session must not be added"
     );
 }
+
+/// Review 776, F21: the terminal limit counts **live** terminals. An exited terminal stays in
+/// `terminal_sessions()` (its output can still be read) and no longer holds a slot.
+fn limit_one_project() -> crate::project::ProjectSession {
+    let mut project = project_session(1);
+    project.set_resource_limits(crate::project::ProjectResourceLimits {
+        visible_terminal_limit: Some(2),
+        terminal_session_limit: Some(1),
+        agent_run_limit: None,
+        approval_request_limit: None,
+        agent_run_approval_limit: None,
+        approval_history_limit: None,
+        open_document_limit: None,
+    });
+    project
+}
+
+fn plain_terminal(project: &crate::project::ProjectSession, title: &str) -> TerminalSession {
+    TerminalSession::new(
+        project.id().clone(),
+        TerminalKind::Plain,
+        title,
+        "/workspace/project-1",
+        "bash",
+    )
+}
+
+#[test]
+fn a_second_terminal_is_refused_while_the_first_is_live() {
+    let mut project = limit_one_project();
+    let first = plain_terminal(&project, "first");
+    project.add_terminal_session(first).unwrap();
+    assert_eq!(project.active_terminal_session_count(), 1);
+    let second = plain_terminal(&project, "second");
+    assert_eq!(
+        project.add_terminal_session(second),
+        Err(ProjectTerminalError::SessionLimitExceeded { limit: 1 })
+    );
+}
+
+#[test]
+fn a_terminal_opens_once_the_first_has_exited_and_the_exited_one_stays_listed() {
+    let mut project = limit_one_project();
+    let first = plain_terminal(&project, "first");
+    let first_id = first.id.clone();
+    project.add_terminal_session(first).unwrap();
+    project
+        .transition_terminal_status(&first_id, crate::domain::TerminalStatus::Running)
+        .unwrap();
+    project.mark_terminal_exited(&first_id, Some(0)).unwrap();
+    assert_eq!(project.active_terminal_session_count(), 0);
+
+    let second = plain_terminal(&project, "second");
+    project
+        .add_terminal_session(second)
+        .expect("the exited terminal no longer holds a slot");
+    assert_eq!(
+        project.terminal_sessions().len(),
+        2,
+        "the exited one stays, its output can still be read"
+    );
+    assert_eq!(project.active_terminal_session_count(), 1);
+}

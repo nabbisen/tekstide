@@ -94,11 +94,12 @@ impl Notices {
 }
 
 /// The terminal limit `tekstide-core` refuses a new terminal on
-/// (`ProjectSession::add_terminal_session`): the project's limit, when its sessions have reached it.
+/// (`ProjectSession::add_terminal_session`): the project's limit, when its **live** terminals
+/// (`active_terminal_session_count`) have reached it; an exited one does not count (F21).
 /// **The one definition**: the launch asks it before it refuses, and [`remove_ended`] after.
 pub(super) fn terminal_limit_reached(project: &ProjectSession) -> Option<u32> {
     let limit = project.resource_limits().terminal_session_limit?;
-    (project.terminal_sessions().len() as u32 >= limit).then_some(limit)
+    (project.active_terminal_session_count() >= limit).then_some(limit)
 }
 
 /// The run limit `tekstide-core` refuses a new agent run on: the project's limit, when its active

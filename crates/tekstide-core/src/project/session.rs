@@ -719,7 +719,7 @@ impl ProjectSession {
             ));
         }
         if let Some(limit) = self.resource_limits.terminal_session_limit
-            && self.terminal_sessions.len() as u32 >= limit
+            && self.active_terminal_session_count() >= limit
         {
             return Err(ProjectTerminalError::SessionLimitExceeded { limit });
         }
@@ -2382,6 +2382,23 @@ impl ProjectSession {
             self.agent_runs
                 .iter()
                 .filter(|run| agent_run_status_is_active(run.status))
+                .count(),
+        )
+    }
+
+    /// How many of this session's terminals are still live, by [`terminal_status_is_active`]: the
+    /// count `terminal_session_limit` is checked against. `terminal_sessions` is never pruned within a
+    /// session (an exited terminal stays, so its output can still be read), so counting its length
+    /// counted every terminal since the project was opened, exited ones included, and ending one could
+    /// never make room (review 776, F21: the defect `active_agent_run_count` fixed for runs). The
+    /// limit is a budget for live panes (`metadata.rs`); an exited terminal holds no process. `pub`
+    /// so a caller that checks the limit before it spawns (the shell) asks this and does not count
+    /// `terminal_sessions()` a second way.
+    pub fn active_terminal_session_count(&self) -> u32 {
+        len_as_u32(
+            self.terminal_sessions
+                .iter()
+                .filter(|terminal| terminal_status_is_active(terminal.status()))
                 .count(),
         )
     }
