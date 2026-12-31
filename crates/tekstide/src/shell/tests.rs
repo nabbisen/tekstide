@@ -7492,7 +7492,7 @@ fn a_configured_agent_run_limit_refuses_the_second_launch_in_a_project_opened_af
 }
 
 /// **The limit is on runs that are running, through the real launch path.** The refusal says
-/// "Agent run limit reached (1 running) -- close one to start another"; once the first run has
+/// "This project has reached its limit of 1 AI CLI run in progress ..."; once the first run has
 /// ended, the project has no run running, and the next launch must be allowed. The shell checks
 /// the limit itself, before a plan exists, so this fails if that check counts `agent_runs()`
 /// (every run since the project opened) and not the runs still active.
@@ -31613,4 +31613,72 @@ fn a_newer_run_discards_the_report_field_and_nothing_is_written() {
     );
     assert_eq!(notes_of(&state, &a, &run_a), None);
     assert_eq!(notes_of(&state, &a, &newer), None);
+}
+
+/// Review 776 round 3 (D18): neither `[limit]` line says "close one" (nothing closes a single terminal
+/// or run: it ends when its program does), each is rendered through the nested select in both
+/// forms, 1 and 2, and says what a user can do.
+#[test]
+fn the_terminal_limit_line_names_what_a_user_can_do_in_both_forms() {
+    let mut app_shell = ApplicationShell::new();
+    app_shell
+        .add_project_from_path(fresh_project_dir("n776-limit-text-terminal"))
+        .expect("a freshly created directory is a valid project root");
+    let state = state_with(app_shell);
+    let text = |limit| {
+        super::terminal_launch_refusal_text(
+            &state.catalog,
+            &crate::shell::TerminalLaunchRefusal::SessionLimitExceeded { limit },
+        )
+    };
+    let one = without_isolates(text(1));
+    let two = without_isolates(text(2));
+    assert_eq!(
+        one,
+        "This project has reached its limit of 1 running terminal, AI CLI runs included. To open another, end it: type exit in its shell, or quit its AI CLI."
+    );
+    assert_eq!(
+        two,
+        "This project has reached its limit of 2 running terminals, AI CLI runs included. To open another, end one: type exit in its shell, or quit its AI CLI."
+    );
+    for line in [&one, &two] {
+        assert!(!line.contains("close one"), "{line}");
+        assert!(line.contains("shell"), "{line}");
+        assert!(line.contains("AI CLI runs included"), "{line}");
+    }
+}
+
+#[test]
+fn the_agent_run_limit_line_names_what_a_user_can_do_in_both_forms() {
+    let mut app_shell = ApplicationShell::new();
+    app_shell
+        .add_project_from_path(fresh_project_dir("n776-limit-text-run"))
+        .expect("a freshly created directory is a valid project root");
+    let state = state_with(app_shell);
+    let text = |limit| {
+        agent_run_launch_refusal_text(
+            &state.catalog,
+            &AgentRunLaunchRefusal::RunLimitExceeded { limit },
+        )
+    };
+    let one = without_isolates(text(1));
+    let two = without_isolates(text(2));
+    assert_eq!(
+        one,
+        "This project has reached its limit of 1 AI CLI run in progress. To start another, quit its AI CLI, or raise agent_run_limit in your configuration."
+    );
+    assert_eq!(
+        two,
+        "This project has reached its limit of 2 AI CLI runs in progress. To start another, quit the AI CLI in one of them, or raise agent_run_limit in your configuration."
+    );
+    for line in [&one, &two] {
+        assert!(!line.contains("close one"), "{line}");
+        assert!(line.contains("agent_run_limit"), "{line}");
+    }
+}
+
+/// Fluent wraps a placeable number in U+2068 / U+2069 (bidirectional isolates); they draw as nothing, and
+/// every number this catalog renders has them. Removed here so the test reads the words.
+fn without_isolates(text: String) -> String {
+    text.replace(['\u{2068}', '\u{2069}'], "")
 }

@@ -3504,6 +3504,14 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                     // answer is whoever pressed paste, and the terminal they pasted into has just
                     // stopped being the one in front of them. With none shown, it is the one the
                     // paste was addressed to. Every other reason is about the addressed terminal.
+                    //
+                    // **The `unwrap_or_else` default is unreachable today.** `evaluate` returns
+                    // `WrongTerminal` only when it is given an active terminal to compare with
+                    // (`paste.rs:79-93`, `if let Some(active_terminal)`), and `active_terminal_focus`
+                    // is `Some` only while a terminal is shown **and** has the keyboard. So when none
+                    // is shown there is no active terminal, no comparison, and no `WrongTerminal`
+                    // (the paste is not refused at all). It stays as a default for a future caller of
+                    // the policy that compares without a focus.
                     let belongs_to = if matches!(
                         reason,
                         tekstide_core::runtime::terminal::TerminalInputDecisionReason::WrongTerminal

@@ -553,7 +553,10 @@ terminal-workspace-launch-button = + New Terminal
 # `Debug` text), matching `session-bar-entry`'s own pattern rather than
 # a hardcoded shell-local string.
 terminal-launch-refused = { $reason ->
-    [limit] Terminal limit reached ({ $limit } open) — close one to open another.
+    [limit] { $limit ->
+        [one] This project has reached its limit of 1 running terminal, AI CLI runs included. To open another, end it: type exit in its shell, or quit its AI CLI.
+       *[other] This project has reached its limit of { $limit } running terminals, AI CLI runs included. To open another, end one: type exit in its shell, or quit its AI CLI.
+    }
    *[error] Couldn't start a terminal.
 }
 
@@ -571,7 +574,10 @@ terminal-launch-refused = { $reason ->
 # own id and the `approval/` segment -- stating a number here would be
 # wrong on another machine even when it was right on this one.
 agent-run-launch-refused = { $reason ->
-    [limit] Agent run limit reached ({ $limit } running) — close one to start another.
+    [limit] { $limit ->
+        [one] This project has reached its limit of 1 AI CLI run in progress. To start another, quit its AI CLI, or raise agent_run_limit in your configuration.
+       *[other] This project has reached its limit of { $limit } AI CLI runs in progress. To start another, quit the AI CLI in one of them, or raise agent_run_limit in your configuration.
+    }
     [not-found-in-directories] No usable AI CLI found. Tekstide looked for { $command } in { $searched } and found none it could run there. Install it in one of those places (and make sure it is executable), or set `default_profile` in your configuration to the one you have, and try again.
     [not-found-at-path] Couldn't run the AI CLI at { $command }: it is missing or is not an executable file. Check the path in your configuration, and try again.
     [workspace-blocked] This project isn't trusted yet — grant trust to start an agent run.
