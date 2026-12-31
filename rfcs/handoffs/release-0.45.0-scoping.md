@@ -137,3 +137,15 @@ release.
   - **F22:** `zbus` 5.19.1, for `RUSTSEC-2026-0724`, with a green advisories run. `0.44.0` shipped
     5.19.0.
 - **The commit that lands round 2 is the frozen commit.**
+
+## Decided 2026-12-31: the two limit lines (D18)
+
+- **Review 776's round 2 landed in `e588529b`:**
+  - a blocked paste is seen;
+  - the terminal limit counts live terminals (F21);
+  - `zbus` 5.19.2 and `zvariant` 5.15.2, with the advisories run green (F22).
+- **Both limit refusals said *"close one"*, which nothing does.** The owner decided to rewrite them
+  before the freeze, text only, as D12 did. The freeze is lifted for those two strings and one comment
+  (review 776's round 3). **The commit that lands them is the frozen commit.**
+- **F23 and F24 come after `0.45.0`:** an ended terminal's pane is never dropped, and a run starts past
+  the terminal limit.
