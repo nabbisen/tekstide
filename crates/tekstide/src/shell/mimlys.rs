@@ -559,6 +559,26 @@ fn active_project_id(state: &State) -> Option<ProjectId> {
         .map(|p| p.id().clone())
 }
 
+/// Review 776 (F18 Group A): mimlys's *"This project isn't trusted yet"* names a condition, and goes
+/// when the project is trusted (`notices::remove_ended` calls this after every message). It reads
+/// the test the refusal itself used, [`project_is_trusted`]. mimlys's other notices (the daemon, a
+/// program that was not found) are outside Tekstide: they stay, as the events of their attempt.
+pub(super) fn remove_ended_untrusted_notices(state: &mut State) {
+    let trusted: Vec<ProjectId> = state
+        .mimlys
+        .projects
+        .iter()
+        .filter(|(_, tasks)| matches!(tasks.notice, Some(Notice::Untrusted)))
+        .map(|(id, _)| id.clone())
+        .filter(|id| project_is_trusted(state, id))
+        .collect();
+    for id in trusted {
+        if let Some(tasks) = state.mimlys.projects.get_mut(&id) {
+            tasks.notice = None;
+        }
+    }
+}
+
 fn project_is_trusted(state: &State, id: &ProjectId) -> bool {
     state
         .app_shell

@@ -3652,7 +3652,7 @@ fn launch_terminal_shell_input_switches_to_terminal_immersion_and_launches_a_rea
         "exactly one real pane must be launched"
     );
     assert!(
-        state.terminal_launch_notice.is_none(),
+        active_terminal_launch_notice(&state).is_none(),
         "a successful launch must not leave a stale refusal notice"
     );
 
@@ -3901,15 +3901,15 @@ fn agent_run_launch_shell_input_switches_to_terminal_immersion_and_shows_the_rea
     );
     assert!(
         matches!(
-            state.agent_run_launch_notice,
+            active_agent_run_notice(&state),
             Some(AgentRunLaunchRefusal::Validation(
                 tekstide_core::agent::AgentRunLaunchValidationError::WorkspaceDiscoveryBlocked { .. }
             ))
         ),
         "a fresh, untrusted project must refuse with WorkspaceDiscoveryBlocked: {:?}",
-        state.agent_run_launch_notice
+        active_agent_run_notice(&state)
     );
-    let notice = state.agent_run_launch_notice.as_ref().unwrap();
+    let notice = &active_agent_run_notice(&state).unwrap();
     let notice_text = agent_run_launch_refusal_text(&state.catalog, notice);
     assert!(
         notice_text.to_lowercase().contains("trust"),
@@ -3951,14 +3951,14 @@ fn a_real_workspace_discovery_refusal_writes_a_real_restricted_mode_blocked_reco
 
     assert!(
         matches!(
-            state.agent_run_launch_notice,
+            active_agent_run_notice(&state),
             Some(AgentRunLaunchRefusal::Validation(
                 tekstide_core::agent::AgentRunLaunchValidationError::WorkspaceDiscoveryBlocked { .. }
             ))
         ),
         "test precondition: a fresh, untrusted project must refuse with WorkspaceDiscoveryBlocked: \
          {:?}",
-        state.agent_run_launch_notice
+        active_agent_run_notice(&state)
     );
 
     let audit_store =
@@ -4454,10 +4454,7 @@ fn a_configured_profile_in_a_restricted_project_is_refused_through_the_real_rout
         0,
         "a refused launch must not start a pane"
     );
-    let refusal = state
-        .agent_run_launch_notice
-        .clone()
-        .expect("the refusal must be shown to the user");
+    let refusal = active_agent_run_notice(&state).expect("the refusal must be shown to the user");
     // Which gate refuses -- the discovery one (a configured profile is now
     // assumed to read the workspace) or the final trust one -- is the core's
     // business and has its own tests; what the *user* meets is the same.
@@ -4505,7 +4502,6 @@ fn a_configured_profile_in_a_restricted_project_is_refused_through_the_real_rout
 
     // The control: the same profile, after a real grant.
     trust_the_active_project(&mut state);
-    state.agent_run_launch_notice = None;
     super::launch_agent_run_in_active_project(&mut state);
     let Some(ModalContent::ConfiguredProfileFirstUse(modal)) = state.modal.take() else {
         panic!("a trusted project must be asked to confirm a configured profile's first use");
@@ -6795,7 +6791,7 @@ fn attempt_agent_run_launch_with_profile_spawns_registers_and_selects_a_real_run
         "exactly one real pane must be launched"
     );
     assert!(
-        state.agent_run_launch_notice.is_none(),
+        active_agent_run_notice(&state).is_none(),
         "a successful launch must not leave a stale refusal notice"
     );
 
@@ -12215,7 +12211,8 @@ fn single_line_paste_is_allowed_and_reaches_the_pty() {
         "a single-line paste must be Allowed and reach the real PTY"
     );
     assert_eq!(
-        state.terminal_paste_notice, None,
+        shown_paste_notice(&state),
+        None,
         "an Allowed paste must never leave a refusal notice behind"
     );
 }
@@ -12233,7 +12230,8 @@ fn empty_paste_is_allowed_and_is_a_harmless_no_op() {
         },
     );
     assert_eq!(
-        state.terminal_paste_notice, None,
+        shown_paste_notice(&state),
+        None,
         "an empty clipboard must classify Empty -> Allow, not a refusal"
     );
 }
@@ -12266,7 +12264,8 @@ fn multiline_paste_opens_the_confirmation_dialog_and_writes_nothing_yet() {
         "opening the dialog must not write anything -- only Accept does"
     );
     assert_eq!(
-        state.terminal_paste_notice, None,
+        shown_paste_notice(&state),
+        None,
         "RequiresConfirmation is not a refusal now that a real dialog exists for it"
     );
     match &state.modal {
@@ -12566,7 +12565,7 @@ fn control_containing_paste_is_blocked_outright() {
     let refusal = TerminalPasteRefusal::Blocked(
         tekstide_core::runtime::terminal::TerminalInputDecisionReason::ControlContainingPasteBlocked,
     );
-    assert_eq!(state.terminal_paste_notice, Some(refusal.clone()));
+    assert_eq!(shown_paste_notice(&state), Some(refusal.clone()));
     assert!(
         !terminal_paste_refusal_text(&state.catalog, &refusal).is_empty(),
         "the user pressed a key and is owed a visible answer, not an empty string"
@@ -12583,12 +12582,16 @@ fn control_containing_paste_is_blocked_outright() {
 #[test]
 fn a_paste_targeting_a_different_terminal_than_the_one_focused_now_is_blocked() {
     let mut state = state_with_a_real_terminal_focused("paste-wrong-terminal");
-    let stale_target = tekstide_core::domain::TerminalId::new_uuid();
+    // A second real terminal takes the primary slot: the first is still alive, no longer the one
+    // in front, and is what a paste addressed before the switch still names.
+    let stale_target = shown_terminal_id(&state);
+    super::launch_terminal_in_active_project(&mut state);
+    assert_ne!(shown_terminal_id(&state), stale_target);
 
     let _ = super::update(
         &mut state,
         Message::TerminalPasteResolved {
-            target: stale_target,
+            target: stale_target.clone(),
             content: Some("should-not-appear".to_string()),
         },
     );
@@ -12600,8 +12603,8 @@ fn a_paste_targeting_a_different_terminal_than_the_one_focused_now_is_blocked() 
     }
     assert!(!rendered_demo_pane_text(&state).contains("should-not-appear"));
     assert_eq!(
-        state.terminal_paste_notice,
-        Some(TerminalPasteRefusal::Blocked(
+        state.notices.terminal_paste(&stale_target),
+        Some(&TerminalPasteRefusal::Blocked(
             tekstide_core::runtime::terminal::TerminalInputDecisionReason::WrongTerminal
         ))
     );
@@ -12693,7 +12696,7 @@ fn an_oversized_paste_is_refused_whole_and_reaches_neither_evaluate_nor_the_pty(
         "an over-cap paste must write nothing at all, not a truncated prefix"
     );
     assert_eq!(
-        state.terminal_paste_notice,
+        shown_paste_notice(&state),
         Some(TerminalPasteRefusal::TooLarge)
     );
 }
@@ -12714,7 +12717,7 @@ fn paste_keybinding_with_no_terminal_focused_is_a_silent_noop() {
             ),
         )),
     );
-    assert_eq!(state.terminal_paste_notice, None);
+    assert_eq!(shown_paste_notice(&state), None);
 }
 
 // --- RFC-019 PR-019-D: editing and save ---
@@ -13786,7 +13789,7 @@ fn a_project_opened_through_the_field_refuses_an_agent_run_until_trust_is_grante
          path's own refusal shape"
     );
     assert!(
-        state.agent_run_launch_notice.is_some(),
+        active_agent_run_notice(&state).is_some(),
         "the launch must have been refused, not silently ignored"
     );
 }
@@ -20125,13 +20128,13 @@ fn clicking_launch_ai_cli_run_shows_the_real_trust_refusal_when_untrusted() {
     );
     assert!(
         matches!(
-            state.agent_run_launch_notice,
+            active_agent_run_notice(&state),
             Some(AgentRunLaunchRefusal::Validation(
                 tekstide_core::agent::AgentRunLaunchValidationError::WorkspaceDiscoveryBlocked { .. }
             ))
         ),
         "a fresh, untrusted project must refuse with WorkspaceDiscoveryBlocked: {:?}",
-        state.agent_run_launch_notice
+        active_agent_run_notice(&state)
     );
 }
 
@@ -30693,10 +30696,8 @@ fn f15_state(label: &str, terminal_mode: bool) -> (State, tekstide_core::project
 
 /// The words the notice has on screen now (`terminal_launch_notice_rows` draws exactly this).
 fn agent_run_notice_text(state: &State) -> Option<String> {
-    state
-        .agent_run_launch_notice
-        .as_ref()
-        .map(|refusal| super::agent_run_launch_refusal_text(&state.catalog, refusal))
+    active_agent_run_notice(state)
+        .map(|refusal| super::agent_run_launch_refusal_text(&state.catalog, &refusal))
 }
 
 #[test]
@@ -30754,11 +30755,15 @@ fn a_not_trusted_refusal_goes_when_trust_is_granted_in_either_mode() {
 
 #[test]
 fn granting_trust_leaves_a_refusal_that_is_not_about_trust() {
-    // The clearing is for the condition the notice names: a notice about something else (the
-    // run limit here) is not what a grant changes, and stays until its own launch replaces it.
+    // The removal is for the condition the notice names: a notice about something else (the run
+    // limit here, real: the project's limit is 0, so it is reached) is not what a grant changes.
     let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("f15-limit"));
-    let (mut state, _project_id) = f15_state("f15-limit", false);
-    state.agent_run_launch_notice = Some(AgentRunLaunchRefusal::RunLimitExceeded { limit: 2 });
+    let (mut state, project_id) = f15_state("f15-limit", false);
+    set_run_limit(&mut state, &project_id, Some(0));
+    state.notices.set_agent_run_launch(
+        project_id,
+        AgentRunLaunchRefusal::RunLimitExceeded { limit: 0 },
+    );
     press_trust_settings_action(&mut state);
     let _ = super::update(&mut state, Message::TrustGrantGrantPressed);
     let words = agent_run_notice_text(&state).expect("a notice about the limit stays");
@@ -31020,4 +31025,521 @@ fn a_reject_with_a_store_and_an_approval_with_its_record_are_as_before() {
             .any(|(_, outcome)| *outcome == tekstide_core::audit::AuditOutcome::Authorized),
         "the authorizing record was written first: {kinds:?}"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review 776: F18 Group A (a refusal belongs to what it is about, and goes when its condition
+// does) and F20 (a report field belongs to its run)
+// ---------------------------------------------------------------------------------------------
+
+/// The refusal the active project has for its last agent run launch.
+fn active_agent_run_notice(state: &State) -> Option<AgentRunLaunchRefusal> {
+    let project = state.app_shell.state().active_project_id()?;
+    state.notices.agent_run_launch(project).cloned()
+}
+
+/// The refusal the active project has for its last terminal launch.
+fn active_terminal_launch_notice(state: &State) -> Option<crate::shell::TerminalLaunchRefusal> {
+    let project = state.app_shell.state().active_project_id()?;
+    state.notices.terminal_launch(project).cloned()
+}
+
+fn shown_terminal_id(state: &State) -> tekstide_core::domain::TerminalId {
+    super::notices::shown_terminal(state).expect("a terminal is shown")
+}
+
+/// The paste refusal drawn now: the one for the terminal shown, if it has one.
+fn shown_paste_notice(state: &State) -> Option<TerminalPasteRefusal> {
+    let terminal = super::notices::shown_terminal(state)?;
+    state.notices.terminal_paste(&terminal).cloned()
+}
+
+/// How many refusal lines the terminal workspace draws for the project shown now.
+fn refusal_lines_drawn(state: &State) -> usize {
+    super::terminal_launch_notice_rows(state).len()
+}
+
+fn set_run_limit(
+    state: &mut State,
+    project: &tekstide_core::project::ProjectId,
+    limit: Option<u32>,
+) {
+    let project = state.app_shell.state_mut().project_mut(project).unwrap();
+    let mut limits = project.resource_limits();
+    limits.agent_run_limit = limit;
+    project.set_resource_limits(limits);
+}
+
+fn set_terminal_limit(
+    state: &mut State,
+    project: &tekstide_core::project::ProjectId,
+    limit: Option<u32>,
+) {
+    let project = state.app_shell.state_mut().project_mut(project).unwrap();
+    let mut limits = project.resource_limits();
+    limits.terminal_session_limit = limit;
+    project.set_resource_limits(limits);
+}
+
+/// A message that changes nothing the notices read: `update` runs its sweep after it, as after any.
+fn any_message(state: &mut State) {
+    let _ = super::update(
+        state,
+        Message::ExplorerViewportMeasured(iced::Size::new(400.0, 300.0)),
+    );
+}
+
+fn add_another_project(state: &mut State, label: &str) -> tekstide_core::project::ProjectId {
+    let id = match state
+        .app_shell
+        .add_project_from_path(fresh_project_dir(label))
+        .expect("a freshly created directory is a valid project root")
+    {
+        tekstide_core::app::AddProjectOutcome::Added(id)
+        | tekstide_core::app::AddProjectOutcome::FocusedExisting(id) => id,
+    };
+    // The new project is the one shown, as when a person opens it.
+    assert!(state.app_shell.state_mut().switch_active_project(&id));
+    id
+}
+
+fn show_project(state: &mut State, project: &tekstide_core::project::ProjectId) {
+    assert!(state.app_shell.state_mut().switch_active_project(project));
+}
+
+#[test]
+fn a_terminal_limit_refusal_is_not_drawn_in_another_project() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-term-other"));
+    let (mut state, a) = state_with_a_real_project("n776-term-other");
+    let b = add_another_project(&mut state, "n776-term-other-b");
+    show_project(&mut state, &a);
+    set_terminal_limit(&mut state, &a, Some(0));
+    super::launch_terminal_in_active_project(&mut state);
+    any_message(&mut state);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        1,
+        "A says its limit is reached"
+    );
+
+    show_project(&mut state, &b);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        0,
+        "B has no refusal of its own"
+    );
+    show_project(&mut state, &a);
+    assert_eq!(refusal_lines_drawn(&state), 1, "and A's is still A's");
+}
+
+#[test]
+fn a_terminal_limit_refusal_goes_when_the_limit_no_longer_holds() {
+    // No production path lowers a project's terminal count (an exited session stays listed, and
+    // counts), so the condition ends here the one way it can: the limit rises above the count.
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-term-ends"));
+    let (mut state, a) = state_with_a_real_project("n776-term-ends");
+    set_terminal_limit(&mut state, &a, Some(0));
+    super::launch_terminal_in_active_project(&mut state);
+    any_message(&mut state);
+    assert_eq!(refusal_lines_drawn(&state), 1);
+
+    set_terminal_limit(&mut state, &a, Some(5));
+    any_message(&mut state);
+    assert_eq!(refusal_lines_drawn(&state), 0, "the limit no longer holds");
+
+    // It does not come back with the limit: a new attempt makes a new line.
+    set_terminal_limit(&mut state, &a, Some(0));
+    any_message(&mut state);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        0,
+        "the old line is gone, not hidden"
+    );
+    super::launch_terminal_in_active_project(&mut state);
+    any_message(&mut state);
+    assert_eq!(refusal_lines_drawn(&state), 1);
+}
+
+#[test]
+fn an_agent_run_refusal_is_not_drawn_in_another_project() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-run-other"));
+    let (mut state, a) = state_with_a_real_project("n776-run-other");
+    let b = add_another_project(&mut state, "n776-run-other-b");
+    show_project(&mut state, &a);
+    super::launch_agent_run_in_active_project(&mut state);
+    any_message(&mut state);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        1,
+        "A is not trusted: it says so"
+    );
+
+    show_project(&mut state, &b);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        0,
+        "B was not refused: nothing is said in it"
+    );
+    show_project(&mut state, &a);
+    assert_eq!(refusal_lines_drawn(&state), 1);
+}
+
+#[test]
+fn a_not_trusted_refusal_in_one_project_is_not_cleared_by_trust_granted_to_another() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-trust-other"));
+    let (mut state, a) = state_with_a_real_project("n776-trust-other");
+    let b = add_another_project(&mut state, "n776-trust-other-b");
+    show_project(&mut state, &a);
+    super::launch_agent_run_in_active_project(&mut state);
+    show_project(&mut state, &b);
+    super::launch_agent_run_in_active_project(&mut state);
+    any_message(&mut state);
+    assert!(state.notices.agent_run_launch(&a).is_some());
+    assert!(state.notices.agent_run_launch(&b).is_some());
+
+    // Trust is granted to B, through the real dialog.
+    press_trust_settings_action(&mut state);
+    let _ = super::update(&mut state, Message::TrustGrantGrantPressed);
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .project(&b)
+            .unwrap()
+            .trust_state()
+            .label(),
+        "Trusted"
+    );
+    assert!(
+        state.notices.agent_run_launch(&b).is_none(),
+        "B's line is gone: B is trusted"
+    );
+    assert!(
+        state.notices.agent_run_launch(&a).is_some(),
+        "A is still not trusted, and says so"
+    );
+    show_project(&mut state, &a);
+    assert_eq!(refusal_lines_drawn(&state), 1);
+}
+
+#[test]
+fn a_not_trusted_line_does_not_return_when_trust_is_revoked_without_a_new_attempt() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-no-return"));
+    let (mut state, a) = state_with_a_real_project("n776-no-return");
+    super::launch_agent_run_in_active_project(&mut state);
+    assert_eq!(refusal_lines_drawn(&state), 1);
+    trust_the_active_project(&mut state);
+    any_message(&mut state);
+    assert_eq!(refusal_lines_drawn(&state), 0, "trusted: the line is gone");
+
+    tekstide_core::audit::revoke_project_trust_without_a_store(
+        state.app_shell.state_mut().project_mut(&a).unwrap(),
+    );
+    any_message(&mut state);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        0,
+        "not trusted again, but nothing was attempted: no line"
+    );
+    super::launch_agent_run_in_active_project(&mut state);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        1,
+        "a new attempt makes a new one"
+    );
+}
+
+#[test]
+fn each_project_keeps_its_own_refusal_while_it_holds() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-per-project"));
+    let (mut state, a) = state_with_a_real_project("n776-per-project");
+    let b = add_another_project(&mut state, "n776-per-project-b");
+    show_project(&mut state, &a);
+    super::launch_agent_run_in_active_project(&mut state);
+    show_project(&mut state, &b);
+    set_terminal_limit(&mut state, &b, Some(0));
+    super::launch_agent_run_in_active_project(&mut state);
+    super::launch_terminal_in_active_project(&mut state);
+    any_message(&mut state);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        2,
+        "B: not trusted, and its terminal limit"
+    );
+    show_project(&mut state, &a);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        1,
+        "A's own line is still there, and only its own"
+    );
+}
+
+#[test]
+fn an_agent_run_limit_refusal_goes_when_the_run_ends() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-run-ends"));
+    let mut app_shell = ApplicationShell::new();
+    app_shell
+        .add_project_from_path(fresh_project_dir("n776-run-ends"))
+        .expect("a freshly created directory is a valid project root");
+    let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project_id()
+        .cloned()
+        .unwrap();
+    set_run_limit(&mut state, &project_id, Some(1));
+    attempt_agent_run_launch_with_profile(&mut state, marker_script_profile())
+        .expect("the first run launches");
+    let terminal_id = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .agent_runs()[0]
+        .terminal_id
+        .clone()
+        .unwrap();
+
+    super::launch_agent_run_in_active_project(&mut state);
+    any_message(&mut state);
+    let words = agent_run_notice_text(&state).expect("the limit is reached: it says so");
+    assert!(words.contains("limit"), "{words}");
+
+    super::record_terminal_exit(
+        &mut state,
+        terminal_id,
+        tekstide_core::runtime::terminal::TerminationOutcome::Exited { exit_status: 0 },
+    );
+    any_message(&mut state);
+    assert_eq!(
+        agent_run_notice_text(&state),
+        None,
+        "the run ended: the limit no longer holds, and the line is gone"
+    );
+}
+
+fn marker_script_profile() -> tekstide_core::agent::AiCliProfile {
+    tekstide_core::agent::AiCliProfile::new(
+        "transcript-marker-script",
+        "Transcript Marker Script (test-only)",
+        tekstide_core::agent::AiCliProfileSource::BuiltIn,
+        tekstide_core::agent::AiCliExecutable::Absolute {
+            path: transcript_marker_script_path(),
+            provenance: tekstide_core::agent::AiCliExecutableProvenance::SystemPathReviewed,
+        },
+        tekstide_core::domain::AgentCompatibilityLevel::Supervised,
+    )
+}
+
+fn too_large_paste() -> String {
+    "a".repeat(300 * 1024)
+}
+
+fn refuse_a_paste_into_the_shown_terminal(state: &mut State) {
+    let target = shown_terminal_id(state);
+    let _ = super::update(
+        state,
+        Message::TerminalPasteResolved {
+            target,
+            content: Some(too_large_paste()),
+        },
+    );
+}
+
+#[test]
+fn a_paste_refusal_is_not_drawn_in_another_project() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-paste-other"));
+    let mut state = state_with_a_real_terminal_focused("n776-paste-other");
+    let a = state
+        .app_shell
+        .state()
+        .active_project_id()
+        .cloned()
+        .unwrap();
+    refuse_a_paste_into_the_shown_terminal(&mut state);
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        1,
+        "the paste refusal is drawn in A"
+    );
+
+    let b = add_another_project(&mut state, "n776-paste-other-b");
+    super::launch_terminal_in_active_project(&mut state);
+    assert_eq!(state.app_shell.state().active_project_id(), Some(&b));
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        0,
+        "B has its own terminal, and A's refusal is not about it"
+    );
+    show_project(&mut state, &a);
+    assert_eq!(refusal_lines_drawn(&state), 1, "back in A it is still A's");
+}
+
+#[test]
+fn a_paste_refusal_is_not_drawn_for_another_terminal_of_the_same_project() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n776-paste-same"));
+    let mut state = state_with_a_real_terminal_focused("n776-paste-same");
+    let first = shown_terminal_id(&state);
+    refuse_a_paste_into_the_shown_terminal(&mut state);
+    assert_eq!(refusal_lines_drawn(&state), 1);
+
+    super::launch_terminal_in_active_project(&mut state);
+    assert_ne!(
+        shown_terminal_id(&state),
+        first,
+        "a second terminal is in front"
+    );
+    assert_eq!(
+        refusal_lines_drawn(&state),
+        0,
+        "the refusal was about the first terminal"
+    );
+    // The next paste, in the terminal now shown, is the next attempt of its kind for *it*; the first
+    // terminal's refusal is its own and stays until its next paste or its end.
+    assert!(state.notices.terminal_paste(&first).is_some());
+}
+
+#[test]
+fn the_mimlys_not_trusted_line_goes_when_trust_is_granted() {
+    let _state_dir = temp_audit_state_dir("mimlys-audit");
+    let _audit_dir = test_audit_state_dir(&_state_dir);
+    let (mut state, project, _fake, _c) = mimlys_state("n776-mimlys-trust", false);
+    let _ = press_open_mimlys(&mut state);
+    let _ = super::update(&mut state, Message::MimlysStartButtonPressed);
+    assert_eq!(
+        state.mimlys.projects[&project].notice,
+        Some(super::mimlys::Notice::Untrusted)
+    );
+
+    trust_the_active_project(&mut state);
+    any_message(&mut state);
+    assert_eq!(
+        state.mimlys.projects[&project].notice, None,
+        "the project is trusted: the line that says it is not is gone"
+    );
+}
+
+// ---- F20 ------------------------------------------------------------------------------------
+
+/// Project A with a launched run on its report, and project B likewise; A is shown.
+fn two_reports(
+    label: &str,
+) -> (
+    State,
+    tekstide_core::project::ProjectId,
+    tekstide_core::domain::AgentRunId,
+    tekstide_core::project::ProjectId,
+    tekstide_core::domain::AgentRunId,
+) {
+    let (mut state, _root, a, run_a, _dir) =
+        state_with_a_launched_run_on_the_report(&format!("{label}-a"));
+    let b = add_another_project(&mut state, &format!("{label}-b"));
+    trust_the_active_project(&mut state);
+    attempt_agent_run_launch_with_profile_and_state_root(
+        &mut state,
+        marker_script_profile(),
+        Some(fresh_state_root_dir()),
+    )
+    .expect("B's run launches");
+    let run_b = state
+        .app_shell
+        .state()
+        .project(&b)
+        .unwrap()
+        .agent_runs()
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    super::open_current_agent_run_detail(&mut state);
+    show_project(&mut state, &a);
+    (state, a, run_a, b, run_b)
+}
+
+fn notes_of(
+    state: &State,
+    project: &tekstide_core::project::ProjectId,
+    run: &tekstide_core::domain::AgentRunId,
+) -> Option<String> {
+    state
+        .app_shell
+        .state()
+        .project(project)
+        .unwrap()
+        .agent_run_or_restored(run)
+        .unwrap()
+        .notes()
+        .map(str::to_owned)
+}
+
+#[test]
+fn a_note_typed_on_one_report_is_not_saved_to_another_projects_run() {
+    let (mut state, a, run_a, b, run_b) = two_reports("f20-other");
+    report_press(&mut state, "n");
+    report_type(&mut state, "typedina");
+
+    show_project(&mut state, &b);
+    let _ = super::update(&mut state, Message::RunReportFieldSubmitPressed);
+    assert_eq!(
+        notes_of(&state, &b, &run_b),
+        None,
+        "nothing is written to B's run"
+    );
+    assert_eq!(
+        notes_of(&state, &a, &run_a),
+        None,
+        "nor is it saved to A's yet"
+    );
+    assert!(
+        state.run_report_field.is_some(),
+        "the text is kept: a glance elsewhere must not lose what was typed"
+    );
+
+    // B's own report does not show A's field, and does not give it keys.
+    report_type(&mut state, "xyz");
+    assert_eq!(state.run_report_field.as_ref().unwrap().buffer, "typedina");
+
+    // Back on A: the text is there, and Save writes to A's run.
+    show_project(&mut state, &a);
+    assert_eq!(state.run_report_field.as_ref().unwrap().buffer, "typedina");
+    let _ = super::update(&mut state, Message::RunReportFieldSubmitPressed);
+    assert_eq!(notes_of(&state, &a, &run_a).as_deref(), Some("typedina"));
+    assert_eq!(notes_of(&state, &b, &run_b), None);
+    assert!(state.run_report_field.is_none());
+}
+
+#[test]
+fn a_newer_run_discards_the_report_field_and_nothing_is_written() {
+    let (mut state, a, run_a, _b, _run_b) = two_reports("f20-newer");
+    report_press(&mut state, "n");
+    report_type(&mut state, "typedina");
+    assert!(state.run_report_field.is_some());
+
+    attempt_agent_run_launch_with_profile_and_state_root(
+        &mut state,
+        marker_script_profile(),
+        Some(fresh_state_root_dir()),
+    )
+    .expect("a newer run launches in A");
+    let newer = state
+        .app_shell
+        .state()
+        .project(&a)
+        .unwrap()
+        .agent_runs()
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    assert_ne!(newer, run_a);
+    any_message(&mut state);
+
+    assert!(
+        state.run_report_field.is_none(),
+        "the run the field was for no longer has the report's place"
+    );
+    assert_eq!(notes_of(&state, &a, &run_a), None);
+    assert_eq!(notes_of(&state, &a, &newer), None);
 }

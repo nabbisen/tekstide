@@ -37,6 +37,11 @@ pub(crate) enum RunReportFieldKind {
 /// nothing is applied until it is submitted.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RunReportField {
+    /// Review 776, F20: **the run this field belongs to**, recorded when it opened. Save writes to
+    /// it and to nothing else; the field is drawn and given keys only while its run's report is
+    /// shown; and it is discarded only when that report can no longer be shown (its project
+    /// closed, or a newer run took the report's place), never by a glance at another project.
+    pub(super) run: (ProjectId, AgentRunId),
     pub(super) kind: RunReportFieldKind,
     pub(super) buffer: String,
     /// For an export: what the file will contain, read **once, when the field
@@ -68,6 +73,36 @@ fn field_cap(kind: RunReportFieldKind) -> usize {
 }
 
 /// The report's subject: what `Ctrl+Alt+R` opens and the view renders.
+/// Review 776, F20: the open field, **when it is the one for the run shown**. A field whose run is
+/// not on screen keeps its text and takes no keys.
+fn displayed_field(state: &State) -> Option<&RunReportField> {
+    let displayed = displayed_run(state)?;
+    state
+        .run_report_field
+        .as_ref()
+        .filter(|field| field.run == displayed)
+}
+
+/// Review 776, F20: called by `update` after every message. A field is discarded only when its
+/// run's report **can no longer be shown**: its project is closed, or a newer run has taken the
+/// report's place (`latest_agent_run_for_display`). Not by switching to another project and back:
+/// a glance elsewhere must not lose what was typed.
+pub(super) fn discard_field_of_a_run_no_longer_shown(state: &mut State) {
+    let Some(field) = state.run_report_field.as_ref() else {
+        return;
+    };
+    let (project_id, run_id) = &field.run;
+    let still_the_report_of_its_project = state
+        .app_shell
+        .state()
+        .project(project_id)
+        .and_then(|project| project.latest_agent_run_for_display())
+        .is_some_and(|latest| latest.id == *run_id);
+    if !still_the_report_of_its_project {
+        state.run_report_field = None;
+    }
+}
+
 fn displayed_run(state: &State) -> Option<(ProjectId, AgentRunId)> {
     let project = state.app_shell.state().active_project()?;
     (project.mode() == ProjectMode::Content
@@ -88,7 +123,7 @@ pub(super) fn handle_agent_run_report_key(
     if state.modal.is_some() || displayed_run(state).is_none() {
         return Task::none();
     }
-    if state.run_report_field.is_some() {
+    if displayed_field(state).is_some() {
         return field_key(state, key);
     }
     // RFC-028 D9: `.command()`, not `.control()` -- this guard exists so
@@ -160,7 +195,12 @@ fn field_key(state: &mut State, key: &input::KeyPress) -> Task<Message> {
 /// enforced once. A line-shaped field takes no newline; a paste's `\r\n` is a
 /// newline like any other.
 fn push_to_field(state: &mut State, text: &str) {
-    let Some(field) = state.run_report_field.as_mut() else {
+    let displayed = displayed_run(state);
+    let Some(field) = state
+        .run_report_field
+        .as_mut()
+        .filter(|field| Some(&field.run) == displayed.as_ref())
+    else {
         return;
     };
     let multi_line = field.kind == RunReportFieldKind::Notes;
@@ -228,6 +268,7 @@ pub(super) fn open_field(state: &mut State, kind: RunReportFieldKind) {
     };
     state.run_report_notice = None;
     state.run_report_field = Some(RunReportField {
+        run: (project_id, run_id),
         kind,
         buffer,
         export_contents,
@@ -245,10 +286,12 @@ pub(super) fn field_submit(state: &mut State) {
     let Some(field) = state.run_report_field.clone() else {
         return;
     };
-    let Some((project_id, run_id)) = displayed_run(state) else {
-        state.run_report_field = None;
+    // Review 776, F20: **the field's own run, never the one displayed now.** If the report shown is
+    // another, nothing is written and the text is kept for when its own report is shown again.
+    let (project_id, run_id) = field.run.clone();
+    if displayed_run(state).as_ref() != Some(&field.run) {
         return;
-    };
+    }
     state.run_report_notice = None;
     match field.kind {
         RunReportFieldKind::CustomClassification => {
@@ -556,7 +599,7 @@ pub(super) fn controls_view<'a>(state: &'a State, run: &'a AgentRun) -> Element<
         .into(),
     );
 
-    if let Some(field) = &state.run_report_field {
+    if let Some(field) = displayed_field(state) {
         lines.push(field_view(state, field));
     }
     if let Some(notice) = &state.run_report_notice {

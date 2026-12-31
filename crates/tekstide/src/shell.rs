@@ -1177,26 +1177,15 @@ pub struct State {
     /// time (`active_project_terminal_sessions`), not cached alongside
     /// these panes.
     terminal_panes: Vec<crate::surface::terminal::TerminalPane>,
-    /// Terminal launch UX handoff: the most recent launch refusal, if
-    /// any -- shell-local, transient UI feedback (like `modal`), not
-    /// core state; the underlying fact (how many sessions exist, what
-    /// the limit is) is read fresh from `tekstide-core` each time a
-    /// launch is attempted, never cached here. Cleared at the start of
-    /// every new launch attempt, so it never outlives the situation that
-    /// produced it.
-    terminal_launch_notice: Option<TerminalLaunchRefusal>,
-    /// RFC-022 PR-022-D: the same shell-local, transient shape as
-    /// `terminal_launch_notice`, for `LaunchAgentRun`'s own refusals --
-    /// most commonly `ExecutableUnavailable` ("no AI CLI found"), the
-    /// honest, common first-run state, not a bug to route around (see
-    /// response 218). Cleared at the start of every new launch attempt.
-    agent_run_launch_notice: Option<AgentRunLaunchRefusal>,
-    /// RFC-018 PR-018-B: the most recent paste refusal, if any -- same
-    /// shell-local, transient shape as `terminal_launch_notice`. Never
-    /// holds a successful paste (`TerminalPasteRefusal` cannot represent
-    /// `Allow` -- see its own doc comment), and is cleared at the start
-    /// of every new paste attempt.
-    terminal_paste_notice: Option<TerminalPasteRefusal>,
+    /// Review 776 (F18 Group A): the refusal lines of the terminal workspace -- a terminal launch
+    /// refused, an agent run launch refused (RFC-022 PR-022-D), a paste refused (RFC-018 PR-018-B).
+    /// **Each belongs to what it is about** (a project; for a paste, the terminal session it was
+    /// refused in) and is drawn only while that is what is shown. **A refusal that names a condition
+    /// (a limit, a project that is not trusted) is removed when the condition stops holding**
+    /// (`notices::remove_ended`, applied after every message); a refusal that reports an event stays
+    /// until the next attempt of its kind in the same subject, or until the subject is gone. See
+    /// `notices`' module doc for the rule.
+    notices: notices::Notices,
     /// RFC-065 PR-065-D: the most recent save-all result, if any -- shell-local, transient,
     /// the same shape `terminal_paste_notice` above already is. Shown in the editor's own
     /// chrome (`content_mode_editor_view`) whenever `Some`, success included: a save-all that
@@ -1950,9 +1939,7 @@ impl State {
             measurement,
             typing_doc,
             terminal_panes,
-            terminal_launch_notice: None,
-            agent_run_launch_notice: None,
-            terminal_paste_notice: None,
+            notices: notices::Notices::default(),
             save_all_notice: None,
             recovery_persist_refusals: Vec::new(),
             explorer_highlight: 0,
@@ -3062,6 +3049,10 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
     // folder -- is followed after it, whichever path in `update_message` made it.
     let list_before = modal_list_position(state);
     let task = update_message(state, message);
+    // Review 776: **the one place** a refusal that has ended is removed, and a report field whose
+    // run can no longer be shown is discarded -- after every message, whichever path it took.
+    notices::remove_ended(state);
+    run_report::discard_field_of_a_run_no_longer_shown(state);
     // RFC-083 T4: what the system said is put in force here, after any message, once no theme picker
     // holds it back (it applies when the picker has closed, whichever way it closed).
     system_theme::apply_latest(state);
@@ -3444,7 +3435,9 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             // always sees the paste's real, complete content now, or the
             // paste is refused before it is ever called.
             let Some(content) = content_within_bound(content) else {
-                state.terminal_paste_notice = Some(TerminalPasteRefusal::TooLarge);
+                state
+                    .notices
+                    .set_terminal_paste(target.clone(), TerminalPasteRefusal::TooLarge);
                 return Task::none();
             };
             let project_id = project.id().clone();
@@ -3506,7 +3499,9 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                         )
                         .record_paste_blocked(project_id, target.clone());
                     }
-                    state.terminal_paste_notice = Some(TerminalPasteRefusal::Blocked(reason));
+                    state
+                        .notices
+                        .set_terminal_paste(target.clone(), TerminalPasteRefusal::Blocked(reason));
                 }
             }
         }
@@ -4639,8 +4634,7 @@ fn launch_terminal(
     audit_health: &mut tekstide_core::audit::AuditHealth,
 ) -> Result<crate::surface::terminal::TerminalPane, TerminalLaunchRefusal> {
     if let Some(project) = app_shell.state().active_project()
-        && let Some(limit) = project.resource_limits().terminal_session_limit
-        && project.terminal_sessions().len() as u32 >= limit
+        && let Some(limit) = notices::terminal_limit_reached(project)
     {
         return Err(TerminalLaunchRefusal::SessionLimitExceeded { limit });
     }
@@ -5228,10 +5222,15 @@ fn launch_agent_run_in_active_project(state: &mut State) {
     if state.modal.is_some() {
         return;
     }
-    state.agent_run_launch_notice = None;
+    let launching_in = state.app_shell.state().active_project_id().cloned();
+    if let Some(project_id) = &launching_in {
+        state.notices.clear_agent_run_launch(project_id);
+    }
     if let Err(refusal) = attempt_agent_run_launch(state) {
         record_restricted_mode_blocked_if_applicable(state, &refusal);
-        state.agent_run_launch_notice = Some(refusal);
+        if let Some(project_id) = launching_in {
+            state.notices.set_agent_run_launch(project_id, refusal);
+        }
     }
     state.app_shell.dispatch(AppCommand::LaunchAgentRun);
     ensure_explorer_scanned(state);
@@ -5471,9 +5470,7 @@ fn attempt_prepared_agent_run_launch(
         let Some(project) = state.app_shell.state().active_project() else {
             return Ok(());
         };
-        if let Some(limit) = project.resource_limits().agent_run_limit
-            && project.active_agent_run_count() >= limit
-        {
+        if let Some(limit) = notices::run_limit_reached(project) {
             return Err(AgentRunLaunchRefusal::RunLimitExceeded { limit });
         }
 
@@ -7984,9 +7981,14 @@ fn launch_terminal_in_active_project(state: &mut State) {
     if state.modal.is_some() {
         return;
     }
-    state.terminal_launch_notice = None;
-    if let Err(refusal) = attempt_terminal_launch(state) {
-        state.terminal_launch_notice = Some(refusal);
+    let launching_in = state.app_shell.state().active_project_id().cloned();
+    if let Some(project_id) = &launching_in {
+        state.notices.clear_terminal_launch(project_id);
+    }
+    if let Err(refusal) = attempt_terminal_launch(state)
+        && let Some(project_id) = launching_in
+    {
+        state.notices.set_terminal_launch(project_id, refusal);
     }
     state.app_shell.dispatch(AppCommand::LaunchTerminal);
     ensure_explorer_scanned(state);
@@ -8032,7 +8034,9 @@ fn write_terminal_input(state: &mut State, target: &TerminalId, bytes: &[u8]) ->
 /// `attempt_terminal_launch` already sets, and reading the clipboard at
 /// all when there is nowhere to paste would be pointless I/O.
 fn attempt_paste_into_terminal(state: &mut State) -> Task<Message> {
-    state.terminal_paste_notice = None;
+    if let Some(shown) = notices::shown_terminal(state) {
+        state.notices.clear_terminal_paste(&shown);
+    }
     let Some(target) = active_terminal_focus(state) else {
         return Task::none();
     };
@@ -12255,21 +12259,28 @@ fn launch_terminal_button(state: &State) -> Element<'_, Message> {
 /// winning.
 fn terminal_launch_notice_rows(state: &State) -> Vec<Element<'_, Message>> {
     let mut rows = Vec::new();
-    if let Some(refusal) = state.terminal_launch_notice.as_ref() {
+    // Review 776: each line is drawn only for what it is about -- the project shown, and, for a
+    // paste, the terminal shown.
+    let Some(project_id) = state.app_shell.state().active_project_id() else {
+        return rows;
+    };
+    if let Some(refusal) = state.notices.terminal_launch(project_id) {
         rows.push(
             text(terminal_launch_refusal_text(&state.catalog, refusal))
                 .size(state.theme.font_size_body())
                 .into(),
         );
     }
-    if let Some(refusal) = state.terminal_paste_notice.as_ref() {
+    if let Some(refusal) =
+        notices::shown_terminal(state).and_then(|terminal| state.notices.terminal_paste(&terminal))
+    {
         rows.push(
             text(terminal_paste_refusal_text(&state.catalog, refusal))
                 .size(state.theme.font_size_body())
                 .into(),
         );
     }
-    if let Some(refusal) = state.agent_run_launch_notice.as_ref() {
+    if let Some(refusal) = state.notices.agent_run_launch(project_id) {
         rows.push(
             text(agent_run_launch_refusal_text(&state.catalog, refusal))
                 .size(state.theme.font_size_body())
@@ -13632,7 +13643,10 @@ fn confirm_and_launch_configured_profile(state: &mut State, modal: &ConfiguredPr
     // "Launch it" saw the dialog close and nothing else. It is kept like the refusal of every
     // other launch, and drawn where that one is: `terminal_launch_notice_rows`, at the top of
     // the terminal workspace, which every way of starting a launch has already opened.
-    state.agent_run_launch_notice = None;
+    let launching_in = state.app_shell.state().active_project_id().cloned();
+    if let Some(project_id) = &launching_in {
+        state.notices.clear_agent_run_launch(project_id);
+    }
     if let Err(refusal) = attempt_prepared_agent_run_launch(
         state,
         profile,
@@ -13641,7 +13655,9 @@ fn confirm_and_launch_configured_profile(state: &mut State, modal: &ConfiguredPr
         modal.transcript_budget_exhausted,
     ) {
         record_restricted_mode_blocked_if_applicable(state, &refusal);
-        state.agent_run_launch_notice = Some(refusal);
+        if let Some(project_id) = launching_in {
+            state.notices.set_agent_run_launch(project_id, refusal);
+        }
     }
 }
 
@@ -13909,18 +13925,9 @@ fn apply_workspace_trust_grant(state: &mut State, modal: &TrustGrantModal) {
             .insert(modal.project_id.clone(), trust_before);
     }
     persist_recent_project_entry(state, &modal.project_id, UnsavedProjectChange::GrantTrust);
-    // Review 774, F15: **a refusal notice says what is true now.** A launch refused because the
-    // project was not trusted left its line on screen until the next launch attempt (the only
-    // place `agent_run_launch_notice` was cleared), so the pane said *"This project isn't trusted
-    // yet"* beside a status bar that said *Trusted*. The condition the line names has stopped
-    // holding: the line goes, in either mode (the notice is not part of a mode).
-    if state
-        .agent_run_launch_notice
-        .as_ref()
-        .is_some_and(|refusal| agent_run_launch_refusal_symbol(refusal) == "workspace-blocked")
-    {
-        state.agent_run_launch_notice = None;
-    }
+    // Review 776: the *"isn't trusted yet"* refusal (review 774, F15) is no longer cleared here.
+    // `notices::remove_ended` removes it after this message, for the project that was granted and
+    // for no other.
 }
 
 /// RFC-081 work order, 742 round 2: the four changes to a project's saved
@@ -17237,6 +17244,7 @@ mod audit_view {
 use audit_view::AuditViewState;
 
 mod mimlys;
+mod notices;
 mod run_report;
 mod system_theme;
 mod theme_picker;

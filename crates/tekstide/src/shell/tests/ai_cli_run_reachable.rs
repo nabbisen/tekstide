@@ -131,9 +131,9 @@ fn a_runs_terminal_is_primary_after_launch_and_a_key_reaches_its_process() {
         "the run's pane is registered"
     );
     assert!(
-        state.agent_run_launch_notice.is_none(),
+        active_agent_run_notice(&state).is_none(),
         "{:?}",
-        state.agent_run_launch_notice
+        active_agent_run_notice(&state)
     );
     let project = state.app_shell.state().active_project().unwrap();
     let run = project.agent_runs().last().expect("a run was launched");
@@ -488,7 +488,7 @@ fn a_launch_refusal_is_visible_wherever_a_launch_can_start() {
 
 fn assert_refusal_is_drawn(state: &State, place: &str) {
     assert!(
-        state.agent_run_launch_notice.is_some(),
+        active_agent_run_notice(state).is_some(),
         "{place}: the refusal is held"
     );
     assert_eq!(
