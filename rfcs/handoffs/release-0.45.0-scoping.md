@@ -194,4 +194,6 @@ request 777** (`next-release-housekeeping.md`, *Ordered 2027-01-01*).
 
   The freeze is lifted for those only (request 781, `before-0-45-0-sidebar-keys-work-order.md`). The
   commit that lands them is the frozen commit.
-- **F33** (focus can rest on an undrawn zone) **comes after `0.45.0`.**
+- **F33** (focus can rest on an undrawn zone) **was moved into the same order** on checking it against
+  the owner's philosophy: safe without it, but a user could not tell where focus went. The flake's fix
+  now asserts each test's own expectation, not always `true`.

@@ -21,13 +21,14 @@ the frozen commit. Request 781.*
   `ActiveProjectWorkspace`; the other two routes reach nothing.
 - **`handle_explorer_key`'s own guard keeps only what is its own.** Say in its doc that the route is
   decided by the arm.
-- **Focus is not moved.** A `Tab` on the board still lands on the undrawn sidebar, and the press does
-  nothing. That is F33, after `0.45.0`. Don't change the focus cycle.
+- **Focus moves only through zones that are drawn (F33, amended in; see the amendment at the end).**
 
 **Tests,** each through the real `update`, with the active project's explorer having a highlighted
 file, and **each with a control in the workspace** (the same key does its work there):
 - on the Project Board, focus on the sidebar: `Down` leaves the explorer's highlight, and `Enter`
-  opens no file and leaves the project's mode;
+  opens no file and leaves the project's mode. **Set the focus directly** (`state.focus`): with the
+  amendment's focus rule, `Tab` no longer reaches the sidebar there. The test holds the key rule on
+  its own, so each rule is proved without the other;
 - the same on the audit view.
 
 **Ablation** (with `ablate.sh`): call `handle_explorer_key` on the board route again, and the board
@@ -54,8 +55,13 @@ shows as an index panic, not as a timeout.
 assert!(poll_approval_channels_until(..), "no proposal within 4 s")
 ```
 
-- **Check every other test that calls `poll_approval_channels_until`** and drops its result. List them.
-  The same fix applies to each one.
+- **Check every other test that calls `poll_approval_channels_until`** and drops its result. List them,
+  and for each, what the test then requires:
+  - **a test that needs a proposal** asserts the `bool` is `true`;
+  - **a test that expects none** asserts it is `false`, with its own message;
+  - **each message states that test's own wait** (its polls and interval), not always *"4 s"*.
+
+  If a test's intent is unclear, **stop and say so.** Don't guess.
 - **The wait is not lengthened.** This makes a failure name its cause; it does not hide one.
 - **Ablation** (the disposition rule, `test-flake-disposition.md` rule 4): make the wait return `false`,
   and the test fails with *"no proposal within 4 s"*, not with an index panic. Quote the message.
@@ -70,3 +76,40 @@ assert!(poll_approval_channels_until(..), "no proposal within 4 s")
   `mimlys-end-to-end` legs included; macOS if a runner takes it.
 - **The request:** `.git-exclude/review-request/781-before-0-45-0-sidebar-keys.md`, with the real
   `git rev-parse HEAD origin/main` and `git status --porcelain`.
+
+## Amended 2027-01-01, before the work is reviewed: focus rests only on what is drawn (F33)
+
+**Why:**
+- The order left focus alone. So a `Tab` on the Project Board or the audit view would still land on the
+  undrawn sidebar, where a key now does nothing. **That is safe, but a user cannot tell where focus
+  went.** The owner's rule is that a user must not be confused.
+- The rule needed is small and exact. Only `ActiveProjectWorkspace` draws the sidebar; the tab strip is
+  drawn on every route. So it comes in with F32: **nothing acts on what is not drawn, and focus does
+  not rest there either.**
+
+**Required:**
+- **The focus cycle moves only through the zones the current route draws:**
+  - `ActiveProjectWorkspace`: MainArea, Sidebar, TabStrip, as now;
+  - `ProjectBoard` and `AuditView`: MainArea and TabStrip.
+
+  **Decide the set once,** by an exhaustive match on the route, beside the arms' matches. `Tab` and
+  `Shift+Tab` both go through it.
+- **When the route changes and the focused zone is not drawn on the new one,** focus goes to the
+  MainArea. Decide it in one place that every route change passes through. If there is no such place,
+  **stop and say so** rather than add it to each route change.
+- **The sidebar's key arm keeps its route match** (section 1). The focus rule says where focus may
+  rest; the key rule says what a key reaches. They are two questions, and each stays where it is
+  asked.
+- **Check by reading, and list:** which zones each route draws, with the view function that draws
+  each. The set above is what I read; correct it if the code says otherwise.
+
+**Tests:**
+- On the Project Board, `Tab` from the MainArea goes to the TabStrip, and `Shift+Tab` back. The same on
+  the audit view.
+- In the workspace, the cycle is the three zones, as now.
+- With focus on the sidebar in the workspace, opening the Project Board puts focus on the MainArea.
+- Each test has a control: in the workspace, `Tab` from the MainArea goes to the Sidebar.
+
+**Ablation:** the board's cycle includes the Sidebar again, and the board test goes red.
+
+**F33 on the open list is then fixed by this order, not after `0.45.0`.**
