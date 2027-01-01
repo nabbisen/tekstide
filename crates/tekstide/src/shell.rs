@@ -3333,66 +3333,46 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             if surface_input.target() == FocusZone::TabStrip {
                 handle_tab_strip_key(state, surface_input.key());
             }
-            // RFC-019 PR-019-D: the editor is the second real consumer --
-            // a key routed to `MainArea` while in Content mode with an
-            // active document edits it. `apply_edit_key` decides *what*
-            // the next text is (append-only, see its own doc comment for
-            // why); this arm only decides *whether* a key reaches it at
-            // all.
+            // Review 780 (F31): **a key reaches a surface only while that surface is drawn, decided
+            // once, here, by route.** Every `MainArea` consumer used to check its own guard and nothing
+            // about the route, so with the Project Board on screen and a project left on (say) Trust
+            // Settings, `Enter` both reopened the highlighted recent project and revoked that
+            // project's trust. Now the route picks the consumers, and each consumer's own guard keeps
+            // only what is its own (its surface, its mode) -- the route is not checked twice. **The
+            // match is exhaustive, with no wildcard, and that is the point:** a consumer added later
+            // goes under the branch of the route it is drawn on and cannot see a key meant for another
+            // screen, and a new route fails to compile here until someone says which consumers it has.
             //
-            // Response 234: `ApprovalHistory` is a third `MainArea`
-            // consumer, and mutually exclusive with the editor -- both
-            // `handle_editor_key` and `handle_approval_history_key`
-            // check `open_surface` themselves rather than this call site
-            // deciding once and dispatching, so neither can silently
-            // read a key meant for the other (an active document left
-            // open underneath a surface switch must not keep editing
-            // from stray keystrokes the user is aiming at the history
-            // list instead).
+            // Routes and the consumers they reach:
+            // - `ActiveProjectWorkspace`: the editor (RFC-019 PR-019-D, review 779), Approval History
+            //   (response 234), Trust Settings (RFC-032, response 248), the mimlys surface (RFC-082
+            //   slice A), Change Review (RFC-041 PR-041-B) and the AgentRun report (RFC-056 PR-056-D).
+            //   They check `open_surface` themselves and are mutually exclusive by it.
+            // - `ProjectBoard`: the board's row keys (RFC-038 PR-038-D) and its path field (RFC-038
+            //   PR-038-A/B). The row keys refuse while the path field is showing (`Enter` means two
+            //   things to the two of them), so the row keys are called first.
+            // - `AuditView`: none; it has no keys of its own, so a key typed there reaches nothing.
             if surface_input.target() == FocusZone::MainArea {
-                handle_editor_key(state, surface_input.key());
-                handle_approval_history_key(state, surface_input.key());
-                // RFC-032, response 248's required fix: a fourth
-                // `MainArea` consumer, the same "each checks
-                // `open_surface` itself" mutual-exclusion shape the
-                // comment above already establishes for the other three.
-                handle_trust_settings_key(state, surface_input.key());
-                // RFC-082 slice A: the mimlys surface's own keys, the same "checks `open_surface`
-                // itself" shape. It may start a thread, so it returns a `Task`.
-                let mimlys_task = mimlys::handle_key(state, surface_input.key());
-                // RFC-041 PR-041-B: a seventh `MainArea` consumer, the
-                // same "checks `open_surface` itself, naturally
-                // mutually exclusive with the others" shape.
-                handle_change_review_key(state, surface_input.key());
-                // RFC-038 PR-038-D: a sixth `MainArea` consumer, checking
-                // `route() == ProjectBoard` in place of the first four's
-                // `active_project()`/`open_surface()` guards, plus
-                // `!path_field_is_showing(state)` for mutual exclusion
-                // with the fifth (`Enter` means two different things to
-                // the two of them -- submit the typed path, or reopen
-                // the highlighted row -- so exactly one may claim it).
-                // Called before the field, not after: the field's own
-                // `return` below would otherwise skip this one entirely.
-                handle_project_board_row_key(state, surface_input.key());
-                // RFC-056 PR-056-D: the AgentRun Report's own keys, the same
-                // "checks `open_surface` itself" shape as its neighbours. It
-                // may need a clipboard `Task` (`Ctrl+V` in a field), so it is
-                // batched with the path field's rather than called bare.
-                let report_task =
-                    run_report::handle_agent_run_report_key(state, surface_input.key());
-                // RFC-038 PR-038-A: a fifth `MainArea` consumer, checking
-                // `empty_state.is_some()` in place of the other four's
-                // `active_project()`/`open_surface()` guards -- naturally
-                // mutually exclusive with all of them, since none of the
-                // other four can be reachable while there is no active
-                // project. Returned rather than called as a statement:
-                // this is the one of the five that sometimes needs a
-                // real `Task` (`Ctrl+V`'s async clipboard read).
-                return Task::batch([
-                    report_task,
-                    mimlys_task,
-                    handle_project_board_path_field_key(state, surface_input.key()),
-                ]);
+                return match state.app_shell.route() {
+                    AppRoute::ActiveProjectWorkspace => {
+                        handle_editor_key(state, surface_input.key());
+                        handle_approval_history_key(state, surface_input.key());
+                        handle_trust_settings_key(state, surface_input.key());
+                        // The mimlys surface may start a thread, so it returns a `Task`.
+                        let mimlys_task = mimlys::handle_key(state, surface_input.key());
+                        handle_change_review_key(state, surface_input.key());
+                        // The AgentRun report may need a clipboard `Task` (`Ctrl+V` in a field).
+                        let report_task =
+                            run_report::handle_agent_run_report_key(state, surface_input.key());
+                        Task::batch([report_task, mimlys_task])
+                    }
+                    AppRoute::ProjectBoard => {
+                        handle_project_board_row_key(state, surface_input.key());
+                        // `Ctrl+V` in the path field is an async clipboard read, a `Task`.
+                        handle_project_board_path_field_key(state, surface_input.key())
+                    }
+                    AppRoute::AuditView => Task::none(),
+                };
             }
         }
         Message::Input(RoutedInput::Terminal(text_stream)) => {
@@ -6007,19 +5987,17 @@ fn handle_explorer_key(state: &mut State, key: &input::KeyPress) {
 /// response-235 one, `surface_renders_editor`, put `TrustSettings` on the
 /// editor's side and was removed).
 fn handle_editor_key(state: &mut State, key: &input::KeyPress) {
-    // Review 779 (F30): the editor takes a key only where it is drawn, the same question the view and
-    // undo/redo ask: [`editor_is_shown`] (the workspace route, Content mode, and
-    // [`surface_draws_editor`]). `surface_renders_editor`, which said `true` for `TrustSettings`, is
-    // gone: an `Enter` on Trust Settings also put a newline in the hidden document. **The route is
-    // part of "drawn":** with the Project Board on screen a typed key also reached the active
-    // project's document (found by the test `a_typed_key_on_the_project_board_does_not_reach_the_
-    // hidden_document`).
-    if !editor_is_shown(state) {
-        return;
-    }
+    // Review 779 (F30): the editor takes a key only where it is drawn: Content mode and a surface that
+    // draws the editor ([`project_draws_editor`], the question the view and undo/redo ask too).
+    // Review 780 (F31): **the route is decided once, in `update`'s `MainArea` arm**, which calls this
+    // only on the workspace route, so it is not asked again here. (Undo and redo are reached from
+    // outside that arm and ask [`editor_is_shown`], which keeps the route.)
     let Some(project) = state.app_shell.state().active_project() else {
         return;
     };
+    if !project_draws_editor(project) {
+        return;
+    }
     let Some(document) = project.content_workspace().active_document() else {
         return;
     };
@@ -6305,12 +6283,14 @@ fn path_field_is_showing(state: &State) -> bool {
 /// and out of this RFC's scope (see the known-limitations note PR-038-B's
 /// own qa-evidence.md section already carries).
 ///
-/// Guarded on `route() == ProjectBoard` (this zone means something
-/// different on every other route) and `!path_field_is_showing(state)`
+/// Called only on the `ProjectBoard` route (review 780, F31: `update`'s
+/// `MainArea` arm decides the route once, so this zone's keys mean
+/// something different on every other route and never arrive there), and
+/// guarded on `!path_field_is_showing(state)`
 /// (mutual exclusion with [`handle_project_board_path_field_key`] --
 /// `Enter` means two different things to the two of them).
 fn handle_project_board_row_key(state: &mut State, key: &input::KeyPress) {
-    if state.app_shell.route() != AppRoute::ProjectBoard || path_field_is_showing(state) {
+    if path_field_is_showing(state) {
         return;
     }
     let row_count = state.app_shell.project_board().rows.len();
@@ -12194,17 +12174,23 @@ fn surface_draws_editor(surface: ProjectOpenSurface) -> bool {
 /// Review 778 (F27): **is the active project's document on the screen right now?** The route is the
 /// active project's workspace, the project is in Content mode, and its open surface draws the editor.
 /// Undo and redo change a document only while this holds: a chord must not change text the user
-/// cannot see. Reads in-memory state only.
+/// cannot see. Reads in-memory state only. **Review 780 (F31): this keeps its route**, because undo
+/// and redo are reached from outside `update`'s `MainArea` arm (the chord routing), which is where a
+/// typed key's route is decided; the typed-key path asks [`project_draws_editor`] alone.
 fn editor_is_shown(state: &State) -> bool {
     state.app_shell.route() == AppRoute::ActiveProjectWorkspace
         && state
             .app_shell
             .state()
             .active_project()
-            .is_some_and(|project| {
-                project.mode() == ProjectMode::Content
-                    && surface_draws_editor(project.open_surface())
-            })
+            .is_some_and(project_draws_editor)
+}
+
+/// Review 780 (F31): the project-side half of "the editor is drawn": Content mode and an open
+/// surface that draws the editor. The route is the other half, asked once by whoever calls this
+/// ([`editor_is_shown`] for the chords, `update`'s `MainArea` arm for typed keys).
+fn project_draws_editor(project: &tekstide_core::project::ProjectSession) -> bool {
+    project.mode() == ProjectMode::Content && surface_draws_editor(project.open_surface())
 }
 
 /// RFC-019 PR-019-C: `ProjectMode::Content`'s real content, the

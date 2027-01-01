@@ -5738,3 +5738,18 @@ The test the row above closed in `0.29.0` (a paired ratio against a reference wo
 `tekstide`, `shell::tests`, in the first full `tekstide` run of RFC-082 slice A Part 2 (log `/tmp/t750/t773a.log`). Load average was 32-34 and Tctl 80-93 C while the heat guard waited, and **three of the new Part 2 tests were deadlocked** (they took one `Mutex` twice in a statement; fixed in the same round), so the run never ended and was stopped by pid; **the failure text of these two tests was therefore never printed** (libtest prints it only at the end of the run). Both are terminal-process tests that touch nothing Part 2 changed.
 
 **Cleared with no code change:** both tests alone (`-- an_idle_terminal_does_not_ask cancelling_the_close_confirmation`): passed; the full `tekstide` run on the same tree: 1032 passed, 0 failed (19.33 s, peak 84.6 C, no pause). **Cause not identified**: with no failure text, it is a datum, not a diagnosis. Class: a terminal-process test in a heated run, like the rows above. Recorded; not fixed here, not disposed.
+
+## 2027-01-01 (review 780) -- `enter_on_the_highlighted_live_entry_opens_the_real_dialog`, one failure in an ablation run
+
+**Disclosed while ablating review 780** (`ablate.sh`, `cargo test --all-targets --no-fail-fast -p tekstide`, with the route consumers called on the board route; eight other tests were red on purpose). The test failed at the **same line shape as the 2026-12-23 row above**, before any key is sent, so the ablation (which changes key routing only) cannot be its cause:
+
+```
+thread 'shell::tests::enter_on_the_highlighted_live_entry_opens_the_real_dialog' panicked at crates/tekstide/src/shell/tests.rs:11192:22:
+index out of bounds: the len is 0 but the index is 0
+```
+
+**The same shape, category A** (`poll_approval_channels_until` returns `false` after 200 polls of 20 ms and the test indexes `approval_requests()[0]` without reading it). **This run was not heated:** `CROSSED 85 C: no`, peak Tctl 84.6 C, load1 2.08 at the start, `ablate.sh` runs without pausing, 15.9 s for the test step, with other projects' cargo on the machine.
+
+**Cleared with no code change:** the same test passed in both full `tekstide` runs of the same slice (1074 passed, 0 failed, each).
+
+**Not fixed here:** out of this slice's scope. It is the second recorded failure of this test; the fix the row above names (assert the `bool`) is still not made. Recorded as a datum. Not disposed.

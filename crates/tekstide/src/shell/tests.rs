@@ -32010,3 +32010,277 @@ fn a_typed_key_on_the_project_board_does_not_reach_the_hidden_document() {
         "a key typed on the Project Board reached the hidden document"
     );
 }
+
+// ---- Review 780 (F31): a key reaches a surface only while it is drawn ----
+//
+// Each test leaves the active project on a content surface, draws the Project Board over it, and
+// sends the key to the main area through the real `update`. Each has a control in the workspace (the
+// same key does its work there), so a red is never "the key does nothing anywhere".
+
+fn show_the_project_board(state: &mut State) {
+    state
+        .app_shell
+        .dispatch(tekstide_core::command::AppCommand::OpenProjectBoard);
+    assert_eq!(
+        state.app_shell.route(),
+        tekstide_core::route::AppRoute::ProjectBoard,
+        "test precondition: the Project Board is drawn"
+    );
+}
+
+fn show_the_active_project_workspace(state: &mut State) {
+    state
+        .app_shell
+        .dispatch(tekstide_core::command::AppCommand::OpenActiveProjectWorkspace);
+    assert_eq!(
+        state.app_shell.route(),
+        tekstide_core::route::AppRoute::ActiveProjectWorkspace,
+        "test precondition: the workspace is drawn"
+    );
+}
+
+fn main_area_named(state: &mut State, named: iced::keyboard::key::Named) {
+    send_main_area_key(state, iced::keyboard::Key::Named(named));
+}
+
+fn main_area_character(state: &mut State, character: &str) {
+    send_main_area_key(state, iced::keyboard::Key::Character(character.into()));
+}
+
+fn trust_of_the_active_project(state: &State) -> tekstide_core::project::WorkspaceTrust {
+    state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .trust_state()
+}
+
+#[test]
+fn enter_on_the_board_does_not_revoke_the_trust_of_a_project_left_on_trust_settings() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n780-trust-revoke"));
+    let mut state = state_with_an_edited_document_and_trust_settings_shown("n780-trust-revoke");
+    trust_the_active_project(&mut state);
+    show_the_project_board(&mut state);
+    main_area_named(&mut state, iced::keyboard::key::Named::Enter);
+    assert_eq!(
+        trust_of_the_active_project(&state),
+        tekstide_core::project::WorkspaceTrust::Trusted,
+        "Enter on the board revoked the trust of a project whose Trust Settings is not drawn"
+    );
+    assert!(state.modal.is_none());
+    // Control: the same key in the workspace does revoke.
+    show_the_active_project_workspace(&mut state);
+    main_area_named(&mut state, iced::keyboard::key::Named::Enter);
+    assert_ne!(
+        trust_of_the_active_project(&state),
+        tekstide_core::project::WorkspaceTrust::Trusted,
+        "control: Enter on Trust Settings revokes"
+    );
+}
+
+#[test]
+fn enter_on_the_board_opens_no_grant_dialog_for_a_project_left_on_trust_settings() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n780-trust-grant"));
+    let mut state = state_with_an_edited_document_and_trust_settings_shown("n780-trust-grant");
+    show_the_project_board(&mut state);
+    main_area_named(&mut state, iced::keyboard::key::Named::Enter);
+    assert!(
+        state.modal.is_none(),
+        "Enter on the board opened a dialog of a surface that is not drawn"
+    );
+    // Space and Delete are Trust Settings' too.
+    main_area_named(&mut state, iced::keyboard::key::Named::Space);
+    main_area_named(&mut state, iced::keyboard::key::Named::Delete);
+    assert!(state.modal.is_none());
+    // Control: in the workspace the same Enter opens the grant dialog.
+    show_the_active_project_workspace(&mut state);
+    main_area_named(&mut state, iced::keyboard::key::Named::Enter);
+    assert!(matches!(state.modal, Some(ModalContent::TrustGrant(_))));
+}
+
+#[test]
+fn a_and_r_typed_into_the_boards_path_field_record_no_review_decision() {
+    let (mut state, _change_set_id, _project_dir) =
+        state_with_a_real_change_set_and_retained_detection("n780-change-review");
+    state.app_shell.dispatch(
+        tekstide_core::command::AppCommand::OpenActiveProjectSurface(
+            tekstide_core::project::ProjectOpenSurface::DiffReview,
+        ),
+    );
+    let review_state = |state: &State| {
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .change_sets()
+            .last()
+            .unwrap()
+            .review_state
+    };
+    let before = review_state(&state);
+    show_the_project_board(&mut state);
+    state.path_field_requested = true;
+    main_area_character(&mut state, "a");
+    main_area_character(&mut state, "r");
+    assert_eq!(
+        review_state(&state),
+        before,
+        "a letter typed into the board's path field recorded a review decision"
+    );
+    assert_eq!(
+        state.path_field, "ar",
+        "the board's own path field still takes what is typed"
+    );
+    // Control: in the workspace `a` does record.
+    state.path_field_requested = false;
+    show_the_active_project_workspace(&mut state);
+    main_area_character(&mut state, "a");
+    assert_ne!(review_state(&state), before, "control: `a` records");
+}
+
+#[test]
+fn one_and_c_on_the_board_neither_classify_a_run_nor_open_a_field() {
+    let (mut state, _root, _pid, run_id, _run_dir) =
+        state_with_a_launched_run_on_the_report("n780-report");
+    show_the_project_board(&mut state);
+    state.path_field_requested = true;
+    main_area_character(&mut state, "1");
+    main_area_character(&mut state, "c");
+    assert_eq!(
+        the_run(&state, &run_id).classification,
+        None,
+        "a typed `1` classified a run whose report is not drawn"
+    );
+    assert!(
+        state.run_report_field.is_none(),
+        "a typed `c` opened a field of a report that is not drawn"
+    );
+    assert_eq!(state.path_field, "1c", "the path field takes what is typed");
+    // Control: in the workspace `1` classifies.
+    state.path_field_requested = false;
+    show_the_active_project_workspace(&mut state);
+    main_area_character(&mut state, "1");
+    assert_eq!(
+        the_run(&state, &run_id).classification,
+        Some(tekstide_core::domain::RunClassification::Coding),
+        "control: `1` classifies"
+    );
+}
+
+#[test]
+fn enter_and_the_arrows_on_the_board_leave_approval_history_alone() {
+    let mut app_shell = ApplicationShell::new();
+    let project_dir = fresh_project_dir("n780-approval-history");
+    app_shell
+        .add_project_from_path(&project_dir)
+        .expect("a freshly created directory is a valid project root");
+    let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
+    launch_real_managed_agent_run(&mut state);
+    poll_approval_channels_until(&mut state, |state| {
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .is_some_and(|project| !project.approval_requests().is_empty())
+    });
+    launch_real_managed_agent_run(&mut state);
+    poll_approval_channels_until(&mut state, |state| {
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .is_some_and(|project| project.approval_requests().len() == 2)
+    });
+    let shell_input = crate::input::shell_input_for_test(
+        tekstide_core::navigation::NavigationAction::OpenApprovalHistory,
+    );
+    let _ = super::update(
+        &mut state,
+        Message::Input(crate::input::RoutedInput::Shell(shell_input)),
+    );
+    assert_eq!(state.approval_history_highlight, 0, "test precondition");
+
+    show_the_project_board(&mut state);
+    main_area_named(&mut state, iced::keyboard::key::Named::ArrowDown);
+    assert_eq!(
+        state.approval_history_highlight, 0,
+        "ArrowDown on the board moved the highlight of an Approval History that is not drawn"
+    );
+    main_area_named(&mut state, iced::keyboard::key::Named::Enter);
+    assert!(
+        state.modal.is_none(),
+        "Enter on the board opened an approval dialog of a surface that is not drawn"
+    );
+
+    // Control: in the workspace Down moves it and Enter opens the dialog.
+    show_the_active_project_workspace(&mut state);
+    main_area_named(&mut state, iced::keyboard::key::Named::ArrowDown);
+    assert_eq!(state.approval_history_highlight, 1, "control: Down moves");
+    main_area_named(&mut state, iced::keyboard::key::Named::Enter);
+    assert!(
+        matches!(state.modal, Some(ModalContent::Approval(_))),
+        "control: Enter opens the highlighted live request"
+    );
+}
+
+#[test]
+fn enter_and_the_arrows_on_the_board_leave_the_mimlys_surface_alone() {
+    let (mut state, project, _fake, _config_home) = mimlys_state("n780-mimlys", true);
+    let _ = press_open_mimlys(&mut state);
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .open_surface(),
+        tekstide_core::project::ProjectOpenSurface::Mimlys,
+        "test precondition"
+    );
+    state
+        .mimlys
+        .projects
+        .entry(project.clone())
+        .or_default()
+        .highlight = 1;
+    let highlight = |state: &State| state.mimlys.projects.get(&project).unwrap().highlight;
+
+    show_the_project_board(&mut state);
+    main_area_named(&mut state, iced::keyboard::key::Named::ArrowUp);
+    assert_eq!(
+        highlight(&state),
+        1,
+        "ArrowUp on the board moved the highlight of a mimlys surface that is not drawn"
+    );
+    main_area_named(&mut state, iced::keyboard::key::Named::Enter);
+    assert!(
+        state.modal.is_none(),
+        "Enter on the board opened the mimlys Start dialog of a surface that is not drawn"
+    );
+
+    // Control: in the workspace Up moves it.
+    show_the_active_project_workspace(&mut state);
+    main_area_named(&mut state, iced::keyboard::key::Named::ArrowUp);
+    assert_eq!(highlight(&state), 0, "control: Up moves");
+}
+
+#[test]
+fn a_key_on_the_audit_view_reaches_no_surface_of_a_project_left_open() {
+    let (mut state, _dir) = state_with_an_open_document("n780-audit-view", "hello");
+    press_typed_character(&mut state, "!");
+    state
+        .app_shell
+        .dispatch(tekstide_core::command::AppCommand::OpenAuditView);
+    assert_eq!(
+        state.app_shell.route(),
+        tekstide_core::route::AppRoute::AuditView,
+        "test precondition"
+    );
+    main_area_character(&mut state, "q");
+    main_area_named(&mut state, iced::keyboard::key::Named::Enter);
+    assert_eq!(active_document_text(&state), "!hello");
+    assert!(state.modal.is_none());
+}
