@@ -31859,3 +31859,154 @@ fn the_restricted_line_names_both_refusals() {
         "No AI CLI run or mimlys task starts until you grant trust."
     );
 }
+
+// ---- Review 779 (F30): the editor takes keys only where it is drawn ----
+
+/// An edited document (one edit to undo), Trust Settings shown, the main area focused.
+fn state_with_an_edited_document_and_trust_settings_shown(label: &str) -> State {
+    let (mut state, _dir) = state_with_an_open_document(label, "hello");
+    press_typed_character(&mut state, "!");
+    assert_eq!(active_document_text(&state), "!hello");
+    state.app_shell.dispatch(
+        tekstide_core::command::AppCommand::OpenActiveProjectSurface(
+            tekstide_core::project::ProjectOpenSurface::TrustSettings,
+        ),
+    );
+    assert_eq!(
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .open_surface(),
+        tekstide_core::project::ProjectOpenSurface::TrustSettings,
+        "test precondition: Trust Settings is shown"
+    );
+    state.focus = FocusZone::MainArea;
+    state
+}
+
+fn press_named_key(state: &mut State, named: iced::keyboard::key::Named) {
+    press_via_real_routing(
+        state,
+        crate::input::KeyPress {
+            key: iced::keyboard::Key::Named(named),
+            modifiers: iced::keyboard::Modifiers::empty(),
+        },
+    );
+}
+
+fn assert_the_document_is_as_it_was(state: &State, what: &str) {
+    assert_eq!(
+        active_document_text(state),
+        "!hello",
+        "{what} changed a document that is not shown"
+    );
+    assert_eq!(
+        can_undo_and_redo(state),
+        (true, false),
+        "{what} moved the undo stack of a document that is not shown"
+    );
+}
+
+#[test]
+fn enter_on_trust_settings_opens_the_grant_dialog_and_leaves_the_hidden_document_alone() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n779-enter-grant"));
+    let mut state = state_with_an_edited_document_and_trust_settings_shown("n779-enter-grant");
+    press_named_key(&mut state, iced::keyboard::key::Named::Enter);
+    assert!(
+        matches!(state.modal, Some(ModalContent::TrustGrant(_))),
+        "Enter on Trust Settings opens the grant dialog, as before"
+    );
+    assert_the_document_is_as_it_was(&state, "Enter");
+}
+
+#[test]
+fn enter_on_trust_settings_revokes_and_leaves_the_hidden_document_alone() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n779-enter-revoke"));
+    let mut state = state_with_an_edited_document_and_trust_settings_shown("n779-enter-revoke");
+    trust_the_active_project(&mut state);
+    press_named_key(&mut state, iced::keyboard::key::Named::Enter);
+    assert_ne!(
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .trust_state(),
+        tekstide_core::project::WorkspaceTrust::Trusted,
+        "Enter on Trust Settings revokes a trusted project, as before"
+    );
+    assert_the_document_is_as_it_was(&state, "Enter");
+}
+
+#[test]
+fn space_on_trust_settings_toggles_capture_and_leaves_the_hidden_document_alone() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n779-space"));
+    let mut state = state_with_an_edited_document_and_trust_settings_shown("n779-space");
+    let declined = |state: &State| {
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .transcript_capture_declined()
+    };
+    let before = declined(&state);
+    press_named_key(&mut state, iced::keyboard::key::Named::Space);
+    assert_ne!(declined(&state), before, "Space toggles capture, as before");
+    assert_the_document_is_as_it_was(&state, "Space");
+}
+
+#[test]
+fn delete_on_trust_settings_opens_the_purge_dialog_and_leaves_the_hidden_document_alone() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n779-delete"));
+    let mut state = state_with_an_edited_document_and_trust_settings_shown("n779-delete");
+    press_named_key(&mut state, iced::keyboard::key::Named::Delete);
+    assert!(
+        matches!(state.modal, Some(ModalContent::TranscriptPurge(_))),
+        "Delete on Trust Settings opens the purge dialog, as before"
+    );
+    assert_the_document_is_as_it_was(&state, "Delete");
+}
+
+#[test]
+fn a_letter_and_backspace_on_trust_settings_leave_the_hidden_document_alone() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n779-letter"));
+    let mut state = state_with_an_edited_document_and_trust_settings_shown("n779-letter");
+    press_typed_character(&mut state, "q");
+    assert_the_document_is_as_it_was(&state, "a letter");
+    press_named_key(&mut state, iced::keyboard::key::Named::Backspace);
+    assert_the_document_is_as_it_was(&state, "Backspace");
+}
+
+#[test]
+fn typing_in_the_editor_still_edits() {
+    let (mut state, _dir) = state_with_an_open_document("n779-typing-in-the-editor", "hello");
+    press_typed_character(&mut state, "!");
+    assert_eq!(active_document_text(&state), "!hello");
+    press_named_key(&mut state, iced::keyboard::key::Named::Backspace);
+    assert_eq!(active_document_text(&state), "hello");
+}
+
+#[test]
+fn a_typed_key_on_the_project_board_does_not_reach_the_hidden_document() {
+    let (mut state, _dir) = state_with_an_open_document("n779-typing-on-the-board", "hello");
+    press_typed_character(&mut state, "!");
+    assert_eq!(active_document_text(&state), "!hello");
+    state
+        .app_shell
+        .dispatch(tekstide_core::command::AppCommand::OpenProjectBoard);
+    assert_eq!(
+        state.app_shell.route(),
+        tekstide_core::route::AppRoute::ProjectBoard,
+        "test precondition: the Project Board"
+    );
+    state.focus = FocusZone::MainArea;
+    press_typed_character(&mut state, "q");
+    assert_eq!(
+        active_document_text(&state),
+        "!hello",
+        "a key typed on the Project Board reached the hidden document"
+    );
+}

@@ -6000,21 +6000,26 @@ fn handle_explorer_key(state: &mut State, key: &input::KeyPress) {
 ///
 /// **Response 235**: this guard and `content_mode_view`'s own render
 /// decision used to be two separate, hand-written lists with nothing
-/// keeping them in agreement -- both now defer to
-/// [`surface_renders_editor`], the one place that answers "does this
-/// surface show the editor," so the two questions cannot silently
-/// diverge again the way they did between this function's first
-/// version and response 235's fix.
+/// keeping them in agreement -- both now defer to one predicate, so the
+/// two questions cannot silently diverge again the way they did between
+/// this function's first version and response 235's fix. **Review 779
+/// (F30):** that predicate is now [`surface_draws_editor`] (the
+/// response-235 one, `surface_renders_editor`, put `TrustSettings` on the
+/// editor's side and was removed).
 fn handle_editor_key(state: &mut State, key: &input::KeyPress) {
+    // Review 779 (F30): the editor takes a key only where it is drawn, the same question the view and
+    // undo/redo ask: [`editor_is_shown`] (the workspace route, Content mode, and
+    // [`surface_draws_editor`]). `surface_renders_editor`, which said `true` for `TrustSettings`, is
+    // gone: an `Enter` on Trust Settings also put a newline in the hidden document. **The route is
+    // part of "drawn":** with the Project Board on screen a typed key also reached the active
+    // project's document (found by the test `a_typed_key_on_the_project_board_does_not_reach_the_
+    // hidden_document`).
+    if !editor_is_shown(state) {
+        return;
+    }
     let Some(project) = state.app_shell.state().active_project() else {
         return;
     };
-    if project.mode() != ProjectMode::Content {
-        return;
-    }
-    if !surface_renders_editor(project.open_surface()) {
-        return;
-    }
     let Some(document) = project.content_workspace().active_document() else {
         return;
     };
@@ -12124,7 +12129,8 @@ fn mode_toggle_row(state: &State, mode: ProjectMode) -> Element<'_, Message> {
 /// **Response 235**: originally written as its own exhaustive match
 /// naming all seven dormant variants individually, so a new variant
 /// failed to compile here until someone decided what it renders. Moved
-/// that exhaustiveness into [`surface_renders_editor`] instead, shared
+/// that exhaustiveness into one predicate instead (now
+/// [`surface_draws_editor`], review 779), shared
 /// with [`handle_editor_key`] -- the same review found that this
 /// function's own exhaustive match had no mechanism keeping
 /// `handle_editor_key`'s separate, hand-written exclusion in agreement
@@ -12141,20 +12147,20 @@ fn content_mode_view(state: &State) -> Element<'_, Message> {
         .map(tekstide_core::project::ProjectSession::open_surface);
     match open_surface {
         // RFC-032: the second real `open_surface`-conditional arm, after
-        // `ApprovalHistory` -- `surface_renders_editor` still decides
+        // `ApprovalHistory` -- `surface_draws_editor` still decides
         // *whether* a surface is one of these (response 235's one
         // predicate, unchanged); this inner match decides *which* one.
         Some(ProjectOpenSurface::TrustSettings) => trust_settings_view(state),
         // PR-020-B report surface: its own explicit arm, the same shape
         // `TrustSettings` above already uses, rather than falling into
-        // the generic `!surface_renders_editor` arm below -- that arm
+        // the generic `!surface_draws_editor` arm below -- that arm
         // is `approval_history_view`'s own, not a dispatch over which
         // non-editor surface applies, so a second surface joining that
         // classification would have silently rendered as the wrong one.
         Some(ProjectOpenSurface::AgentRunDetail) => agent_run_detail_view(state),
         // RFC-020, the change review surface: its own explicit arm, the
         // same reason `AgentRunDetail` above has one rather than falling
-        // into the generic `!surface_renders_editor` arm below.
+        // into the generic `!surface_draws_editor` arm below.
         Some(ProjectOpenSurface::DiffReview) => change_review_view(state),
         // RFC-082 slice A: the mimlys surface.
         Some(ProjectOpenSurface::Mimlys) => mimlys::view(state),
@@ -12163,55 +12169,14 @@ fn content_mode_view(state: &State) -> Element<'_, Message> {
     }
 }
 
-/// Response 235: the one predicate deciding whether a given
-/// `ProjectOpenSurface` renders as the plain editor -- used here by
-/// [`content_mode_view`] to pick its render arm, and by
-/// [`handle_editor_key`] to decide whether a keystroke should be
-/// absorbed. Before this response the two questions were answered by
-/// two separate, hand-written lists that had no mechanism keeping them
-/// in agreement: `content_mode_view`'s own exhaustive match decided
-/// what renders, `handle_editor_key`'s exclusion decided what absorbs
-/// keys, and the fix earlier in this response updated only the second
-/// -- exactly the shape that would silently reintroduce a hidden
-/// document absorbing keystrokes the moment a future surface (RFC-020's
-/// `AgentRunDetail`, say) gets a real render arm here without someone
-/// remembering to also touch the other function. One exhaustive match,
-/// not two: a ninth `ProjectOpenSurface` variant fails to compile right
-/// here until someone decides which side of this predicate it falls on,
-/// and both call sites inherit that decision automatically rather than
-/// needing their own separate update.
-fn surface_renders_editor(surface: ProjectOpenSurface) -> bool {
-    match surface {
-        // PR-020-B report surface: classified `false`, the same side as
-        // `ApprovalHistory` -- a pure read-only report with no
-        // interactive elements of its own, so a document left open in
-        // the background must not keep absorbing keystrokes underneath
-        // it. Not `TrustSettings`'s side: that surface has real Enter-
-        // driven actions of its own reachable while a background
-        // document is still technically "open," this one has none.
-        // RFC-020, the change review surface: the same side, for the
-        // same reason -- "Render only" (this handoff's own scope
-        // boundary), no interactive elements of its own to protect.
-        ProjectOpenSurface::ApprovalHistory
-        | ProjectOpenSurface::AgentRunDetail
-        | ProjectOpenSurface::DiffReview
-        // RFC-082 slice A: a surface with its own keys, so a document left open underneath must
-        // not absorb them.
-        | ProjectOpenSurface::Mimlys => false,
-        ProjectOpenSurface::ProjectDashboard
-        | ProjectOpenSurface::TextEditor
-        | ProjectOpenSurface::GitStatus
-        | ProjectOpenSurface::HandoffReport
-        | ProjectOpenSurface::TrustSettings => true,
-    }
-}
-
-/// Review 778 (F27): does this surface **draw the editor**, and with it the active document's text?
-/// The one answer for [`content_mode_view`]'s last arms (which draw the editor for exactly these, the
-/// other surfaces having an arm of their own above) and for [`editor_is_shown`]. **Not
-/// [`surface_renders_editor`]:** that one answers *does the editor take this surface's keystrokes*,
-/// and it says `true` for `TrustSettings` (which draws Trust Settings, not the document). Exhaustive,
-/// so a new `ProjectOpenSurface` fails to compile here until someone says what it draws.
+/// Does this surface **draw the editor**, and with it the active document's text? **The one
+/// predicate** for three questions: where the editor is drawn ([`content_mode_view`]'s last arms,
+/// which draw the editor for exactly these, the other surfaces having an arm of their own above),
+/// where undo and redo act ([`editor_is_shown`], review 778, F27), and where a typed key reaches a
+/// document ([`handle_editor_key`], review 779, F30). Response 235 had a second predicate for the
+/// third question that said `true` for `TrustSettings` (which draws Trust Settings, not the
+/// document); it is gone. Exhaustive, so a new `ProjectOpenSurface` fails to compile here until
+/// someone says what it draws.
 fn surface_draws_editor(surface: ProjectOpenSurface) -> bool {
     match surface {
         ProjectOpenSurface::ProjectDashboard
