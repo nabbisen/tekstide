@@ -197,3 +197,11 @@ request 777** (`next-release-housekeeping.md`, *Ordered 2027-01-01*).
 - **F33** (focus can rest on an undrawn zone) **was moved into the same order** on checking it against
   the owner's philosophy: safe without it, but a user could not tell where focus went. The flake's fix
   now asserts each test's own expectation, not always `true`.
+
+## Decided 2027-01-02: a terminal has the keyboard only while it is drawn (D23)
+
+- **Review 781 landed F32 and F33 in `1715c75b`,** and the flake's named fix. **Its reading of the
+  terminal stream found F34:** on the Project Board or the audit view, with the active project left in
+  Terminal mode, typing went into that project's hidden shell, and `Enter` ran it.
+- **The owner decided to fix it before the tag.** The freeze is lifted for that change only (request
+  782, `before-0-45-0-terminal-keys-work-order.md`). The commit that lands it is the frozen commit.
