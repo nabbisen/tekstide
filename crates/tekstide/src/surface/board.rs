@@ -38,9 +38,11 @@
 //!   [`attention_symbol`], for the same reason: the enum is available,
 //!   so there is no reason to fall back to core's pre-baked English.
 //! - A **Restricted** row says what Restricted Mode refuses, in one sentence, through
-//!   `project-board-restricted-refusal` (review 752, item 2): *no AI CLI run starts until you
-//!   grant trust*. That is the one thing it refuses. The board used to count and name nine
-//!   "blocked automations", none of which exists in Tekstide, and that list is gone.
+//!   `project-board-restricted-refusal` (review 752, item 2; review 778 added the second):
+//!   *no AI CLI run or mimlys task starts until you grant trust*. Those are the two things it
+//!   refuses, each made at its own place (`agent/launch.rs` and `shell/mimlys.rs`). The board used to
+//!   count and name nine "blocked automations", none of which exists in Tekstide, and that list is
+//!   gone.
 //! - `trust_label`, `security_mode_label`, `availability_label` have **no
 //!   underlying enum exposed** in
 //!   `ProjectBoardRow` -- only a pre-rendered `String` from

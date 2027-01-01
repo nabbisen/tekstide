@@ -258,7 +258,7 @@ fn an_ordinary_project_name_renders_unescaped() {
 #[test]
 fn a_restricted_row_says_what_it_refuses_and_a_trusted_row_says_nothing() {
     let catalog = real_catalog();
-    let sentence = "No AI CLI run starts until you grant trust.";
+    let sentence = "No AI CLI run or mimlys task starts until you grant trust.";
 
     let mut restricted = baseline_row();
     restricted.restricted_mode = true;
@@ -758,7 +758,7 @@ fn a_card_reads_who_then_state_then_how_much() {
     );
     assert_eq!(
         sections.refusal.as_deref(),
-        Some("No AI CLI run starts until you grant trust."),
+        Some("No AI CLI run or mimlys task starts until you grant trust."),
         "a Restricted card carries the one sentence"
     );
 }
@@ -878,7 +878,7 @@ fn every_restricted_card_carries_the_sentence_and_a_trusted_one_does_not() {
         let sections = row_sections(&row, &catalog);
         assert_eq!(
             sections.refusal.as_deref(),
-            Some("No AI CLI run starts until you grant trust.")
+            Some("No AI CLI run or mimlys task starts until you grant trust.")
         );
     }
     assert!(row_sections(&baseline_row(), &catalog).refusal.is_none());

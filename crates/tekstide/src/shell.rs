@@ -7909,6 +7909,11 @@ fn save_all_documents_button_pressed(state: &mut State) {
 /// no-op, not an error, when there is no active document or nothing to
 /// undo (`undo_active_project_document` returning `Ok(None)`).
 fn attempt_undo_active_document(state: &mut State) {
+    // Review 778 (F27): only a document that is shown. Anywhere else the chord does nothing, and
+    // nothing is drawn; the keystroke still does not reach a terminal (that is F29).
+    if !editor_is_shown(state) {
+        return;
+    }
     let Some(project) = state.app_shell.state().active_project() else {
         return;
     };
@@ -7927,6 +7932,11 @@ fn attempt_undo_active_document(state: &mut State) {
 
 /// The mirror of [`attempt_undo_active_document`], for `Ctrl+Shift+Z`.
 fn attempt_redo_active_document(state: &mut State) {
+    // Review 778 (F27): only a document that is shown. Anywhere else the chord does nothing, and
+    // nothing is drawn; the keystroke still does not reach a terminal (that is F29).
+    if !editor_is_shown(state) {
+        return;
+    }
     let Some(project) = state.app_shell.state().active_project() else {
         return;
     };
@@ -12148,7 +12158,7 @@ fn content_mode_view(state: &State) -> Element<'_, Message> {
         Some(ProjectOpenSurface::DiffReview) => change_review_view(state),
         // RFC-082 slice A: the mimlys surface.
         Some(ProjectOpenSurface::Mimlys) => mimlys::view(state),
-        Some(surface) if !surface_renders_editor(surface) => approval_history_view(state),
+        Some(surface) if !surface_draws_editor(surface) => approval_history_view(state),
         Some(_) | None => content_mode_editor_view(state),
     }
 }
@@ -12194,6 +12204,42 @@ fn surface_renders_editor(surface: ProjectOpenSurface) -> bool {
         | ProjectOpenSurface::HandoffReport
         | ProjectOpenSurface::TrustSettings => true,
     }
+}
+
+/// Review 778 (F27): does this surface **draw the editor**, and with it the active document's text?
+/// The one answer for [`content_mode_view`]'s last arms (which draw the editor for exactly these, the
+/// other surfaces having an arm of their own above) and for [`editor_is_shown`]. **Not
+/// [`surface_renders_editor`]:** that one answers *does the editor take this surface's keystrokes*,
+/// and it says `true` for `TrustSettings` (which draws Trust Settings, not the document). Exhaustive,
+/// so a new `ProjectOpenSurface` fails to compile here until someone says what it draws.
+fn surface_draws_editor(surface: ProjectOpenSurface) -> bool {
+    match surface {
+        ProjectOpenSurface::ProjectDashboard
+        | ProjectOpenSurface::TextEditor
+        | ProjectOpenSurface::GitStatus
+        | ProjectOpenSurface::HandoffReport => true,
+        ProjectOpenSurface::ApprovalHistory
+        | ProjectOpenSurface::AgentRunDetail
+        | ProjectOpenSurface::DiffReview
+        | ProjectOpenSurface::TrustSettings
+        | ProjectOpenSurface::Mimlys => false,
+    }
+}
+
+/// Review 778 (F27): **is the active project's document on the screen right now?** The route is the
+/// active project's workspace, the project is in Content mode, and its open surface draws the editor.
+/// Undo and redo change a document only while this holds: a chord must not change text the user
+/// cannot see. Reads in-memory state only.
+fn editor_is_shown(state: &State) -> bool {
+    state.app_shell.route() == AppRoute::ActiveProjectWorkspace
+        && state
+            .app_shell
+            .state()
+            .active_project()
+            .is_some_and(|project| {
+                project.mode() == ProjectMode::Content
+                    && surface_draws_editor(project.open_surface())
+            })
 }
 
 /// RFC-019 PR-019-C: `ProjectMode::Content`'s real content, the

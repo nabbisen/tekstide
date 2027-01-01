@@ -25,9 +25,11 @@ project-board-title = Project Board
 
 # Review 752, item 2: what Restricted Mode refuses, said once on a Restricted project's row. It
 # replaced `blocked-automation-count` and `project-board-blocked-automation-names`, which counted
-# and named nine automations Tekstide does not have. It is the one thing Restricted Mode refuses
-# today: an AI CLI run does not start (`agent/launch.rs`). A Trusted row shows nothing here.
-project-board-restricted-refusal = No AI CLI run starts until you grant trust.
+# and named nine automations Tekstide does not have. Restricted Mode refuses two things today, each
+# at its own place: an AI CLI run does not start (`agent/launch.rs`, in `tekstide-core`), and a mimlys
+# task does not start or get an answer (`shell/mimlys.rs`, `project_is_trusted`, in the shell). A
+# Trusted row shows nothing here.
+project-board-restricted-refusal = No AI CLI run or mimlys task starts until you grant trust.
 
 # RFC-015 PR-015-B: `status-bar-summary` covers both the two possible
 # routes (a literal-variant selector, exactly `project-board-terminal-count`'s
@@ -436,7 +438,7 @@ project-board-configuration-fallback = Configuration: { $setting } was not used,
     [chord-unknown-part] It has a part that is not Ctrl, Alt, Shift or a single letter or digit.
     [chord-repeated-modifier] It repeats a modifier.
     [chord-no-single-key] It needs exactly one key after the modifiers.
-    [chord-key-not-rebindable] Only a letter A-Z or a digit 0-9 can be the key.
+    [chord-key-not-rebindable] Only a letter A-Z, a digit 0-9, PageUp or PageDown can be the key.
     [chord-no-ctrl-or-alt] It needs Ctrl or Alt, or it would take that key away from typing.
     [chord-shift-digit] Shift with a digit is a different character on different keyboard layouts, so it would not reliably match.
     [not-rebindable-reserved] That action is reserved and cannot be rebound.

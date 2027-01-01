@@ -31682,3 +31682,180 @@ fn the_agent_run_limit_line_names_what_a_user_can_do_in_both_forms() {
 fn without_isolates(text: String) -> String {
     text.replace(['\u{2068}', '\u{2069}'], "")
 }
+
+// ---- Review 778 (F27): undo and redo act only on a document that is shown ----
+
+fn can_undo_and_redo(state: &State) -> (bool, bool) {
+    let document = state
+        .app_shell
+        .state()
+        .active_project()
+        .and_then(|project| project.content_workspace().active_document())
+        .expect("an active document must exist");
+    (document.can_undo(), document.can_redo())
+}
+
+/// An edited document with something to undo **and** something to redo, in the editor.
+fn state_with_a_document_that_can_be_undone_and_redone(label: &str) -> State {
+    let (mut state, _dir) = state_with_an_open_document(label, "hello");
+    press_typed_character(&mut state, "!");
+    press_typed_character(&mut state, "?");
+    assert_eq!(active_document_text(&state), "!?hello");
+    press_ctrl_z(&mut state);
+    assert_eq!(active_document_text(&state), "!hello");
+    assert_eq!(
+        can_undo_and_redo(&state),
+        (true, true),
+        "test precondition: one edit to undo and one to redo"
+    );
+    state
+}
+
+/// Both chords, pressed while the document is not shown, change neither its text nor its undo and
+/// redo stacks.
+fn assert_undo_and_redo_leave_the_document_alone(state: &mut State, where_it_is: &str) {
+    let text = active_document_text(state);
+    let stacks = can_undo_and_redo(state);
+    press_ctrl_z(state);
+    assert_eq!(
+        active_document_text(state),
+        text,
+        "Ctrl+Z changed a document that is not shown ({where_it_is})"
+    );
+    press_ctrl_shift_z(state);
+    assert_eq!(
+        active_document_text(state),
+        text,
+        "Ctrl+Shift+Z changed a document that is not shown ({where_it_is})"
+    );
+    assert_eq!(
+        can_undo_and_redo(state),
+        stacks,
+        "the undo and redo stacks moved ({where_it_is})"
+    );
+}
+
+#[test]
+fn undo_and_redo_leave_a_document_alone_in_terminal_mode() {
+    let mut state =
+        state_with_a_document_that_can_be_undone_and_redone("n778-undo-in-terminal-mode");
+    state
+        .app_shell
+        .dispatch(tekstide_core::command::AppCommand::ToggleActiveProjectMode);
+    assert_eq!(
+        state.app_shell.state().active_project().unwrap().mode(),
+        tekstide_core::project::ProjectMode::TerminalImmersion,
+        "test precondition: Terminal mode"
+    );
+    assert_undo_and_redo_leave_the_document_alone(&mut state, "Terminal mode");
+}
+
+#[test]
+fn undo_and_redo_leave_a_document_alone_on_the_project_board() {
+    let mut state = state_with_a_document_that_can_be_undone_and_redone("n778-undo-on-the-board");
+    state
+        .app_shell
+        .dispatch(tekstide_core::command::AppCommand::OpenProjectBoard);
+    assert_eq!(
+        state.app_shell.route(),
+        tekstide_core::route::AppRoute::ProjectBoard,
+        "test precondition: the Project Board"
+    );
+    assert_undo_and_redo_leave_the_document_alone(&mut state, "the Project Board");
+}
+
+#[test]
+fn undo_and_redo_leave_a_document_alone_on_every_content_surface_that_does_not_draw_the_editor() {
+    for surface in [
+        tekstide_core::project::ProjectOpenSurface::AgentRunDetail,
+        tekstide_core::project::ProjectOpenSurface::ApprovalHistory,
+        tekstide_core::project::ProjectOpenSurface::DiffReview,
+        tekstide_core::project::ProjectOpenSurface::TrustSettings,
+        tekstide_core::project::ProjectOpenSurface::Mimlys,
+    ] {
+        let mut state =
+            state_with_a_document_that_can_be_undone_and_redone("n778-undo-on-a-surface");
+        state
+            .app_shell
+            .dispatch(tekstide_core::command::AppCommand::OpenActiveProjectSurface(surface));
+        assert_eq!(
+            state
+                .app_shell
+                .state()
+                .active_project()
+                .unwrap()
+                .open_surface(),
+            surface,
+            "test precondition: the surface is open"
+        );
+        assert_undo_and_redo_leave_the_document_alone(&mut state, &format!("{surface:?}"));
+    }
+}
+
+#[test]
+fn undo_and_redo_still_act_in_the_editor() {
+    let mut state = state_with_a_document_that_can_be_undone_and_redone("n778-undo-in-the-editor");
+    press_ctrl_shift_z(&mut state);
+    assert_eq!(
+        active_document_text(&state),
+        "!?hello",
+        "redo acts in the editor"
+    );
+    press_ctrl_z(&mut state);
+    press_ctrl_z(&mut state);
+    assert_eq!(
+        active_document_text(&state),
+        "hello",
+        "undo acts in the editor"
+    );
+}
+
+/// Which surfaces draw the editor, pinned for every variant (the view's last arms and the undo gate
+/// both ask `surface_draws_editor`).
+#[test]
+fn the_surfaces_that_draw_the_editor_are_exactly_these() {
+    use tekstide_core::project::ProjectOpenSurface::*;
+    for (surface, draws) in [
+        (ProjectDashboard, true),
+        (TextEditor, true),
+        (GitStatus, true),
+        (HandoffReport, true),
+        (ApprovalHistory, false),
+        (AgentRunDetail, false),
+        (DiffReview, false),
+        (TrustSettings, false),
+        (Mimlys, false),
+    ] {
+        assert_eq!(super::surface_draws_editor(surface), draws, "{surface:?}");
+    }
+}
+
+// ---- Review 778: two lines this release made untrue or incomplete ----
+
+#[test]
+fn the_chord_key_refusal_names_page_up_and_page_down() {
+    use tekstide_core::config::{FallbackReason, SettingFallback};
+    use tekstide_core::navigation::ChordError;
+    let catalog = Catalog::resolve(LocalePreference::default());
+    let text = plain_words(&super::configuration_fallback_text(
+        &catalog,
+        &SettingFallback {
+            theme: None,
+            setting: "keybindings.open_help".to_owned(),
+            reason: FallbackReason::BadChord(ChordError::KeyNotRebindable),
+        },
+    ));
+    assert!(
+        text.contains("Only a letter A-Z, a digit 0-9, PageUp or PageDown can be the key."),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_restricted_line_names_both_refusals() {
+    let catalog = Catalog::resolve(LocalePreference::default());
+    assert_eq!(
+        catalog.get("project-board-restricted-refusal"),
+        "No AI CLI run or mimlys task starts until you grant trust."
+    );
+}
