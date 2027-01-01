@@ -175,3 +175,11 @@ request 777** (`next-release-housekeeping.md`, *Ordered 2027-01-01*).
   typed key also changed the hidden document (`Enter` to grant or revoke trust added a newline to it).
 - **The owner decided to fix it before the tag.** The freeze is lifted for that change only (request
   779, `before-0-45-0-editor-keys-work-order.md`). The commit that lands it is the frozen commit.
+
+## Decided 2027-01-01: keys by route (D21)
+
+- **Review 779 landed F30 in `ec182f3d`:** the editor takes keys only where it is drawn. **Its sweep found
+  F31:** on the Project Board, a key also reached the active project's hidden surface. `Enter` could
+  revoke trust, and typing could record a review decision or classify a run.
+- **The owner decided to fix it before the tag.** The freeze is lifted for that change only (request
+  780, `before-0-45-0-keys-by-route-work-order.md`). The commit that lands it is the frozen commit.
