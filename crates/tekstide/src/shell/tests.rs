@@ -601,7 +601,8 @@ fn a_toggle_project_mode_shell_input_dispatches_the_real_app_command() {
 /// comment did not anticipate by name.
 #[test]
 fn focus_next_and_previous_route_through_update() {
-    let mut state = state_with(ApplicationShell::new());
+    // Review 781 (F33): in the workspace, the route that draws the sidebar.
+    let mut state = explorer_project_state();
     let focus_before = state.focus;
     assert_eq!(focus_before, FocusZone::MainArea);
 
@@ -626,7 +627,8 @@ fn focus_next_and_previous_route_through_update() {
 /// establishes for the two-zone case it still covers.
 #[test]
 fn focus_cycles_through_all_three_zones_and_back() {
-    let mut state = state_with(ApplicationShell::new());
+    // Review 781 (F33): in the workspace, the route that draws all three zones.
+    let mut state = explorer_project_state();
     assert_eq!(state.focus, FocusZone::MainArea);
 
     let next = |state: &mut State| {
@@ -8656,14 +8658,36 @@ fn poll_approval_channels_until(
     state: &mut State,
     mut condition: impl FnMut(&State) -> bool,
 ) -> bool {
-    for _ in 0..200 {
+    for _ in 0..APPROVAL_POLLS {
         poll_approval_channels(state);
         if condition(state) {
             return true;
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(APPROVAL_POLL_INTERVAL);
     }
     false
+}
+
+/// The wait of [`poll_approval_channels_until`]: this many polls, this far apart.
+const APPROVAL_POLLS: u32 = 200;
+const APPROVAL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Review 781 (the 763 and 780 flake rows): [`poll_approval_channels_until`] for a test that **needs**
+/// the thing to arrive. A wait that runs out fails here, with a message naming what did not arrive and
+/// the wait it was given, and not several lines later as an index panic on an empty list. The message is
+/// built from the wait's own constants, so it stays true if the wait is ever changed. The wait is not
+/// lengthened by this; it names a failure, it does not hide one.
+fn expect_approval_channels_until(
+    state: &mut State,
+    what: &str,
+    condition: impl FnMut(&State) -> bool,
+) {
+    assert!(
+        poll_approval_channels_until(state, condition),
+        "no {what} within {} s ({APPROVAL_POLLS} polls of {} ms)",
+        (APPROVAL_POLL_INTERVAL * APPROVAL_POLLS).as_secs(),
+        APPROVAL_POLL_INTERVAL.as_millis(),
+    );
 }
 
 /// RFC-022 PR-022-E ("the arrival model"): the real receive pipeline,
@@ -8737,7 +8761,7 @@ fn a_destructive_risk_level_promotes_with_focus_defaulting_to_reject() {
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -8877,7 +8901,7 @@ fn deciding_the_promoted_dialog_sends_a_real_decision_and_updates_the_stored_req
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -8952,7 +8976,7 @@ fn command_approval_family_produces_real_durable_audit_records_through_the_pipel
     trust_the_active_project(&mut state);
 
     let agent_run_id = launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -10937,7 +10961,7 @@ fn manually_opening_a_low_risk_live_entry_bypasses_the_promotion_predicate() {
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -11031,7 +11055,7 @@ fn manually_opening_an_entry_does_not_replace_an_already_open_modal() {
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -11109,7 +11133,7 @@ fn arrow_keys_move_the_approval_history_highlight() {
     // Two real, retained requests -- one launch alone would leave
     // nothing for Down to move *to*.
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -11117,7 +11141,7 @@ fn arrow_keys_move_the_approval_history_highlight() {
             .is_some_and(|project| !project.approval_requests().is_empty())
     });
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "second proposal (two retained)", |state| {
         state
             .app_shell
             .state()
@@ -11182,7 +11206,7 @@ fn enter_on_the_highlighted_live_entry_opens_the_real_dialog() {
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -11230,7 +11254,7 @@ fn enter_on_a_decided_highlighted_entry_does_nothing() {
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -11324,7 +11348,7 @@ fn approval_proposal_ids_bridge_entry_is_pruned_when_history_eviction_removes_it
         .clone();
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -11370,16 +11394,20 @@ fn approval_proposal_ids_bridge_entry_is_pruned_when_history_eviction_removes_it
     }
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
-        state
-            .app_shell
-            .state()
-            .active_project()
-            .is_some_and(|project| {
-                project.approval_requests().len() == 1
-                    && project.approval_requests()[0].id != first_request.id
-            })
-    });
+    expect_approval_channels_until(
+        &mut state,
+        "second proposal (replacing the first)",
+        |state| {
+            state
+                .app_shell
+                .state()
+                .active_project()
+                .is_some_and(|project| {
+                    project.approval_requests().len() == 1
+                        && project.approval_requests()[0].id != first_request.id
+                })
+        },
+    );
 
     let second_request = state
         .app_shell
@@ -11419,7 +11447,7 @@ fn a_destructive_proposal_for_a_background_project_does_not_promote() {
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -11510,7 +11538,7 @@ fn re_evaluation_promotes_a_queued_destructive_proposal_once_a_different_modal_c
     });
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -11573,7 +11601,7 @@ fn modal_input_is_ignored_within_the_post_promotion_window() {
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -18555,7 +18583,7 @@ fn clicking_approve_once_sends_a_real_decision_regardless_of_current_focus() {
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -18611,7 +18639,7 @@ fn clicking_reject_sends_a_real_decision_regardless_of_current_focus() {
     trust_the_active_project(&mut state);
 
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -23254,6 +23282,11 @@ fn explorer_project_state() -> State {
         .add_project_from_path(&dir)
         .expect("a freshly created directory is a valid project root");
     let mut state = state_with(app_shell);
+    // Review 781 (F32): the explorer is drawn, and takes keys, only on the workspace route; a project added
+    // in a test leaves the route on the board, where the sidebar is not drawn.
+    state
+        .app_shell
+        .dispatch(tekstide_core::command::AppCommand::OpenActiveProjectWorkspace);
     super::ensure_explorer_scanned(&mut state);
     state
 }
@@ -27572,12 +27605,19 @@ fn cancel_leaves_the_route_mode_surface_and_focus_exactly_as_the_close_request_f
         }),
     ];
     let mut compared = 0;
+    let mut not_drawn = 0;
     for (place, arrange) in arrangements {
         for focus in [FocusZone::MainArea, FocusZone::Sidebar, FocusZone::TabStrip] {
             for modal_before in [false, true] {
                 for escape in [false, true] {
                     let mut state = state_with_unsaved_changes("quit-view");
                     arrange(&mut state);
+                    // Review 781 (F33): focus rests only on a zone the route draws, so a zone the route
+                    // does not draw is not a state the user can be in; `update` puts focus back.
+                    if !super::focus_zone_is_drawn(state.app_shell.route(), focus) {
+                        not_drawn += 1;
+                        continue;
+                    }
                     state.focus = focus;
                     if modal_before {
                         state.modal = Some(ModalContent::Help);
@@ -27618,7 +27658,9 @@ fn cancel_leaves_the_route_mode_surface_and_focus_exactly_as_the_close_request_f
             }
         }
     }
-    assert_eq!(compared, 5 * 3 * 2 * 2);
+    // Every combination is either compared or skipped as a zone its route does not draw (review 781).
+    assert_eq!(compared + not_drawn, 5 * 3 * 2 * 2);
+    assert!(compared > 0);
 }
 
 /// D4's order, through the real update loop: a document edited after the last tick is in its
@@ -32179,7 +32221,7 @@ fn enter_and_the_arrows_on_the_board_leave_approval_history_alone() {
     let mut state = state_with(app_shell);
     trust_the_active_project(&mut state);
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "proposal", |state| {
         state
             .app_shell
             .state()
@@ -32187,7 +32229,7 @@ fn enter_and_the_arrows_on_the_board_leave_approval_history_alone() {
             .is_some_and(|project| !project.approval_requests().is_empty())
     });
     launch_real_managed_agent_run(&mut state);
-    poll_approval_channels_until(&mut state, |state| {
+    expect_approval_channels_until(&mut state, "second proposal (two retained)", |state| {
         state
             .app_shell
             .state()
@@ -32283,4 +32325,190 @@ fn a_key_on_the_audit_view_reaches_no_surface_of_a_project_left_open() {
     main_area_named(&mut state, iced::keyboard::key::Named::Enter);
     assert_eq!(active_document_text(&state), "!hello");
     assert!(state.modal.is_none());
+}
+
+// ---- Review 781 (F32, F33): the sidebar's keys by route, and focus rests only on what is drawn ----
+
+fn a_workspace_with_a_scanned_explorer() -> State {
+    let mut state = explorer_project_state();
+    finish_explorer_scans(&mut state);
+    assert_eq!(
+        state.app_shell.route(),
+        tekstide_core::route::AppRoute::ActiveProjectWorkspace,
+        "test precondition: the workspace"
+    );
+    state
+}
+
+fn the_active_projects_mode(state: &State) -> tekstide_core::project::ProjectMode {
+    state.app_shell.state().active_project().unwrap().mode()
+}
+
+fn show_the_audit_view(state: &mut State) {
+    state
+        .app_shell
+        .dispatch(tekstide_core::command::AppCommand::OpenAuditView);
+    assert_eq!(
+        state.app_shell.route(),
+        tekstide_core::route::AppRoute::AuditView,
+        "test precondition: the audit view"
+    );
+}
+
+fn row_of(state: &State, name: &str) -> usize {
+    explorer_texts(state)
+        .iter()
+        .position(|row| row.contains(name))
+        .unwrap()
+}
+
+/// With the explorer's highlight on `README.md`, on a route that does not draw the sidebar, and focus
+/// set on the sidebar directly (the key rule on its own, apart from the focus rule): `Down` leaves the
+/// highlight, `Enter` opens no file and leaves the mode. Then the control: in the workspace the same two
+/// keys move the highlight and open the file.
+fn assert_sidebar_keys_reach_nothing_off_the_workspace(show: fn(&mut State)) {
+    let mut state = a_workspace_with_a_scanned_explorer();
+    let readme = row_of(&state, "README.md");
+    let above = readme - 1;
+    let mode = the_active_projects_mode(&state);
+    state.explorer_highlight = above;
+    show(&mut state);
+    state.focus = FocusZone::Sidebar;
+    send_sidebar_key(&mut state, iced::keyboard::key::Named::ArrowDown);
+    assert_eq!(
+        state.explorer_highlight, above,
+        "Down moved the highlight of a sidebar that is not drawn"
+    );
+    state.explorer_highlight = readme;
+    send_sidebar_key(&mut state, iced::keyboard::key::Named::Enter);
+    let project = state.app_shell.state().active_project().unwrap();
+    assert!(
+        project.content_workspace().active_document().is_none(),
+        "Enter opened a file through a sidebar that is not drawn"
+    );
+    assert_eq!(the_active_projects_mode(&state), mode);
+
+    // Control: in the workspace the same keys do their work.
+    show_the_active_project_workspace(&mut state);
+    state.explorer_highlight = above;
+    send_sidebar_key(&mut state, iced::keyboard::key::Named::ArrowDown);
+    assert_eq!(state.explorer_highlight, readme, "control: Down moves");
+    send_sidebar_key(&mut state, iced::keyboard::key::Named::Enter);
+    assert!(
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .unwrap()
+            .content_workspace()
+            .active_document()
+            .is_some(),
+        "control: Enter on a file opens it"
+    );
+}
+
+#[test]
+fn the_sidebars_keys_reach_nothing_on_the_project_board() {
+    assert_sidebar_keys_reach_nothing_off_the_workspace(show_the_project_board);
+}
+
+#[test]
+fn the_sidebars_keys_reach_nothing_on_the_audit_view() {
+    assert_sidebar_keys_reach_nothing_off_the_workspace(show_the_audit_view);
+}
+
+fn press_tab(state: &mut State, shift: bool) {
+    press_via_real_routing(
+        state,
+        crate::input::KeyPress {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab),
+            modifiers: if shift {
+                iced::keyboard::Modifiers::SHIFT
+            } else {
+                iced::keyboard::Modifiers::empty()
+            },
+        },
+    );
+}
+
+#[test]
+fn in_the_workspace_tab_cycles_through_three_zones() {
+    let mut state = a_workspace_with_a_scanned_explorer();
+    state.focus = FocusZone::MainArea;
+    press_tab(&mut state, false);
+    assert_eq!(
+        state.focus,
+        FocusZone::Sidebar,
+        "control: Tab reaches the sidebar"
+    );
+    press_tab(&mut state, false);
+    assert_eq!(state.focus, FocusZone::TabStrip);
+    press_tab(&mut state, false);
+    assert_eq!(state.focus, FocusZone::MainArea);
+    press_tab(&mut state, true);
+    assert_eq!(state.focus, FocusZone::TabStrip);
+    press_tab(&mut state, true);
+    assert_eq!(state.focus, FocusZone::Sidebar);
+    press_tab(&mut state, true);
+    assert_eq!(state.focus, FocusZone::MainArea);
+}
+
+fn assert_tab_cycles_through_two_zones_off_the_workspace(show: fn(&mut State)) {
+    let mut state = a_workspace_with_a_scanned_explorer();
+    show(&mut state);
+    state.focus = FocusZone::MainArea;
+    press_tab(&mut state, false);
+    assert_eq!(
+        state.focus,
+        FocusZone::TabStrip,
+        "Tab from the main area must skip the sidebar, which this route does not draw"
+    );
+    press_tab(&mut state, false);
+    assert_eq!(state.focus, FocusZone::MainArea);
+    press_tab(&mut state, true);
+    assert_eq!(
+        state.focus,
+        FocusZone::TabStrip,
+        "Shift+Tab from the main area must skip the sidebar too"
+    );
+    press_tab(&mut state, true);
+    assert_eq!(state.focus, FocusZone::MainArea);
+}
+
+#[test]
+fn on_the_project_board_tab_cycles_through_two_zones() {
+    assert_tab_cycles_through_two_zones_off_the_workspace(show_the_project_board);
+}
+
+#[test]
+fn on_the_audit_view_tab_cycles_through_two_zones() {
+    assert_tab_cycles_through_two_zones_off_the_workspace(show_the_audit_view);
+}
+
+#[test]
+fn leaving_the_workspace_with_focus_on_the_sidebar_puts_focus_on_the_main_area() {
+    for action in [
+        tekstide_core::navigation::NavigationAction::OpenProjectBoard,
+        tekstide_core::navigation::NavigationAction::OpenAuditView,
+    ] {
+        let mut state = a_workspace_with_a_scanned_explorer();
+        state.focus = FocusZone::Sidebar;
+        let _ = super::update(
+            &mut state,
+            Message::Input(crate::input::RoutedInput::Shell(
+                crate::input::shell_input_for_test(action),
+            )),
+        );
+        assert_ne!(
+            state.app_shell.route(),
+            tekstide_core::route::AppRoute::ActiveProjectWorkspace,
+            "test precondition: {action:?} left the workspace"
+        );
+        assert_eq!(state.focus, FocusZone::MainArea, "after {action:?}");
+    }
+    // Control: a route change that keeps the sidebar drawn leaves focus where it is.
+    let mut state = a_workspace_with_a_scanned_explorer();
+    state.focus = FocusZone::Sidebar;
+    let _ = super::update(&mut state, Message::ModalFocusNext);
+    assert_eq!(state.focus, FocusZone::Sidebar, "control: no route change");
 }

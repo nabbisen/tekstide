@@ -3053,6 +3053,8 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
     // run can no longer be shown is discarded -- after every message, whichever path it took.
     notices::remove_ended(state);
     run_report::discard_field_of_a_run_no_longer_shown(state);
+    // Review 781 (F33): focus rests only on a zone the route draws, whichever message changed the route.
+    settle_focus(state);
     // RFC-083 T4: what the system said is put in force here, after any message, once no theme picker
     // holds it back (it applies when the picker has closed, whichever way it closed).
     system_theme::apply_latest(state);
@@ -3323,8 +3325,17 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             // named this exact arm as where "select a row and open it"
             // would eventually land). Every other zone still has nothing
             // to consume it.
+            // Review 781 (F32): the route is decided here, in the shape of the `MainArea` arm below: an
+            // exhaustive match, no wildcard. The sidebar is drawn only on the workspace route
+            // (`active_project_workspace_view`), so only there does a key reach the explorer; on the other
+            // two routes it reaches nothing. A new route fails to compile here until someone says.
             if surface_input.target() == FocusZone::Sidebar {
-                handle_explorer_key(state, surface_input.key());
+                match state.app_shell.route() {
+                    AppRoute::ActiveProjectWorkspace => {
+                        handle_explorer_key(state, surface_input.key());
+                    }
+                    AppRoute::ProjectBoard | AppRoute::AuditView => {}
+                }
             }
             // RFC-039 PR-039-B: the tab strip is the first, and so far
             // only, `TabStrip` consumer -- naturally mutually exclusive
@@ -3538,8 +3549,12 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
         Message::CloseProjectTabPressed(project_id) => {
             attempt_close_project_tab(state, project_id);
         }
-        Message::Input(RoutedInput::FocusNext) => state.focus = state.focus.next(),
-        Message::Input(RoutedInput::FocusPrevious) => state.focus = state.focus.previous(),
+        Message::Input(RoutedInput::FocusNext) => {
+            state.focus = next_drawn_focus_zone(state.app_shell.route(), state.focus, true);
+        }
+        Message::Input(RoutedInput::FocusPrevious) => {
+            state.focus = next_drawn_focus_zone(state.app_shell.route(), state.focus, false);
+        }
         Message::ModalFocusNext => match state.modal.as_mut() {
             Some(ModalContent::LayerDemo { focus }) => *focus = focus.next(),
             Some(ModalContent::PasteConfirmation(modal)) => modal.focus = modal.focus.next(),
@@ -5861,6 +5876,10 @@ fn settle_explorer_highlight(state: &mut State) {
     .top;
 }
 
+/// **Review 781 (F32): the route is decided by `update`'s `Sidebar` arm**, which calls this only on
+/// `ActiveProjectWorkspace` (the only route that draws the sidebar); the guard here keeps only what is
+/// its own (an active project and an explorer row), and the route is not asked twice.
+///
 /// RFC-019 PR-019-B: the explorer tree's own keyboard navigation --
 /// Up/Down move the highlight among the rows [`crate::surface::explorer::view`]
 /// is currently rendering, Enter on a directory (or the synthetic parent
@@ -12168,6 +12187,50 @@ fn surface_draws_editor(surface: ProjectOpenSurface) -> bool {
         | ProjectOpenSurface::DiffReview
         | ProjectOpenSurface::TrustSettings
         | ProjectOpenSurface::Mimlys => false,
+    }
+}
+
+/// Review 781 (F33): **the focus zones a route draws, decided once.** `ActiveProjectWorkspace` draws the
+/// sidebar (`active_project_workspace_view`), the main area and the tab strip; the board and the audit
+/// view draw the main area and the tab strip (`content_area`'s other arms, and `top_bar`'s
+/// `project_tab_strip`, which is drawn on every route). Exhaustive on the route, no wildcard: a new route
+/// fails to compile here until someone says which zones it draws. In the cycle's order (`FocusZone::next`).
+fn drawn_focus_zones(route: AppRoute) -> &'static [FocusZone] {
+    match route {
+        AppRoute::ActiveProjectWorkspace => {
+            &[FocusZone::MainArea, FocusZone::Sidebar, FocusZone::TabStrip]
+        }
+        AppRoute::ProjectBoard | AppRoute::AuditView => &[FocusZone::MainArea, FocusZone::TabStrip],
+    }
+}
+
+fn focus_zone_is_drawn(route: AppRoute, zone: FocusZone) -> bool {
+    drawn_focus_zones(route).contains(&zone)
+}
+
+/// Review 781 (F33): where `Tab` (`forward`) or `Shift+Tab` goes from `from`: the next zone in
+/// `FocusZone`'s order that the route draws. The main area is drawn on every route, so the search ends.
+fn next_drawn_focus_zone(route: AppRoute, from: FocusZone, forward: bool) -> FocusZone {
+    let mut zone = from;
+    for _ in 0..drawn_focus_zones(route).len() + 1 {
+        zone = if forward {
+            zone.next()
+        } else {
+            zone.previous()
+        };
+        if focus_zone_is_drawn(route, zone) {
+            return zone;
+        }
+    }
+    FocusZone::MainArea
+}
+
+/// Review 781 (F33): **the one place focus is put back** when the route changed to one that does not draw
+/// the focused zone: to the main area. Called by `update` after every message, so every route change
+/// (a chord, a click, a tab, a close, a reopen; in `tekstide-core` or here) passes through it.
+fn settle_focus(state: &mut State) {
+    if !focus_zone_is_drawn(state.app_shell.route(), state.focus) {
+        state.focus = FocusZone::MainArea;
     }
 }
 
