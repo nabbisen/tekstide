@@ -183,3 +183,15 @@ request 777** (`next-release-housekeeping.md`, *Ordered 2027-01-01*).
   revoke trust, and typing could record a review decision or classify a run.
 - **The owner decided to fix it before the tag.** The freeze is lifted for that change only (request
   780, `before-0-45-0-keys-by-route-work-order.md`). The commit that lands it is the frozen commit.
+
+## Decided 2027-01-01: the sidebar's keys (D22)
+
+- **Review 780 landed F31 in `61304ebc`:** the main area's keys are decided once by route. **Its report
+  found F32:** on the Project Board, `Tab` then `Enter` opened the hidden project's file.
+- **The owner decided to fix it before the tag,** with two small items:
+  - the terminal stream is read for the same fault;
+  - the approval-history flake gets its named fix, test only.
+
+  The freeze is lifted for those only (request 781, `before-0-45-0-sidebar-keys-work-order.md`). The
+  commit that lands them is the frozen commit.
+- **F33** (focus can rest on an undrawn zone) **comes after `0.45.0`.**
