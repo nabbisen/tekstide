@@ -5755,3 +5755,21 @@ index out of bounds: the len is 0 but the index is 0
 **Not fixed here:** out of this slice's scope. It is the second recorded failure of this test; the fix the row above names (assert the `bool`) is still not made. Recorded as a datum. Not disposed.
 
 **Review 781, the named fix made** (2027-01-02). `shell/tests.rs` has `expect_approval_channels_until(state, what, condition)`, which asserts the result of `poll_approval_channels_until` with a message built from the wait's own constants (`APPROVAL_POLLS` 200, `APPROVAL_POLL_INTERVAL` 20 ms), and **the 18 call sites that dropped the result** (17 tests) now use it; the nine that already asserted it are unchanged. **The wait is not lengthened.** **Ablation** (`ablate.sh`, the wait made to return `false`): `enter_on_the_highlighted_live_entry_opens_the_real_dialog` fails with `no proposal within 4 s (200 polls of 20 ms)`, at the wait (`tests.rs:8685`), **not** with an index panic. **The flake is not disposed:** the fix names the failure, it does not prevent it; the cause of the slow proposal is not known.
+
+## 2027-01-02 (review 782) -- `an_idle_shell_beside_a_busy_terminal_still_asks_and_touches_nothing`, one failure in a full `tekstide` run
+
+**Disclosed while gating review 782** (the first full `cargo test -p tekstide --no-fail-fast -- --test-threads=4` run of the slice; the change reads `active_terminal_focus` and the typed-key write, and nothing this test touches). One test failed:
+
+```
+thread 'shell::tests::an_idle_shell_beside_a_busy_terminal_still_asks_and_touches_nothing' panicked at crates/tekstide/src/shell/tests.rs:17623:13:
+  left: ["2 terminals are running something.", "This will end: 2 terminals"]
+ right: ["1 terminal is running something.", "This will end: 2 terminals"]
+```
+
+The test makes one terminal busy (`sleep 309`, waited for) and adds a second, **idle** shell with `add_a_real_terminal`, which returns as soon as the pane is launched. The dialog counted the idle one as running something too. **A hypothesis about this capture, not a finding:** the second shell had not finished starting when the close dialog read it, so its foreground process was not yet the idle prompt. **The run was not heated:** 24.3 s, 0 pauses, peak Tctl 81.9 C (`CROSSED 85 C: no`), load1 3.03 at the start.
+
+**Cleared with no code change:** the whole run again, **1087 passed, 0 failed** (36.2 s, 0 pauses, peak 84.5 C). The same test passed in every earlier full run of the three preceding slices.
+
+**A second test of the same family failed once in the slice's first ablation run** (`ablate.sh`, the whole of `tekstide`, 16.2 s, **heated: peak 89.1 C, `ablate.sh` does not pause**): `delete_on_a_tab_with_only_an_idle_shell_closes_it_without_a_dialog_and_records_it` at `tests.rs:17587`, `assert!(state.modal.is_none())`: the close of a tab with only an idle shell asked, as if the shell were running something. It passed in the second ablation run of the slice and in both full gate runs. The same hypothesis, not confirmed: a shell read as busy before it had finished starting. Both tests use `add_a_real_terminal` or a just-launched pane without waiting for the prompt.
+
+**Not fixed here:** out of this slice's scope. It is the first recorded failure of this test. Recorded as a datum, as the row asks. Not disposed.

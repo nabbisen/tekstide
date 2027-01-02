@@ -32512,3 +32512,192 @@ fn leaving_the_workspace_with_focus_on_the_sidebar_puts_focus_on_the_main_area()
     let _ = super::update(&mut state, Message::ModalFocusNext);
     assert_eq!(state.focus, FocusZone::Sidebar, "control: no route change");
 }
+
+// ---- Review 782 (F34): a terminal has the keyboard only while it is drawn ----
+//
+// A real shell in the primary slot, the project in Terminal mode, focus on the main area. Keys go through
+// the real routing **with the terminal the real subscription would name** (`active_terminal_focus`), then
+// the real `update`; what the terminal was sent is read at the pane (its rendered text), not inferred from
+// the routing. Each test has a control in the workspace.
+
+fn press_through_the_real_routing_and_terminal_focus(
+    state: &mut State,
+    key: iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> iced::Task<Message> {
+    let policy = tekstide_core::navigation::KeybindingPolicy::linux_mvp();
+    let proof =
+        crate::input::ModalAbsent::check(&state.modal).expect("test precondition: no modal open");
+    let terminal = super::active_terminal_focus(state);
+    let routed = crate::input::route_non_modal_input(
+        proof,
+        &policy,
+        state.focus,
+        terminal.as_ref(),
+        crate::input::KeyPress { key, modifiers },
+    );
+    super::update(state, Message::Input(routed))
+}
+
+fn type_characters(state: &mut State, characters: &str) {
+    for character in characters.chars() {
+        let _ = press_through_the_real_routing_and_terminal_focus(
+            state,
+            iced::keyboard::Key::Character(character.to_string().as_str().into()),
+            iced::keyboard::Modifiers::empty(),
+        );
+    }
+}
+
+/// Let the pane's reader run for about a second, so a byte that was written has had every chance to show.
+fn let_the_terminal_settle(state: &mut State) {
+    for _ in 0..50 {
+        for pane in &mut state.terminal_panes {
+            pane.poll();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn terminal_text_contains(state: &State, needle: &str) -> bool {
+    rendered_demo_pane_text(state).contains(needle)
+}
+
+fn assert_typing_on_a_route_that_does_not_draw_the_terminal_writes_nothing(
+    label: &str,
+    show: fn(&mut State),
+) {
+    let mut state = state_with_a_real_terminal_focused(label);
+    show(&mut state);
+    state.path_field_requested = true;
+    type_characters(&mut state, "qzw");
+    let _ = press_through_the_real_routing_and_terminal_focus(
+        &mut state,
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+        iced::keyboard::Modifiers::empty(),
+    );
+    let_the_terminal_settle(&mut state);
+    assert!(
+        !terminal_text_contains(&state, "qzw"),
+        "what was typed on a route that does not draw the terminal reached its shell: {}",
+        rendered_demo_pane_text(&state)
+    );
+    // Control: in the workspace the same keys reach the terminal.
+    state.path_field_requested = false;
+    show_the_active_project_workspace(&mut state);
+    type_characters(&mut state, "qzw");
+    assert!(
+        poll_demo_pane_until(&mut state, "qzw"),
+        "control: typed keys reach the terminal in the workspace"
+    );
+}
+
+#[test]
+fn typing_and_enter_on_the_project_board_write_nothing_to_the_terminal() {
+    assert_typing_on_a_route_that_does_not_draw_the_terminal_writes_nothing(
+        "n782-board-typing",
+        show_the_project_board,
+    );
+}
+
+#[test]
+fn typing_and_enter_on_the_audit_view_write_nothing_to_the_terminal() {
+    assert_typing_on_a_route_that_does_not_draw_the_terminal_writes_nothing(
+        "n782-audit-typing",
+        show_the_audit_view,
+    );
+}
+
+#[test]
+fn the_boards_path_field_gets_what_is_typed_while_a_project_is_left_in_terminal_mode() {
+    let mut state = state_with_a_real_terminal_focused("n782-board-path-field");
+    show_the_project_board(&mut state);
+    state.path_field_requested = true;
+    type_characters(&mut state, "qzw");
+    assert_eq!(state.path_field, "qzw");
+}
+
+#[test]
+fn a_paste_chord_on_the_board_asks_for_no_clipboard_and_opens_no_dialog() {
+    let mut state = state_with_a_real_terminal_focused("n782-board-paste");
+    let paste = |state: &mut State| {
+        press_through_the_real_routing_and_terminal_focus(
+            state,
+            iced::keyboard::Key::Character("v".into()),
+            iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT,
+        )
+    };
+    // Control: in the workspace the chord asks for the clipboard (one task).
+    assert_eq!(
+        paste(&mut state).units(),
+        1,
+        "control: the chord reads the clipboard"
+    );
+    show_the_project_board(&mut state);
+    assert_eq!(
+        paste(&mut state).units(),
+        0,
+        "Ctrl+Shift+V on the board asked for the clipboard on behalf of a terminal that is not drawn"
+    );
+    assert!(
+        state.modal.is_none(),
+        "no terminal paste confirmation opens"
+    );
+    assert_eq!(shown_paste_notice(&state), None);
+}
+
+#[test]
+fn a_late_terminal_key_on_the_board_is_not_written() {
+    let mut state = state_with_a_real_terminal_focused("n782-late-key");
+    let id = state.terminal_panes[0].terminal_id().clone();
+    let stream =
+        || crate::input::terminal_stream_for_test(id.clone(), iced::keyboard::Modifiers::empty());
+    // The key was routed while the terminal had the keyboard; the route changed before it arrived.
+    show_the_project_board(&mut state);
+    let _ = super::update(
+        &mut state,
+        Message::Input(crate::input::RoutedInput::Terminal(stream())),
+    );
+    let_the_terminal_settle(&mut state);
+    assert!(
+        !terminal_text_contains(&state, "x"),
+        "a key that arrived after the route changed was written to a terminal that is not drawn"
+    );
+    // Control: the same message in the workspace is written.
+    show_the_active_project_workspace(&mut state);
+    let _ = super::update(
+        &mut state,
+        Message::Input(crate::input::RoutedInput::Terminal(stream())),
+    );
+    assert!(
+        poll_demo_pane_until(&mut state, "x"),
+        "control: written in the workspace"
+    );
+}
+
+#[test]
+fn no_terminal_has_the_keyboard_on_the_board_or_the_audit_view() {
+    let mut state = state_with_a_real_terminal_focused("n782-cursor");
+    assert!(
+        super::terminal_with_the_keyboard(&state).is_some(),
+        "control: the terminal has the keyboard in the workspace"
+    );
+    show_the_project_board(&mut state);
+    assert_eq!(super::terminal_with_the_keyboard(&state), None);
+    assert_eq!(super::active_terminal_focus(&state), None);
+    show_the_audit_view(&mut state);
+    assert_eq!(super::terminal_with_the_keyboard(&state), None);
+    assert_eq!(super::active_terminal_focus(&state), None);
+}
+
+#[test]
+fn returning_to_the_workspace_the_same_terminal_takes_keys_again() {
+    let mut state = state_with_a_real_terminal_focused("n782-return");
+    let id = state.terminal_panes[0].terminal_id().clone();
+    show_the_project_board(&mut state);
+    assert_eq!(super::active_terminal_focus(&state), None);
+    show_the_active_project_workspace(&mut state);
+    assert_eq!(super::active_terminal_focus(&state), Some(id));
+    type_characters(&mut state, "qzw");
+    assert!(poll_demo_pane_until(&mut state, "qzw"));
+}

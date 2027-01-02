@@ -3398,7 +3398,15 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
             // both this arm and the paste path actually write -- see
             // that function's doc comment for why it is checked there
             // and not here.
-            if terminal_stream_targets_a_live_terminal(&state.app_shell, &text_stream)
+            //
+            // Review 782 (F34): **written only if the target is the terminal that has the keyboard
+            // now.** The subscription routed this key with the state it was built from, so a key
+            // routed just before a route change can arrive just after it; `active_terminal_focus` is
+            // the very function that routed it, asked again at the point of writing, so the two cannot
+            // disagree (it is `Some` only on the workspace route, for the primary terminal of a
+            // project in Terminal mode, with focus on the main area).
+            if active_terminal_focus(state).as_ref() == Some(text_stream.target())
+                && terminal_stream_targets_a_live_terminal(&state.app_shell, &text_stream)
                 && let Some(bytes) = text_stream.to_pty_bytes()
             {
                 write_terminal_input(state, text_stream.target(), &bytes);
@@ -10308,7 +10316,12 @@ fn measured_key_subscription(
 /// RFC-017 PR-017-D/E: a terminal is "focused" for input-routing
 /// purposes exactly when `FocusZone::MainArea` is focused *and* the
 /// active project is in `TerminalImmersion` mode, matching
-/// `main_area_view`'s own substitution condition. Outside that, `None`:
+/// `main_area_view`'s own substitution condition. **Review 782 (F34): and the route
+/// is `ActiveProjectWorkspace`: the route is part of *drawn*.** `main_area_view`, which draws
+/// the terminal, is reached only from `active_project_workspace_view`; on the Project
+/// Board and the audit view the main area is another screen, and a project left in
+/// Terminal mode under it must not take what is typed there (it would be typed into a
+/// shell the user cannot see, and `Enter` would run it). Outside that, `None`:
 /// a hidden or content-mode pane must not receive keystrokes just
 /// because it happens to exist.
 ///
@@ -10324,6 +10337,12 @@ fn measured_key_subscription(
 fn active_terminal_focus(state: &State) -> Option<tekstide_core::domain::TerminalId> {
     if state.focus != FocusZone::MainArea {
         return None;
+    }
+    // Review 782 (F34): an exhaustive match, no wildcard, as the key arms have: a new route fails to
+    // compile here until someone says whether it draws a terminal.
+    match state.app_shell.route() {
+        AppRoute::ActiveProjectWorkspace => {}
+        AppRoute::ProjectBoard | AppRoute::AuditView => return None,
     }
     let mode = state
         .app_shell
