@@ -32624,7 +32624,8 @@ fn a_paste_chord_on_the_board_asks_for_no_clipboard_and_opens_no_dialog() {
         press_through_the_real_routing_and_terminal_focus(
             state,
             iced::keyboard::Key::Character("v".into()),
-            iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT,
+            // `COMMAND` is `Ctrl` here and `Cmd` on macOS, the modifier the paste chord is bound to on each.
+            iced::keyboard::Modifiers::COMMAND | iced::keyboard::Modifiers::SHIFT,
         )
     };
     // Control: in the workspace the chord asks for the clipboard (one task).
