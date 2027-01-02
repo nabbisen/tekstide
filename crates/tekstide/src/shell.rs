@@ -2889,7 +2889,29 @@ fn click_message_kind(message: &Message) -> Option<ClickMessageKind> {
 fn activate_current_modal(state: &mut State) {
     match state.modal.take() {
         Some(ModalContent::PasteConfirmation(modal)) if modal.focus == PasteConfirmButton::Accept => {
-            write_terminal_input(state, &modal.target, modal.content.as_bytes());
+            // Review 783, F36: **written only if `active_terminal_focus` still names the terminal the
+            // paste was addressed to.** The dialog can outlive the route (a late chord, see `update`'s
+            // check) or the focus. `active_terminal_focus` ignores the dialog by design (see
+            // `terminal_with_the_keyboard`'s doc), so it answers the question here, with the dialog
+            // already taken off. Otherwise nothing is written and the refusal is the one a paste that
+            // resolves late gets: [`block_a_paste`], with `WrongTerminal`.
+            if active_terminal_focus(state).as_ref() == Some(&modal.target) {
+                write_terminal_input(state, &modal.target, modal.content.as_bytes());
+            } else if let Some(project_id) = state
+                .app_shell
+                .state()
+                .projects()
+                .iter()
+                .find(|project| project.terminal_session(&modal.target).is_some())
+                .map(|project| project.id().clone())
+            {
+                block_a_paste(
+                    state,
+                    project_id,
+                    modal.target.clone(),
+                    tekstide_core::runtime::terminal::TerminalInputDecisionReason::WrongTerminal,
+                );
+            }
         }
         // RFC-019 PR-019-D: Reload re-opens the document fresh -- takes
         // disk's current content and drops local edits, the only way
@@ -3136,6 +3158,16 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
     if state.modal.is_some()
         && click_message_kind(&message) == Some(ClickMessageKind::BackgroundControl)
     {
+        return Task::none();
+    }
+    // Review 783, F36: **a chord that arrives while a dialog is open does nothing**, in the clicks'
+    // shape. The non-modal subscription routes a key with the state it was built from, so a chord
+    // routed just before a dialog opened can arrive just after it; without this it would change the
+    // route or the mode, or launch a terminal or a run, behind the dialog. It refuses every shell
+    // action, because **no dialog's own subscription produces one** (`SubscriptionMode::for_modal`
+    // turns the keyboard into `Modal*` and `Mimlys*` messages only: `modal_key_message` and
+    // `mimlys::text_modal_key_message`), so there is nothing of a dialog's own to let through.
+    if state.modal.is_some() && matches!(message, Message::Input(RoutedInput::Shell(_))) {
         return Task::none();
     }
 
@@ -3487,41 +3519,7 @@ fn update_message(state: &mut State, message: Message) -> Task<Message> {
                     // all, so it has no `TerminalInputDecisionReason` to
                     // report) is one. Auditing either would misrepresent
                     // *why* nothing was written.
-                    let mut audit_store = open_audit_store_recording_failure(
-                        &state.app_shell,
-                        &mut state.audit_health,
-                    );
-                    if let Some(store) = audit_store.as_mut() {
-                        let _ = tekstide_core::audit::AuditCoordinator::new(
-                            store,
-                            &mut state.audit_health,
-                        )
-                        .record_paste_blocked(project_id, target.clone());
-                    }
-                    // Review 776, round 2: a refusal for a **changed target** is answered where the
-                    // user is looking, the terminal shown when the paste resolves: the person to
-                    // answer is whoever pressed paste, and the terminal they pasted into has just
-                    // stopped being the one in front of them. With none shown, it is the one the
-                    // paste was addressed to. Every other reason is about the addressed terminal.
-                    //
-                    // **The `unwrap_or_else` default is unreachable today.** `evaluate` returns
-                    // `WrongTerminal` only when it is given an active terminal to compare with
-                    // (`paste.rs:79-93`, `if let Some(active_terminal)`), and `active_terminal_focus`
-                    // is `Some` only while a terminal is shown **and** has the keyboard. So when none
-                    // is shown there is no active terminal, no comparison, and no `WrongTerminal`
-                    // (the paste is not refused at all). It stays as a default for a future caller of
-                    // the policy that compares without a focus.
-                    let belongs_to = if matches!(
-                        reason,
-                        tekstide_core::runtime::terminal::TerminalInputDecisionReason::WrongTerminal
-                    ) {
-                        notices::shown_terminal(state).unwrap_or_else(|| target.clone())
-                    } else {
-                        target.clone()
-                    };
-                    state
-                        .notices
-                        .set_terminal_paste(belongs_to, TerminalPasteRefusal::Blocked(reason));
+                    block_a_paste(state, project_id, target, reason);
                 }
             }
         }
@@ -8035,6 +8033,50 @@ fn launch_terminal_in_active_project(state: &mut State) {
     }
     state.app_shell.dispatch(AppCommand::LaunchTerminal);
     ensure_explorer_scanned(state);
+}
+
+/// **The one path a refused paste takes**, for every way a paste is refused: the audit record
+/// (`record_paste_blocked`, written as for any block) and the refusal shown to the user. Called by
+/// `TerminalPasteResolved`'s `Block` arm (whatever `TerminalInputPolicy::evaluate` decided) and by a
+/// confirmed paste whose terminal no longer has the keyboard ([`activate_current_modal`], review 783,
+/// F36), so the two cannot differ.
+///
+/// Review 776, round 2: a refusal for a **changed target** is answered where the user is looking, the
+/// terminal shown when the paste resolves: the person to answer is whoever pressed paste, and the
+/// terminal they pasted into has just stopped being the one in front of them. With none shown, it is
+/// the one the paste was addressed to. Every other reason is about the addressed terminal.
+///
+/// **Review 783, F35: the `unwrap_or_else` default is reachable.** `evaluate` now returns
+/// `WrongTerminal` when it is given **no** active terminal (it fails closed), and
+/// `notices::shown_terminal` is `None` while the route draws no terminal (the Project Board, the audit
+/// view) or the project is not in Terminal mode. So a paste asked for in the workspace and resolved
+/// after a chord to the board is refused **on the terminal it was addressed to**. **The user sees it
+/// there, when they return to that terminal**, and it stays by `notices`' own rule: until that
+/// terminal's session has ended or is gone (`remove_ended`), or the next paste attempt replaces it
+/// (`attempt_paste_into_terminal` clears the shown terminal's).
+fn block_a_paste(
+    state: &mut State,
+    project_id: tekstide_core::project::ProjectId,
+    target: TerminalId,
+    reason: tekstide_core::runtime::terminal::TerminalInputDecisionReason,
+) {
+    let mut audit_store =
+        open_audit_store_recording_failure(&state.app_shell, &mut state.audit_health);
+    if let Some(store) = audit_store.as_mut() {
+        let _ = tekstide_core::audit::AuditCoordinator::new(store, &mut state.audit_health)
+            .record_paste_blocked(project_id, target.clone());
+    }
+    let belongs_to = if matches!(
+        reason,
+        tekstide_core::runtime::terminal::TerminalInputDecisionReason::WrongTerminal
+    ) {
+        notices::shown_terminal(state).unwrap_or_else(|| target.clone())
+    } else {
+        target.clone()
+    };
+    state
+        .notices
+        .set_terminal_paste(belongs_to, TerminalPasteRefusal::Blocked(reason));
 }
 
 /// RFC-018 PR-018-B: the one production call site for

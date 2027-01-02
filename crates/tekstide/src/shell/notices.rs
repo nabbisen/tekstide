@@ -127,8 +127,13 @@ fn names_a_project_that_is_not_trusted(refusal: &AgentRunLaunchRefusal) -> bool 
 }
 
 /// The terminal shown in the active project's workspace: the one whose pane has the primary slot, in
-/// Terminal Mode. A paste refusal is drawn only for this one.
+/// Terminal Mode. A paste refusal is drawn only for this one. **Review 783: and only while the route
+/// is the workspace** (the route is part of *drawn*): on the Project Board and the audit view no
+/// terminal is shown.
 pub(super) fn shown_terminal(state: &State) -> Option<TerminalId> {
+    if state.app_shell.route() != tekstide_core::route::AppRoute::ActiveProjectWorkspace {
+        return None;
+    }
     let project = state.app_shell.state().active_project()?;
     if project.mode() != tekstide_core::project::ProjectMode::TerminalImmersion {
         return None;

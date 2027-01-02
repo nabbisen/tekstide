@@ -393,6 +393,60 @@ fn wrong_terminal_paste_routing_is_rejected() {
     );
 }
 
+/// Review 783, F35: with no active terminal the policy **fails closed**. A single-line paste, which is
+/// allowed with the matching active terminal, is blocked with `WrongTerminal`, and so is a multi-line
+/// one, which needs confirmation with the matching active terminal. The controls are the same bytes.
+#[test]
+fn no_active_terminal_blocks_a_single_line_paste_and_a_multi_line_one() {
+    let target = handle(1, 1);
+    for (bytes, class, with_the_terminal) in [
+        (
+            b"safe-looking".as_slice(),
+            TerminalPasteClass::SingleLine,
+            true,
+        ),
+        (
+            b"first\nsecond".as_slice(),
+            TerminalPasteClass::Multiline,
+            false,
+        ),
+    ] {
+        let decision = TerminalInputPolicy.evaluate(
+            &target,
+            None,
+            TerminalInputSource::Paste,
+            bytes,
+            TerminalTrustedUiState::Inactive,
+        );
+        assert_eq!(
+            decision,
+            TerminalInputDecision::Block {
+                source: TerminalInputSource::Paste,
+                paste_class: Some(class),
+                byte_count: bytes.len(),
+                reason: TerminalInputDecisionReason::WrongTerminal,
+            },
+            "no active terminal must refuse {class:?}"
+        );
+
+        let control = TerminalInputPolicy.evaluate(
+            &target,
+            Some(&target),
+            TerminalInputSource::Paste,
+            bytes,
+            TerminalTrustedUiState::Inactive,
+        );
+        if with_the_terminal {
+            assert!(control.is_allowed(), "control: {control:?}");
+        } else {
+            assert!(
+                matches!(control, TerminalInputDecision::RequiresConfirmation { .. }),
+                "control: {control:?}"
+            );
+        }
+    }
+}
+
 fn handle(project: u64, terminal: u64) -> TerminalRuntimeHandle {
     TerminalRuntimeHandle::new(TerminalId::for_test(terminal), ProjectId::for_test(project))
 }

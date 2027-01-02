@@ -68,6 +68,15 @@ pub enum TerminalInputDecisionReason {
 pub struct TerminalInputPolicy;
 
 impl TerminalInputPolicy {
+    /// Decides what may be written to `target`.
+    ///
+    /// **`active_terminal` is the terminal that has the keyboard now, and `None` means there is none,
+    /// which refuses.** A policy at a security boundary fails closed: with no active terminal the
+    /// target cannot be the one the user is typing into, so the answer is `Block` with
+    /// [`TerminalInputDecisionReason::WrongTerminal`] (the review 783, F35 change; before it, `None`
+    /// skipped the comparison and allowed). The case is real: a paste is asked for while a terminal has
+    /// the keyboard and is resolved later, after a chord moved the user to the Project Board or focus
+    /// left the main area, and the terminal it was addressed to is then not the one in front of them.
     pub fn evaluate(
         &self,
         target: &TerminalRuntimeHandle,
@@ -76,23 +85,29 @@ impl TerminalInputPolicy {
         bytes: &[u8],
         trusted_ui: TerminalTrustedUiState,
     ) -> TerminalInputDecision {
-        if let Some(active_terminal) = active_terminal {
-            if active_terminal.project_id != target.project_id {
-                return TerminalInputDecision::Block {
-                    source,
-                    paste_class: paste_class_for_source(source, bytes),
-                    byte_count: bytes.len(),
-                    reason: TerminalInputDecisionReason::WrongProject,
-                };
-            }
-            if active_terminal.terminal_id != target.terminal_id {
-                return TerminalInputDecision::Block {
-                    source,
-                    paste_class: paste_class_for_source(source, bytes),
-                    byte_count: bytes.len(),
-                    reason: TerminalInputDecisionReason::WrongTerminal,
-                };
-            }
+        let Some(active_terminal) = active_terminal else {
+            return TerminalInputDecision::Block {
+                source,
+                paste_class: paste_class_for_source(source, bytes),
+                byte_count: bytes.len(),
+                reason: TerminalInputDecisionReason::WrongTerminal,
+            };
+        };
+        if active_terminal.project_id != target.project_id {
+            return TerminalInputDecision::Block {
+                source,
+                paste_class: paste_class_for_source(source, bytes),
+                byte_count: bytes.len(),
+                reason: TerminalInputDecisionReason::WrongProject,
+            };
+        }
+        if active_terminal.terminal_id != target.terminal_id {
+            return TerminalInputDecision::Block {
+                source,
+                paste_class: paste_class_for_source(source, bytes),
+                byte_count: bytes.len(),
+                reason: TerminalInputDecisionReason::WrongTerminal,
+            };
         }
 
         match source {

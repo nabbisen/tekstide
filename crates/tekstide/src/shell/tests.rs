@@ -12116,11 +12116,23 @@ fn record_paste_blocked_has_exactly_one_production_call_site() {
     let source = std::fs::read_to_string(&shell_rs_path).expect("shell.rs must be readable");
     let enclosing_functions = enclosing_functions_for_call_site(&source, ".record_paste_blocked(");
 
+    // Review 783: the one call site moved into `block_a_paste`, the one path every refused paste takes,
+    // so that a paste that resolves late (`update`'s `TerminalPasteResolved` `Block` arm) and a confirmed
+    // paste whose terminal no longer has the keyboard (`activate_current_modal`) cannot differ.
     assert_eq!(
         enclosing_functions,
-        vec!["update_message"],
-        "record_paste_blocked must have exactly one production call site, inside `update`: \
+        vec!["block_a_paste"],
+        "record_paste_blocked must have exactly one production call site, inside `block_a_paste`: \
          {enclosing_functions:?}"
+    );
+    // ... and `block_a_paste` is reached from exactly those two places (and its own definition).
+    let mut callers = enclosing_functions_for_call_site(&source, "block_a_paste(");
+    callers.sort();
+    assert_eq!(
+        callers,
+        vec!["activate_current_modal", "block_a_paste", "update_message"],
+        "block_a_paste must be called only from the late-resolved paste's Block arm and the confirmed \
+         paste's refusal: {callers:?}"
     );
 }
 
@@ -32701,4 +32713,316 @@ fn returning_to_the_workspace_the_same_terminal_takes_keys_again() {
     assert_eq!(super::active_terminal_focus(&state), Some(id));
     type_characters(&mut state, "qzw");
     assert!(poll_demo_pane_until(&mut state, "qzw"));
+}
+
+// ---- Review 783 (F35, F36): a late paste or chord acts only on what still has the keyboard ----
+
+fn the_terminal_of(state: &State) -> tekstide_core::domain::TerminalId {
+    state.terminal_panes[0].terminal_id().clone()
+}
+
+fn paste_resolves(state: &mut State, content: &str) {
+    let target = the_terminal_of(state);
+    let _ = super::update(
+        state,
+        Message::TerminalPasteResolved {
+            target,
+            content: Some(content.to_string()),
+        },
+    );
+}
+
+fn the_refusal_on(
+    state: &State,
+    terminal: &tekstide_core::domain::TerminalId,
+) -> Option<super::TerminalPasteRefusal> {
+    state.notices.terminal_paste(terminal).cloned()
+}
+
+fn the_active_projects_paste_blocked_records(state: &State) -> usize {
+    let project_id = state
+        .app_shell
+        .state()
+        .active_project_id()
+        .cloned()
+        .unwrap();
+    audit_records_of_project(state, &project_id).len()
+}
+
+const A_PASTE_WAS_BLOCKED_FOR_THE_WRONG_TERMINAL: Option<super::TerminalPasteRefusal> =
+    Some(super::TerminalPasteRefusal::Blocked(
+        tekstide_core::runtime::terminal::TerminalInputDecisionReason::WrongTerminal,
+    ));
+
+/// A paste asked for in the workspace and resolved once the terminal no longer has the keyboard is
+/// refused, whatever its class: nothing is written, no confirmation opens, the refusal is on the terminal
+/// it was addressed to, and a `paste_blocked` audit record is written, as for any block.
+fn assert_a_late_paste_is_refused(label: &str, take_the_keyboard_away: fn(&mut State)) {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir(label));
+    for (content, what) in [
+        ("echo qzw-paste", "a single-line paste"),
+        ("echo one\necho two", "a multi-line paste"),
+    ] {
+        let mut state = state_with_a_real_terminal_focused(label);
+        let target = the_terminal_of(&state);
+        let records_before = the_active_projects_paste_blocked_records(&state);
+        take_the_keyboard_away(&mut state);
+        paste_resolves(&mut state, content);
+        let_the_terminal_settle(&mut state);
+        assert!(
+            !terminal_text_contains(&state, "qzw-paste")
+                && !terminal_text_contains(&state, "echo one"),
+            "{what} was written to a terminal that no longer has the keyboard: {}",
+            rendered_demo_pane_text(&state)
+        );
+        assert!(state.modal.is_none(), "{what} opened a confirmation");
+        assert_eq!(
+            the_refusal_on(&state, &target),
+            A_PASTE_WAS_BLOCKED_FOR_THE_WRONG_TERMINAL,
+            "{what}: the refusal is on the terminal it was addressed to"
+        );
+        assert_eq!(
+            the_active_projects_paste_blocked_records(&state),
+            records_before + 1,
+            "{what}: one paste_blocked record, as for any block"
+        );
+    }
+}
+
+#[test]
+fn a_paste_resolved_on_the_project_board_is_refused_on_the_terminal_it_was_addressed_to() {
+    assert_a_late_paste_is_refused("n783-paste-board", show_the_project_board);
+}
+
+#[test]
+fn a_paste_resolved_with_focus_on_the_tab_strip_is_refused() {
+    assert_a_late_paste_is_refused("n783-paste-tab-strip", |state| {
+        state.focus = FocusZone::TabStrip;
+    });
+}
+
+#[test]
+fn a_paste_resolved_in_the_workspace_with_focus_on_the_main_area_is_written() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n783-paste-control"));
+    let mut state = state_with_a_real_terminal_focused("n783-paste-control");
+    paste_resolves(&mut state, "echo qzw-paste");
+    assert!(
+        poll_demo_pane_until(&mut state, "qzw-paste"),
+        "control: a paste that resolves while the terminal has the keyboard is written"
+    );
+    assert_eq!(the_refusal_on(&state, &the_terminal_of(&state)), None);
+}
+
+// ---- F36: a late chord behind a dialog ----
+
+fn a_paste_confirmation_for(state: &State) -> ModalContent {
+    ModalContent::PasteConfirmation(super::PasteConfirmationModal {
+        target: the_terminal_of(state),
+        content: "echo one\necho two".to_string(),
+        line_count: 2,
+        focus: PasteConfirmButton::Reject,
+    })
+}
+
+/// A project with a real, trusted, managed agent run whose real proposal has arrived, and the approval
+/// dialog for it open (the shape of the approval tests above).
+fn state_with_an_approval_dialog_open(label: &str) -> State {
+    let mut app_shell = ApplicationShell::new();
+    app_shell
+        .add_project_from_path(fresh_project_dir(label))
+        .expect("a freshly created directory is a valid project root");
+    let mut state = state_with(app_shell);
+    trust_the_active_project(&mut state);
+    launch_real_managed_agent_run(&mut state);
+    expect_approval_channels_until(&mut state, "proposal", |state| {
+        state
+            .app_shell
+            .state()
+            .active_project()
+            .is_some_and(|project| !project.approval_requests().is_empty())
+    });
+    let request = state
+        .app_shell
+        .state()
+        .active_project()
+        .unwrap()
+        .approval_requests()[0]
+        .clone();
+    let proposal_id = state.approval_proposal_ids[&request.id].clone();
+    state.modal = Some(ModalContent::Approval(Box::new(ApprovalDialog::for_test(
+        request,
+        proposal_id,
+        ApprovalDialogButton::Reject,
+    ))));
+    state
+}
+
+fn state_with_a_paste_confirmation_open_for_a_chord(label: &str) -> State {
+    let mut state = state_with_a_real_terminal_focused(label);
+    state.modal = Some(a_paste_confirmation_for(&state));
+    state
+}
+
+struct Observed {
+    route: tekstide_core::route::AppRoute,
+    mode: tekstide_core::project::ProjectMode,
+    terminals: usize,
+    runs: usize,
+    run_refusal_shown: bool,
+    dialog: String,
+}
+
+fn observed(state: &State) -> Observed {
+    let project = state.app_shell.state().active_project().unwrap();
+    Observed {
+        route: state.app_shell.route(),
+        mode: project.mode(),
+        terminals: project.terminal_sessions().len(),
+        runs: project.agent_runs().len(),
+        run_refusal_shown: state.notices.agent_run_launch(project.id()).is_some(),
+        dialog: format!("{:?}", state.modal),
+    }
+}
+
+fn a_late_chord(state: &mut State, action: tekstide_core::navigation::NavigationAction) {
+    let _ = super::update(
+        state,
+        Message::Input(crate::input::RoutedInput::Shell(
+            crate::input::shell_input_for_test(action),
+        )),
+    );
+}
+
+#[test]
+fn a_late_chord_changes_nothing_behind_an_open_dialog() {
+    use tekstide_core::navigation::NavigationAction as Action;
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n783-late-chord"));
+    for (name, open_it) in [
+        (
+            "a paste confirmation",
+            state_with_a_paste_confirmation_open_for_a_chord as fn(&str) -> State,
+        ),
+        ("an approval dialog", state_with_an_approval_dialog_open),
+    ] {
+        for action in [
+            Action::OpenProjectBoard,
+            Action::ToggleProjectMode,
+            Action::LaunchTerminal,
+            Action::LaunchAgentRun,
+        ] {
+            let mut state = open_it("n783-late-chord");
+            let before = observed(&state);
+            a_late_chord(&mut state, action);
+            let after = observed(&state);
+            assert_eq!(after.route, before.route, "{name}, {action:?}: the route");
+            assert_eq!(after.mode, before.mode, "{name}, {action:?}: the mode");
+            assert_eq!(
+                after.terminals, before.terminals,
+                "{name}, {action:?}: terminals"
+            );
+            assert_eq!(after.runs, before.runs, "{name}, {action:?}: runs");
+            assert_eq!(
+                after.run_refusal_shown, before.run_refusal_shown,
+                "{name}, {action:?}: a launch refusal was recorded behind the dialog"
+            );
+            assert_eq!(
+                after.dialog, before.dialog,
+                "{name}, {action:?}: the dialog"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_same_chords_with_no_dialog_open_do_their_work() {
+    use tekstide_core::navigation::NavigationAction as Action;
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n783-chord-control"));
+    let fresh = || state_with_a_real_terminal_focused("n783-chord-control");
+
+    let mut state = fresh();
+    a_late_chord(&mut state, Action::OpenProjectBoard);
+    assert_eq!(
+        state.app_shell.route(),
+        tekstide_core::route::AppRoute::ProjectBoard,
+        "control: the chord opens the board"
+    );
+
+    let mut state = fresh();
+    let mode = observed(&state).mode;
+    a_late_chord(&mut state, Action::ToggleProjectMode);
+    assert_ne!(
+        observed(&state).mode,
+        mode,
+        "control: the chord toggles the mode"
+    );
+
+    let mut state = fresh();
+    let terminals = observed(&state).terminals;
+    a_late_chord(&mut state, Action::LaunchTerminal);
+    assert_eq!(
+        observed(&state).terminals,
+        terminals + 1,
+        "control: the chord launches a terminal"
+    );
+
+    let mut state = fresh();
+    assert!(!observed(&state).run_refusal_shown);
+    a_late_chord(&mut state, Action::LaunchAgentRun);
+    assert!(
+        observed(&state).run_refusal_shown,
+        "control: the chord asks to launch a run (an untrusted project refuses, and says so)"
+    );
+}
+
+// ---- F36: a confirmed paste ----
+
+fn state_with_a_paste_confirmation_open(label: &str) -> State {
+    let mut state = state_with_a_real_terminal_focused(label);
+    state.modal = Some(a_paste_confirmation_for(&state));
+    state
+}
+
+#[test]
+fn accepting_a_paste_after_the_route_changed_writes_nothing_and_sets_the_refusal() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n783-accept-changed"));
+    let mut state = state_with_a_paste_confirmation_open("n783-accept-changed");
+    let target = the_terminal_of(&state);
+    if let Some(ModalContent::PasteConfirmation(modal)) = state.modal.as_mut() {
+        modal.content = "echo qzw-one\necho qzw-two".to_string();
+        modal.focus = PasteConfirmButton::Accept;
+    }
+    let records_before = the_active_projects_paste_blocked_records(&state);
+    // Set directly, as the late chord would have.
+    show_the_project_board(&mut state);
+    let _ = super::update(&mut state, Message::ModalActivate);
+    let_the_terminal_settle(&mut state);
+    assert!(
+        !terminal_text_contains(&state, "qzw-one"),
+        "a confirmed paste was written to a terminal that no longer has the keyboard"
+    );
+    assert!(state.modal.is_none());
+    assert_eq!(
+        the_refusal_on(&state, &target),
+        A_PASTE_WAS_BLOCKED_FOR_THE_WRONG_TERMINAL
+    );
+    assert_eq!(
+        the_active_projects_paste_blocked_records(&state),
+        records_before + 1
+    );
+}
+
+#[test]
+fn accepting_a_paste_with_the_route_unchanged_writes_it() {
+    let _audit_dir = test_audit_state_dir(&temp_audit_state_dir("n783-accept-control"));
+    let mut state = state_with_a_paste_confirmation_open("n783-accept-control");
+    if let Some(ModalContent::PasteConfirmation(modal)) = state.modal.as_mut() {
+        modal.content = "echo qzw-one".to_string();
+        modal.focus = PasteConfirmButton::Accept;
+    }
+    let _ = super::update(&mut state, Message::ModalActivate);
+    assert!(
+        poll_demo_pane_until(&mut state, "qzw-one"),
+        "control: a confirmed paste is written while the terminal has the keyboard"
+    );
+    assert_eq!(the_refusal_on(&state, &the_terminal_of(&state)), None);
 }
