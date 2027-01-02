@@ -205,3 +205,13 @@ request 777** (`next-release-housekeeping.md`, *Ordered 2027-01-01*).
   Terminal mode, typing went into that project's hidden shell, and `Enter` ran it.
 - **The owner decided to fix it before the tag.** The freeze is lifted for that change only (request
   782, `before-0-45-0-terminal-keys-work-order.md`). The commit that lands it is the frozen commit.
+
+## Decided 2027-01-02: late arrivals (D24)
+
+- **Review 782 landed F34 in `d07884b2`:** a terminal has the keyboard only while it is drawn.
+- **Its reading found two late arrivals:**
+  - **F35:** the terminal paste policy allowed a paste when no terminal had the keyboard;
+  - **F36:** a chord arriving after a dialog opened acted behind it, and a confirmed paste was written
+    with no check.
+- **The owner decided to fix them before the tag.** The freeze is lifted for those only (request 783,
+  `before-0-45-0-late-arrivals-work-order.md`). The commit that lands them is the frozen commit.
